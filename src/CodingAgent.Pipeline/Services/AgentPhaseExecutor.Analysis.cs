@@ -255,6 +255,7 @@ public partial class AgentPhaseExecutor
             imageCount: context.DownloadedImages?.Count ?? 0,
             reworkContext: reworkContext,
             hasLinkedIssues: run.LinkedPullRequest is null && run.LinkedIssueContexts is { Count: > 0 });
+        analysisPrompt = EpicScopeText.Append(analysisPrompt, EpicScopeText.ForWork(run));
         _logger.Debug("Pipeline {RunId} analysis prompt:\n{Prompt}", run.RunId, analysisPrompt);
         Activity.Current?.SetTag("pipeline.prompt_length_chars", analysisPrompt.Length);
 
@@ -368,6 +369,7 @@ public partial class AgentPhaseExecutor
 
         var reviewPrompt = PromptBuilder.BuildAnalysisReviewPrompt(
             config.AnalysisReviewPrompt, context.Issue, context.ParsedIssue);
+        reviewPrompt = EpicScopeText.Append(reviewPrompt, EpicScopeText.ForReview(run));
         var refinementPrompt = PromptBuilder.BuildAnalysisRefinementPrompt(config.AnalysisRefinementPrompt);
 
         var reviewAgents = new AdversarialReviewAgentOptions(
