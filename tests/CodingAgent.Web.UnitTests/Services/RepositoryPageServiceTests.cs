@@ -687,6 +687,45 @@ public class RepositoryPageServiceTests
     }
 
     [Fact]
+    public async Task DispatchReworkFromPrDrawerAsync_DelegatesToDrawerService()
+    {
+        SetupPage();
+        var pr = new PullRequestSummary
+        {
+            Identifier = "2",
+            Title = "PR",
+            Labels = [],
+            Number = 2,
+            Description = "",
+            BranchName = "feature/test",
+            TargetBranch = "main",
+            Url = "https://github.com/org/repo/pull/2",
+            IsDraft = false,
+        };
+        _prDrawer.Setup(d => d.DispatchReworkFromPrDrawerAsync(pr))
+            .ReturnsAsync((false, "PR #2 already has queued or running work.", null));
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        var (success, error, _) = await svc.DispatchReworkFromPrDrawerAsync(pr);
+
+        Assert.False(success);
+        Assert.Equal("PR #2 already has queued or running work.", error);
+        _prDrawer.Verify(d => d.DispatchReworkFromPrDrawerAsync(pr), Times.Once);
+        _prDrawer.Verify(d => d.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DispatchReworkFromPrDrawerAsync_WithoutAPullRequest_Throws()
+    {
+        var svc = CreateService();
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => svc.DispatchReworkFromPrDrawerAsync(null!));
+
+        _prDrawer.Verify(d => d.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), Times.Never);
+    }
+
+    [Fact]
     public async Task DispatchFromEpicDrawerAsync_DelegatesToDrawerService()
     {
         SetupPage();

@@ -308,10 +308,23 @@ public class AgentCodingPageService : DrawerStateAccessorBase
 
     public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr)
     {
+        if (await DeniedForPrDrawerDispatchAsync() is { } denied) return (false, denied, null);
+        return await _prReviewDrawerService.DispatchFromPrDrawerAsync(pr);
+    }
+
+    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchReworkFromPrDrawerAsync(PullRequestSummary pr)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        if (await DeniedForPrDrawerDispatchAsync() is { } denied) return (false, denied, null);
+        return await _prReviewDrawerService.DispatchReworkFromPrDrawerAsync(pr);
+    }
+
+    /// <summary>A dispatch from the PR drawer needs operator on the project of the drawer's template.</summary>
+    private Task<string?> DeniedForPrDrawerDispatchAsync([CallerMemberName] string action = "")
+    {
         var templateId = _prReviewDrawerService.DrawerState.Template?.Id;
         var parentProject = string.IsNullOrEmpty(templateId) ? null : GetParentProject(templateId);
-        if (await DeniedAsync(AccessRole.Operator, parentProject?.Id) is { } denied) return (false, denied, null);
-        return await _prReviewDrawerService.DispatchFromPrDrawerAsync(pr);
+        return DeniedAsync(AccessRole.Operator, parentProject?.Id, action);
     }
 
     // ── Epic drawer orchestration ──

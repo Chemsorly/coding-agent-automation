@@ -195,6 +195,7 @@ public static class NotificationEventFactory
     {
         PipelineRunType.Implementation => "Implementation",
         PipelineRunType.Review => "Review",
+        PipelineRunType.Rework => "Rework",
         PipelineRunType.DecompositionAnalysis => "Decomposition analysis",
         PipelineRunType.Decomposition => "Decomposition",
         PipelineRunType.Consolidation => "Consolidation",

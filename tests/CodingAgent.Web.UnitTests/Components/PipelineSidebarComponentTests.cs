@@ -14,15 +14,37 @@ public class PipelineSidebarComponentTests : BunitContext
 {
     private static RunSidebarModel CreateRun(
         PipelineStep currentStep = PipelineStep.GeneratingCode,
-        PipelineStep highWaterMark = PipelineStep.Created) => new()
+        PipelineStep highWaterMark = PipelineStep.Created,
+        PipelineRunType runType = PipelineRunType.Implementation) => new()
         {
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = "42",
             IssueTitle = "Test Issue",
             StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
             CurrentStep = currentStep,
-            HighWaterMark = highWaterMark
+            HighWaterMark = highWaterMark,
+            RunType = runType
         };
+
+    // --- Header ---
+
+    [Theory]
+    [InlineData(PipelineRunType.Review, "run-type-review", "search", "Review")]
+    [InlineData(PipelineRunType.Rework, "run-type-impl", "hammer", "Rework")]
+    public void Header_OfAPullRequestRun_ShowsItsBadgeAndThePrNumber(
+        PipelineRunType runType, string badgeClass, string icon, string text)
+    {
+        var run = CreateRun(runType: runType);
+
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, true));
+
+        var header = cut.Find(".sidebar-issue");
+        var badge = header.QuerySelector(".run-type-badge")!;
+        badge.ClassList.Should().Contain(badgeClass);
+        badge.QuerySelector("svg")!.GetAttribute("data-icon").Should().Be(icon);
+        badge.TextContent.Trim().Should().Be(text);
+        header.TextContent.Should().Contain("PR #42").And.NotContain("Issue #");
+    }
 
     // --- Linear progression (no retry) ---
 

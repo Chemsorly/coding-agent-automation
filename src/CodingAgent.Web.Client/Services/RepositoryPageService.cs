@@ -476,6 +476,12 @@ public class RepositoryPageService : DrawerStateAccessorBase
     public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr)
         => _prReviewDrawerService.DispatchFromPrDrawerAsync(pr);
 
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchReworkFromPrDrawerAsync(PullRequestSummary pr)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        return _prReviewDrawerService.DispatchReworkFromPrDrawerAsync(pr);
+    }
+
     public Task<string?> EpicDrawerNextPageAsync() => LoadEpicPageAsync(EpicDrawerPage + 1);
 
     public Task<string?> EpicDrawerPrevPageAsync() => LoadEpicPageAsync(Math.Max(1, EpicDrawerPage - 1));

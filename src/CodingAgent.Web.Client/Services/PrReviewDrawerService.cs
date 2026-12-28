@@ -129,7 +129,19 @@ public sealed class PrReviewDrawerService : IPrReviewDrawerService, IDisposable
             });
     }
 
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr)
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr)
+        => DispatchForDrawerTemplateAsync(template => DispatchPrReviewAsync(pr, template));
+
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchReworkFromPrDrawerAsync(PullRequestSummary pr)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        return DispatchForDrawerTemplateAsync(template => DrawerDispatchHelper.DispatchAsync(
+            () => _dispatch.DispatchPullRequestReworkAsync(template.Id, pr.Number, CancellationToken.None)));
+    }
+
+    /// <summary>Dispatches for the drawer's template; the drawer shows that it is dispatching while this runs.</summary>
+    private async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchForDrawerTemplateAsync(
+        Func<PipelineJobTemplate, Task<(bool Success, string? Error, string? SuccessMessage)>> dispatch)
     {
         _prDrawer.IsDispatching = true;
         try
@@ -137,7 +149,7 @@ public sealed class PrReviewDrawerService : IPrReviewDrawerService, IDisposable
             if (_prDrawer.Template == null)
                 return (false, "No template selected. Please select a template first.", null);
 
-            return await DispatchPrReviewAsync(pr, _prDrawer.Template);
+            return await dispatch(_prDrawer.Template);
         }
         finally { _prDrawer.IsDispatching = false; }
     }

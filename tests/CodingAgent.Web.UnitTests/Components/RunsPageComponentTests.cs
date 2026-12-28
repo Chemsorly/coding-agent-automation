@@ -1028,6 +1028,52 @@ public class RunsPageComponentTests : BunitContext
             "consolidation:auto must be offered as a filter option (issue #3591)");
     }
 
+    [Fact]
+    public async Task RunsTable_ReworkRun_ShowsItsBadgeAndPr_AndTheTypeFilterAsksForReworkRuns()
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", runType: PipelineRunType.Implementation, issueIdentifier: "1"),
+                MakeSummary("r2", runType: PipelineRunType.Rework, issueIdentifier: "2")));
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        var option = typeFilter.QuerySelectorAll("option").Should()
+            .ContainSingle(o => o.GetAttribute("value") == "Rework").Subject;
+        option.TextContent.Should().Be("Rework");
+        await cut.InvokeAsync(() => typeFilter.Change("Rework"));
+
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.Rework);
+        var row = cut.FindAll(".monitoring-table tbody tr").Should().ContainSingle().Subject;
+        var badge = row.QuerySelector(".run-type-badge")!;
+        badge.ClassList.Should().Contain("run-type-impl");
+        badge.GetAttribute("title").Should().Be("PR Rework");
+        badge.QuerySelector("svg")!.GetAttribute("data-icon").Should().Be("hammer");
+        badge.TextContent.Trim().Should().Be("Rework");
+        row.TextContent.Should().Contain("PR #2");
+    }
+
+    [Fact]
+    public void RunsTable_InitiatedByFilter_OffersTheReworkLoopAfterTheReviewLoop()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1")));
+
+        var cut = Render<Runs>();
+
+        var options = cut.Find("select.column-filter[aria-label='Filter by Initiated by']").QuerySelectorAll("option").ToList();
+        var values = options.Select(o => o.GetAttribute("value")).ToList();
+        values.Should().ContainSingle(v => v == InitiatedByConstants.LoopRework);
+        var rework = values.IndexOf(InitiatedByConstants.LoopRework);
+        rework.Should().Be(values.IndexOf(InitiatedByConstants.LoopReview) + 1);
+        options[rework].TextContent.Should().Be(InitiatedByConstants.LoopRework);
+    }
+
     // 33. Active outcome tab exposes aria-selected="true" (lowercase)
     // TODO: This test uses OnePage() (no runs), so clicking the Failed tab triggers a server reload
     // that returns an empty page and renders the "no runs yet" empty state. The aria-selected

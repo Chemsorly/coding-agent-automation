@@ -79,7 +79,8 @@ public sealed class RunSidebarModel
         if (!string.IsNullOrEmpty(PullRequestUrl)) return PipelineStep.FinalizingPullRequest;
         var recordedOrder = StepOrder.GetOrder(HighWaterMark, RunType);
         if (recordedOrder >= StepOrder.GetOrder(PipelineStep.PreparingForPullRequest, RunType) && LatestQualityReport is not null)
-            return PipelineStep.PreparingForPullRequest;
+            // A rework run has no step that prepares a pull request: the next one it shows is Finalizing.
+            return RunType == PipelineRunType.Rework ? PipelineStep.FinalizingPullRequest : PipelineStep.PreparingForPullRequest;
         if (LatestQualityReport is not null) return PipelineStep.RunningQualityGates;
         if (CodeReviewIterationsCompleted > 0) return PipelineStep.ReviewingCode;
         // A finished run has its file counts from the summary: they must not hide the later step it recorded.

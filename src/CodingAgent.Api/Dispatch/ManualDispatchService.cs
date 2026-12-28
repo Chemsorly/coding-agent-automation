@@ -83,8 +83,22 @@ internal sealed class ManualDispatchService(
     }
 
     /// <summary>Dispatches an open pull request of the template's repository for review.</summary>
-    public async Task<string> DispatchPullRequestAsync(BrowseTemplate target, int number, CancellationToken ct)
+    public Task<string> DispatchPullRequestAsync(BrowseTemplate target, int number, CancellationToken ct) =>
+        DispatchOpenPullRequestAsync(target, number, PipelineRunType.Review, ct);
+
+    /// <summary>
+    /// Dispatches an open pull request of the template's repository for rework: an agent makes the changes that its
+    /// comments ask for and pushes them. A pull request from a fork, or one with queued or running work, is refused.
+    /// </summary>
+    public Task<string> DispatchPullRequestReworkAsync(BrowseTemplate target, int number, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(target);
+        return DispatchOpenPullRequestAsync(target, number, PipelineRunType.Rework, ct);
+    }
+
+    private async Task<string> DispatchOpenPullRequestAsync(BrowseTemplate target, int number, PipelineRunType runType, CancellationToken ct)
+    {
+        var rework = runType == PipelineRunType.Rework;
         var template = target.Template;
         var repositoryConfig = await providerConfigs.GetProviderConfigByIdAsync(template.RepoProviderId, ProviderKind.Repository, ct)
             ?? throw new DispatchRefusedException(ProvidersGone);
@@ -92,9 +106,14 @@ internal sealed class ManualDispatchService(
         await using var repository = providerFactory.CreateRepositoryProvider(repositoryConfig);
         var pr = await TemplateBrowseService.CallAsync(() => repository.GetOpenPullRequestAsync(number, ct), $"Failed to load PR #{number}")
             ?? throw new DispatchRefusedException($"PR #{number} is not open.");
+        if (rework && pr.IsFromFork)
+            throw new DispatchRefusedException($"PR #{number} comes from a fork; the pipeline cannot push to it.");
 
         var request = await orchestration.PrepareReviewDistributionRequestAsync(new ReviewDispatchRequest
         {
+            RunType = runType,
+            // A rework waits for CI; a review leaves the CI provider unset.
+            PipelineProviderId = rework ? template.PipelineProviderId : null,
             PrIdentifier = pr.Identifier,
             PrNumber = pr.Number,
             PrBranchName = pr.BranchName,
@@ -109,8 +128,11 @@ internal sealed class ManualDispatchService(
             BrainProviderId = template.BrainProviderId,
             InitiatedBy = InitiatedByConstants.Manual
         }, ProjectOf(target), ct);
-        await DistributeAsync(request, $"PR #{pr.Identifier} is already being processed or queued.", ct);
-        return await QueuedAsync($"⏳ Queued PR #{pr.Identifier} for review", request!, ct);
+        var outcome = await DistributeAsync(request, $"PR #{pr.Identifier} is already being processed or queued.", ct);
+        // A review and a rework of one pull request share a unique index, so nothing was queued.
+        if (rework && outcome.AlreadyExists)
+            throw new DispatchRefusedException($"PR #{number} already has queued or running work.");
+        return await QueuedAsync($"⏳ Queued PR #{pr.Identifier} for {(rework ? "rework" : "review")}", request!, ct);
     }
 
     /// <summary>

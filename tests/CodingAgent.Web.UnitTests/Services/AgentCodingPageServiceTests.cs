@@ -523,6 +523,51 @@ public class AgentCodingPageServiceTests
         service.CanDispatch("t-q").Should().BeFalse();
     }
 
+    private static readonly PullRequestSummary ReworkPr = new()
+    {
+        Identifier = "5",
+        Number = 5,
+        Title = "PR",
+        Description = "",
+        Labels = [],
+        BranchName = "feat/x",
+        TargetBranch = "main",
+        Url = "http://x",
+        IsDraft = false
+    };
+
+    [Theory]
+    [InlineData("t-p", AccessRole.ReadOnly, false)]
+    [InlineData("t-p", AccessRole.Operator, true)]
+    [InlineData("t-q", AccessRole.Operator, false)]
+    public async Task Access_ReworkDispatchNeedsOperatorOnTheTemplatesProject(string templateId, AccessRole roleOnP, bool allowed)
+    {
+        SetupTwoProjects();
+        _mockPrReviewDrawerService.Setup(s => s.DispatchReworkFromPrDrawerAsync(ReworkPr)).ReturnsAsync((true, null, "queued"));
+        var service = CreateService(TestAccess.Scoped((AccessProjectP, roleOnP)));
+        await service.InitializeAsync();
+        _prDrawerState.Template = MakeTemplate(templateId, "Payments");
+
+        var (success, error, message) = await service.DispatchReworkFromPrDrawerAsync(ReworkPr);
+
+        success.Should().Be(allowed);
+        error.Should().Be(allowed ? null : AccessDeniedException.UserMessage);
+        message.Should().Be(allowed ? "queued" : null);
+        _mockPrReviewDrawerService.Verify(s => s.DispatchReworkFromPrDrawerAsync(ReworkPr), allowed ? Times.Once() : Times.Never());
+        _mockPrReviewDrawerService.Verify(s => s.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DispatchReworkFromPrDrawerAsync_WithoutAPullRequest_Throws()
+    {
+        var service = CreateService(TestAccess.Global(AccessRole.Operator));
+
+        var act = () => service.DispatchReworkFromPrDrawerAsync(null!);
+
+        await act.Should().ThrowAsync<ArgumentNullException>();
+        _mockPrReviewDrawerService.Verify(s => s.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), Times.Never);
+    }
+
     [Fact]
     public async Task Access_TemplateConfiguration_IsAdminOnly()
     {

@@ -96,6 +96,14 @@ public class NotificationEventFactoryTests
     }
 
     [Fact]
+    public void ForRun_ReworkRun_IsNamedRework()
+    {
+        var result = NotificationEventFactory.ForRun(CreateRun(runType: PipelineRunType.Rework), RunOutcome.Failed, OccurredAt);
+
+        result!.Values["run.type"].Should().Be("Rework");
+    }
+
+    [Fact]
     public void ForRun_FillsEveryPlaceholderOfTheKind()
     {
         var run = CreateRun(runType: PipelineRunType.DecompositionAnalysis);

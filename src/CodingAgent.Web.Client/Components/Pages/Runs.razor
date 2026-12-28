@@ -103,6 +103,7 @@
                                     <option value="">All</option>
                                     <option value="Implementation">Implementation</option>
                                     <option value="Review">Review</option>
+                                    <option value="Rework">Rework</option>
                                     <option value="Decomposition">Decomposition</option>
                                     <option value="Triage">Triage</option>
                                     <option value="Consolidation">Consolidation</option>
@@ -122,6 +123,7 @@
                                     <option value="">All</option>
                                     <option value="@InitiatedByConstants.LoopIssue">@InitiatedByConstants.LoopIssue</option>
                                     <option value="@InitiatedByConstants.LoopReview">@InitiatedByConstants.LoopReview</option>
+                                    <option value="@InitiatedByConstants.LoopRework">@InitiatedByConstants.LoopRework</option>
                                     <option value="@InitiatedByConstants.LoopDecomposition">@InitiatedByConstants.LoopDecomposition</option>
                                     <option value="@InitiatedByConstants.LoopTriage">@InitiatedByConstants.LoopTriage</option>
                                     <option value="@InitiatedByConstants.Manual">@InitiatedByConstants.Manual</option>
@@ -170,7 +172,7 @@
                                     {
                                         @if (TriageConstants.TryParseTriageId(run.IssueIdentifier.Value) is null)
                                         {
-                                            <span style="font-weight: 600; margin-right: 6px;">@(run.RunType == PipelineRunType.Review ? "PR " : "")#@run.IssueIdentifier</span>
+                                            <span style="font-weight: 600; margin-right: 6px;">@(run.RunType.IsPullRequestRun() ? "PR " : "")#@run.IssueIdentifier</span>
                                         }
                                         <span style="color: var(--text-muted);">@TruncateUnicode(run.IssueTitle, 60)</span>
                                     }
@@ -182,6 +184,10 @@
                                     @if (run.RunType == PipelineRunType.Review)
                                     {
                                         <span class="run-type-badge run-type-review" title="PR Review"><Icon Name="search" Size="14" /> Review</span>
+                                    }
+                                    else if (run.RunType == PipelineRunType.Rework)
+                                    {
+                                        <span class="run-type-badge run-type-impl" title="PR Rework"><Icon Name="hammer" Size="14" /> Rework</span>
                                     }
                                     else if (run.RunType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition)
                                     {
@@ -331,6 +337,7 @@
     {
         "Implementation" => [PipelineRunType.Implementation],
         "Review" => [PipelineRunType.Review],
+        "Rework" => [PipelineRunType.Rework],
         "Decomposition" => [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition],
         "Triage" => [PipelineRunType.Triage],
         "Consolidation" => [PipelineRunType.Consolidation],
@@ -555,6 +562,7 @@
     private static string RunTypeLabel(PipelineRunSummary r) => r.RunType switch
     {
         PipelineRunType.Review => "Review",
+        PipelineRunType.Rework => "Rework",
         PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition => "Decomposition",
         PipelineRunType.Consolidation => "Consolidation",
         PipelineRunType.Triage => "Triage",

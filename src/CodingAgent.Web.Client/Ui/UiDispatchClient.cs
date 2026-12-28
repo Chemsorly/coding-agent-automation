@@ -14,6 +14,12 @@ public interface IUiDispatchClient
     /// <summary>Dispatches an open pull request of the template's repository for review.</summary>
     Task<string> DispatchPullRequestAsync(string templateId, int number, CancellationToken ct = default);
 
+    /// <summary>
+    /// Dispatches an open pull request of the template's repository for rework: an agent makes the changes that its
+    /// comments ask for and pushes them.
+    /// </summary>
+    Task<string> DispatchPullRequestReworkAsync(string templateId, int number, CancellationToken ct = default);
+
     /// <summary>Dispatches an epic of the template's epic tracker for analysis or decomposition.</summary>
     Task<string> DispatchEpicAsync(string templateId, string issueIdentifier, CancellationToken ct = default);
 }
@@ -25,6 +31,9 @@ public sealed class UiDispatchClient(HttpClient http, IUiAccessTokenSource token
 
     public Task<string> DispatchPullRequestAsync(string templateId, int number, CancellationToken ct = default) =>
         PostAsync($"{Template(templateId)}/pull-requests/{number}/dispatch", ct);
+
+    public Task<string> DispatchPullRequestReworkAsync(string templateId, int number, CancellationToken ct = default) =>
+        PostAsync($"{Template(templateId)}/pull-requests/{number}/rework", ct);
 
     public Task<string> DispatchEpicAsync(string templateId, string issueIdentifier, CancellationToken ct = default) =>
         PostAsync($"{Template(templateId)}/epics/{Uri.EscapeDataString(issueIdentifier)}/dispatch", ct);

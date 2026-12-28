@@ -109,12 +109,14 @@ public static class UiFormatters
         AgentLabels.EpicCheck => "label-agent-epic-check",
         AgentLabels.Triage => "label-agent-triage",
         AgentLabels.TriageReview => "label-agent-triage-review",
+        AgentLabels.Rework => "label-agent-next",
         _ => ""
     };
 
     public static string FormatRunType(PipelineRunType runType) => runType switch
     {
         PipelineRunType.Review => "PR Review",
+        PipelineRunType.Rework => "PR Rework",
         PipelineRunType.DecompositionAnalysis => "Decomposition (Analysis)",
         PipelineRunType.Decomposition => "Decomposition",
         PipelineRunType.Consolidation => "Consolidation",
@@ -147,7 +149,7 @@ public static class UiFormatters
 
     /// <summary>
     /// A run's one-line title in a list: the kind and template of a consolidation run, the title of an operator
-    /// triage, otherwise "#N title" ("PR #N title" for a review). Consolidation and operator-triage identifiers are
+    /// triage, otherwise "#N title" ("PR #N title" for a review or a rework). Consolidation and operator-triage identifiers are
     /// internal keys and are never shown.
     /// </summary>
     public static string FormatRunTitle(PipelineRunSummary run)
@@ -157,7 +159,7 @@ public static class UiFormatters
             return FormatConsolidationTitle(run.ConsolidationType, run.ConsolidationTemplateName, run.ConsolidationTemplateId);
         if (TriageConstants.TryParseTriageId(run.IssueIdentifier.Value) is not null)
             return run.IssueTitle;
-        var prefix = run.RunType == PipelineRunType.Review ? "PR #" : "#";
+        var prefix = run.RunType.IsPullRequestRun() ? "PR #" : "#";
         return $"{prefix}{run.IssueIdentifier.Value} {run.IssueTitle}".TrimEnd();
     }
 
