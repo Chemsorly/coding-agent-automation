@@ -8,11 +8,11 @@ namespace CodingAgent.Web.Services;
 /// </summary>
 public static class TriageDisplay
 {
-    public static string StatusLabel(TriageStatus status) => status switch
+    public static string StatusLabel(TriageStatus status, bool isEpicCheck = false) => status switch
     {
         TriageStatus.New => "Queued",
         TriageStatus.Investigating => "Investigating",
-        TriageStatus.NeedsReview => "RCA ready",
+        TriageStatus.NeedsReview => isEpicCheck ? "Gaps to review" : "RCA ready",
         TriageStatus.NeedsInput => "Needs input",
         TriageStatus.NotABug => "Not a bug",
         TriageStatus.Duplicate => "Duplicate",
@@ -20,6 +20,7 @@ public static class TriageDisplay
         TriageStatus.Dismissed => "Dismissed",
         TriageStatus.Failed => "Failed",
         TriageStatus.Cancelled => "Cancelled",
+        TriageStatus.GoalsMet => "Goals met",
         _ => status.ToString()
     };
 
@@ -28,7 +29,7 @@ public static class TriageDisplay
     {
         TriageStatus.New or TriageStatus.Investigating => "run",
         TriageStatus.NeedsReview or TriageStatus.NeedsInput => "warn",
-        TriageStatus.IssuesCreated => "ok",
+        TriageStatus.IssuesCreated or TriageStatus.GoalsMet => "ok",
         TriageStatus.Failed => "err",
         _ => "mute"
     };
@@ -39,10 +40,32 @@ public static class TriageDisplay
         TriageVerdict.Inconclusive => "Inconclusive",
         TriageVerdict.NotABug => "Not a bug",
         TriageVerdict.Duplicate => "Duplicate",
+        TriageVerdict.GapsFound => "Gaps found",
+        TriageVerdict.GoalsMet => "Goals met",
         _ => verdict.ToString()
     };
 
-    public static string VerdictTone(TriageVerdict verdict) => verdict == TriageVerdict.CauseFound ? "ok" : "mute";
+    public static string VerdictTone(TriageVerdict verdict) => verdict switch
+    {
+        TriageVerdict.CauseFound or TriageVerdict.GoalsMet => "ok",
+        TriageVerdict.GapsFound => "warn",
+        _ => "mute"
+    };
+
+    public static string GoalLabel(EpicGoalState state) => state switch
+    {
+        EpicGoalState.Met => "Met",
+        EpicGoalState.Partly => "Partly met",
+        _ => "Missing"
+    };
+
+    /// <summary>The goal state's pill tone: <c>ok</c>, <c>warn</c> or <c>err</c>.</summary>
+    public static string GoalTone(EpicGoalState state) => state switch
+    {
+        EpicGoalState.Met => "ok",
+        EpicGoalState.Partly => "warn",
+        _ => "err"
+    };
 
     /// <summary>"Cause found · high", or the verdict alone when the agent gave no confidence.</summary>
     public static string VerdictWithConfidence(TriageVerdict verdict, TriageConfidence? confidence) =>

@@ -49,6 +49,44 @@ public class TriageSurroundingsComponentTests : BunitContext
         state.AttentionCount.Should().Be(2);
     }
 
+    private IRenderedComponent<Attention> RenderAttention(params TriageListItem[] needYou)
+    {
+        var triages = new Mock<CodingAgent.Web.Ui.IUiTriageClient>();
+        triages.Setup(t => t.ListAsync(It.Is<TriageListQuery>(q => q.Tab == TriageListTab.NeedYou), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TriageListPage { Items = needYou, Total = needYou.Length });
+        var history = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        history.Setup(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary> { Items = [], Page = 1, PageSize = 100, HasMore = false });
+        Services.AddTestAccess();
+        Services.AddSingleton(triages.Object);
+        Services.AddSingleton(history.Object);
+        Services.AddSingleton(new CockpitState());
+        Services.AddSingleton(new BlockedIssuesService(Mock.Of<CodingAgent.Web.Ui.IUiBrowseClient>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<BlockedIssuesService>.Instance));
+        Services.AddSingleton(Mock.Of<IJSRuntime>());
+        return Render<Attention>();
+    }
+
+    [Fact]
+    public void Attention_EpicCheck_ReadsEpicChecked()
+    {
+        var cut = RenderAttention(
+            AsEpicCheck(ListItem(TriageStatus.NeedsReview, "Export epic", TriageSource.Issue)),
+            AsEpicCheck(ListItem(TriageStatus.NeedsReview, "Search epic", TriageSource.Issue, drafts: 1)),
+            AsEpicCheck(ListItem(TriageStatus.NeedsReview, "Login epic", TriageSource.Issue, drafts: 2)),
+            ListItem(TriageStatus.NeedsReview, "Orders stuck"));
+
+        var rows = cut.FindAll("[data-testid='attention-triage-row']");
+        rows.Select(r => r.QuerySelector("div > div:nth-child(2)")!.TextContent).Should().Equal(
+            "Epic checked — review it · Issue #431",
+            "Epic checked — review 1 issue draft · Issue #431",
+            "Epic checked — review 2 issue drafts · Issue #431",
+            "RCA ready — review it · Operator · anna");
+        rows.Select(r => r.QuerySelector(".triage-pill")!.TextContent)
+            .Should().Equal("Gaps to review", "Gaps to review", "Gaps to review", "RCA ready");
+        foreach (var epicRow in rows.Take(3))
+            epicRow.TextContent.Should().NotContain("RCA");
+    }
+
     [Fact]
     public void RunPage_TriageRun_LinksItsTriage()
     {
