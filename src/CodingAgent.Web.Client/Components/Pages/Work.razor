@@ -618,7 +618,8 @@
         if (l.Equals(AgentLabels.Next, StringComparison.OrdinalIgnoreCase)) return ("Queued", "accent");
         if (l.Equals(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)
          || l.Equals(AgentLabels.EpicApproved, StringComparison.OrdinalIgnoreCase)
-         || l.Equals(AgentLabels.EpicReview, StringComparison.OrdinalIgnoreCase)) return ("Epic", "muted");
+         || l.Equals(AgentLabels.EpicReview, StringComparison.OrdinalIgnoreCase)
+         || l.Equals(AgentLabels.EpicCheck, StringComparison.OrdinalIgnoreCase)) return ("Epic", "muted");
         if (l.Equals("backlog", StringComparison.OrdinalIgnoreCase)) return ("Parked", "muted");
         return null;
     }

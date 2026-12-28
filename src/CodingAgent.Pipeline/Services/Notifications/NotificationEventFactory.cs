@@ -55,7 +55,7 @@ public static class NotificationEventFactory
         {
             ["project"] = projectName,
             ["triage.title"] = triage.Title,
-            ["triage.state"] = TriageStateText(triage.State),
+            ["triage.state"] = TriageStateText(triage),
             ["triage.url"] = "",
             ["issue.url"] = triage.IssueUrl,
             ["drafts"] = triage.Drafts.Count.ToString(CultureInfo.InvariantCulture),
@@ -213,9 +213,9 @@ public static class NotificationEventFactory
         _ => outcome.ToString(),
     };
 
-    private static string TriageStateText(TriageState state) => state switch
+    private static string TriageStateText(TriageRecord triage) => triage.State switch
     {
-        TriageState.NeedsReview => "RCA to review",
+        TriageState.NeedsReview => triage.IsEpicCheck ? "Epic gaps to review" : "RCA to review",
         TriageState.NeedsInput => "Questions to answer",
         _ => "",
     };

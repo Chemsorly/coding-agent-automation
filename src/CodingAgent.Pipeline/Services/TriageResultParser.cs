@@ -113,6 +113,7 @@ public static class TriageResultParser
             Questions = Objects(root, "questions")
                 .Select(o => Text(o, "question") is { } q ? new TriageQuestion { Question = q, Why = Text(o, "why") } : null)
                 .OfType<TriageQuestion>().ToList(),
+            Goals = ParseGoals(root, warnings),
             Drafts = Objects(root, "drafts")
                 .Select((o, i) => new TriageDraft
                 {
@@ -130,6 +131,40 @@ public static class TriageResultParser
         return new ParseOutcome(result, null, warnings);
     }
 
+    /// <summary>
+    /// Every entry of <c>goals</c> stays in the list: an epic counts as done when all its goals are met, so an entry that
+    /// cannot be read must not disappear. It counts as missing.
+    /// </summary>
+    private static List<EpicGoal> ParseGoals(JsonObject root, List<string> warnings)
+    {
+        if (!root.TryGetPropertyValue("goals", out var node) || node is not JsonArray array)
+            return [];
+
+        var goals = new List<EpicGoal>();
+        foreach (var item in array)
+        {
+            if (item is JsonObject o && Text(o, "text") is { } text)
+            {
+                goals.Add(new EpicGoal
+                {
+                    Text = text,
+                    // An unknown state counts as missing: a goal is met only when the agent says so
+                    State = ParseEnum(Text(o, "state"), "goal state", EpicGoalState.Missing, warnings),
+                    Explanation = Text(o, "explanation"),
+                    EvidenceIds = Strings(o, "evidenceIds"),
+                });
+                continue;
+            }
+
+            warnings.Add("A goal without a text counts as missing.");
+            goals.Add(new EpicGoal
+            {
+                Text = item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : "(goal without a text)",
+            });
+        }
+        return goals;
+    }
+
     /// <summary>Maps the agent's verdict, accepting spacing, case and dash variants.</summary>
     internal static TriageVerdict? ParseVerdict(string? value) => Normalize(value) switch
     {
@@ -137,6 +172,8 @@ public static class TriageResultParser
         "inconclusive" or "unknown" or "unclear" => TriageVerdict.Inconclusive,
         "not_a_bug" or "notabug" or "not_bug" or "works_as_designed" => TriageVerdict.NotABug,
         "duplicate" or "dup" => TriageVerdict.Duplicate,
+        "gaps_found" or "gapsfound" or "gaps" => TriageVerdict.GapsFound,
+        "goals_met" or "goalsmet" or "complete" => TriageVerdict.GoalsMet,
         _ => null
     };
 
