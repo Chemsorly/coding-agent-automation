@@ -66,7 +66,7 @@
                             <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">@TriageSubline(t) · @TriageDisplay.SourceText(t.Source, t.Facts.RequestedBy, t.IssueIdentifier)</div>
                         </div>
                         <span style="display: inline-flex; align-items: center; gap: 12px; flex-shrink: 0;">
-                            <span class="triage-pill is-@TriageDisplay.StatusTone(t.Status)">@TriageDisplay.StatusLabel(t.Status)</span>
+                            <span class="triage-pill is-@TriageDisplay.StatusTone(t.Status)">@TriageDisplay.StatusLabel(t.Status, t.Facts.IsEpicCheck)</span>
                             <Icon Name="chevron-right" Size="16" Class="cockpit-row-chevron" />
                         </span>
                     </a>
@@ -188,11 +188,12 @@
     {
         if (t.Status == TriageStatus.NeedsInput)
             return "The agent has questions — answer them to re-run";
+        var ready = t.Facts.IsEpicCheck ? "Epic checked" : "RCA ready";
         return t.Facts.DraftCount switch
         {
-            0 => "RCA ready — review it",
-            1 => "RCA ready — review 1 issue draft",
-            var n => $"RCA ready — review {n} issue drafts",
+            0 => $"{ready} — review it",
+            1 => $"{ready} — review 1 issue draft",
+            var n => $"{ready} — review {n} issue drafts",
         };
     }
 

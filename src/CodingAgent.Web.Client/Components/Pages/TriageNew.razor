@@ -216,7 +216,7 @@
                             <a href="triage/@s.Id" style="display: flex; flex-direction: column; gap: 2px; text-decoration: none; color: inherit;">
                                 <span style="font-weight: 700;">@s.Title</span>
                                 <span class="triage-hint">
-                                    <span class="triage-pill is-@TriageDisplay.StatusTone(s.Status)">@TriageDisplay.StatusLabel(s.Status)</span>
+                                    <span class="triage-pill is-@TriageDisplay.StatusTone(s.Status)">@TriageDisplay.StatusLabel(s.Status, s.Facts.IsEpicCheck)</span>
                                     · @TriageDisplay.Ago(s.CreatedAt, DateTimeOffset.UtcNow)
                                 </span>
                             </a>

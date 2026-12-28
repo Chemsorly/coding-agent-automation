@@ -62,6 +62,39 @@ internal static class TriageTestData
         ],
     };
 
+    /// <summary>An epic check with gaps. The met goals are first and last, so the page's order shows.</summary>
+    public static TriageResult GapsFound(params TriageDraft[] drafts) => new()
+    {
+        Verdict = TriageVerdict.GapsFound,
+        Summary = "Only a part of the export is delivered.",
+        Goals =
+        [
+            new EpicGoal { Text = "Export as CSV", State = EpicGoalState.Met, Explanation = "The export page has a CSV button." },
+            new EpicGoal { Text = "Export as `PDF` with **page breaks**", State = EpicGoalState.Partly, Explanation = "No `break-before` rule; **tables** split." },
+            new EpicGoal { Text = "Schedule an export", State = EpicGoalState.Missing, Explanation = "   " },
+            new EpicGoal { Text = "Filter by date", State = EpicGoalState.Partly },
+            new EpicGoal { Text = "Download from the list", State = EpicGoalState.Met },
+        ],
+        Investigated = [new TriageCheck { Check = "Export page", Where = "code · storefront-web", Result = "CSV only" }],
+        Drafts = drafts,
+    };
+
+    /// <summary>An epic check that found every goal met, so it has no drafts.</summary>
+    public static TriageResult GoalsMet() => new()
+    {
+        Verdict = TriageVerdict.GoalsMet,
+        Summary = "The export is delivered.",
+        Goals =
+        [
+            new EpicGoal { Text = "Export as CSV", State = EpicGoalState.Met },
+            new EpicGoal { Text = "Export as PDF", State = EpicGoalState.Met },
+        ],
+        Investigated = [new TriageCheck { Check = "Export page", Where = "code · storefront-web", Result = "both formats" }],
+    };
+
+    /// <summary>The list row of an epic check.</summary>
+    public static TriageListItem AsEpicCheck(TriageListItem item) => item with { Facts = item.Facts with { IsEpicCheck = true } };
+
     public static TriageAttempt Attempt(string workItemId, TriageResult? result = null, TriageAttemptOutcome? outcome = null, string? failure = null) => new()
     {
         WorkItemId = workItemId,
