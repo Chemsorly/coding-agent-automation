@@ -1241,10 +1241,7 @@ public sealed class AssignmentEnricherTests
     {
         var identity = MakeConsolidationIdentity() with
         {
-            ProjectId = null,
-            ConsolidationTemplateId = null,
-            RepoProviderConfigId = "rp-queued",
-            BrainProviderConfigId = "brain-queued"
+            ProjectId = null, ConsolidationTemplateId = null, RepoProviderConfigId = "rp-queued", BrainProviderConfigId = "brain-queued"
         };
         var profileServer = new McpServerConfig { Name = "from-profile" };
         var setup = ConsolidationSetup(profiles: [MakeProfile(mcpServers: [profileServer])]);
