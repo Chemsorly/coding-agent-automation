@@ -152,6 +152,27 @@ public sealed class QueueLabelGuardTests
     }
 
     [Fact]
+    public async Task CheckAsync_EpicCheckWithItsLabel_Starts()
+    {
+        // Only the label itself: agent:in-progress would start the item anyway
+        _queue.Issue(Tracker, "42", "agent:epic-check");
+        var id = await _queue.AddAsync("42", runType: PipelineRunType.Triage, taskType: WorkItemTaskType.Triage, isEpicCheck: true);
+
+        (await _queue.DispatchAsync(id)).Dispatched.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CheckAsync_EpicCheckWithoutItsLabel_IsRemoved()
+    {
+        // The label of an ordinary triage does not queue an epic check
+        _queue.Issue(Tracker, "42", "agent:triage");
+        var id = await _queue.AddAsync("42", runType: PipelineRunType.Triage, taskType: WorkItemTaskType.Triage, isEpicCheck: true);
+
+        (await _queue.DispatchAsync(id)).Should().Be(new DispatchPendingResponse(false, "queue_label_removed"));
+        (await _queue.ReadAsync(id)).ErrorMessage.Should().Be("agent:epic-check was removed before the run started");
+    }
+
+    [Fact]
     public async Task WhenAReviewsPullRequestCarriesTheLabel_ShouldStartIt_WithoutReadingTheTracker()
     {
         _queue.PullRequest(7, "agent:next");
@@ -582,7 +603,8 @@ public sealed class QueueLabelGuardTests
             string tracker = Tracker,
             string initiatedBy = InitiatedByConstants.LoopIssue,
             PipelineRunType runType = PipelineRunType.Implementation,
-            WorkItemTaskType taskType = WorkItemTaskType.Implementation)
+            WorkItemTaskType taskType = WorkItemTaskType.Implementation,
+            bool isEpicCheck = false)
         {
             var id = Guid.NewGuid();
             await using var db = _db.CreateDbContext();
@@ -604,6 +626,7 @@ public sealed class QueueLabelGuardTests
                     InitiatedBy = initiatedBy,
                     TaskType = taskType,
                     RunType = runType,
+                    IsEpicCheck = isEpicCheck,
                     TimeoutSeconds = 3600,
                     PayloadSchemaVersion = 1,
                 }, PipelineJsonOptions.Default),

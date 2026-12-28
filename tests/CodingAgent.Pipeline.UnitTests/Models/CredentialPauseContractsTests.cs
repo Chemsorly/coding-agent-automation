@@ -337,6 +337,16 @@ public class WorkItemHoldsTests
     [Fact]
     public void QueueLabels_For_ARework_ShouldBeAgentRework() =>
         QueueLabels.For(PipelineRunType.Rework).Should().Be("agent:rework");
+
+    [Fact]
+    public void QueueLabels_For_EpicCheck_IsAgentEpicCheck_OnlyForATriage()
+    {
+        QueueLabels.For(PipelineRunType.Triage, isEpicCheck: true).Should().Be("agent:epic-check");
+        QueueLabels.For(PipelineRunType.Triage, isEpicCheck: false).Should().Be("agent:triage");
+
+        foreach (var runType in Enum.GetValues<PipelineRunType>().Where(t => t != PipelineRunType.Triage))
+            QueueLabels.For(runType, isEpicCheck: true).Should().Be(QueueLabels.For(runType), "{0} is no triage", runType);
+    }
 }
 
 /// <summary>Spec 056 req 3.6, design DD3: obsolete route sources still read from stored payloads.</summary>

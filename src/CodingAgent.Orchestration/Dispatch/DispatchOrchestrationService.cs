@@ -612,7 +612,8 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         // (decisions.md: triage scope); the assignment enricher rebuilds the list at claim time.
         return MapToRequest(result, WorkItemTaskType.Triage, PipelineRunType.Triage, _logger) with
         {
-            ProjectContext = await _infra.BuildProjectEpicContextAsync(request.Project, _logger, ct)
+            ProjectContext = await _infra.BuildProjectEpicContextAsync(request.Project, _logger, ct),
+            IsEpicCheck = request.IsEpicCheck
         };
     }
 
@@ -739,7 +740,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         // Revert the label back to the queue label that was on the issue before dispatch (QueueLabels.For).
         // Note: OCE propagates (swallowCancellation defaults false) — if the dispatch token is
         // cancelled the revert should stop, not silently succeed.
-        var revertLabel = QueueLabels.For(request.RunType) ?? AgentLabels.Next;
+        var revertLabel = QueueLabels.For(request.RunType, request.IsEpicCheck) ?? AgentLabels.Next;
         _logger.Warning(
             "Reverting failed distribution for issue {IssueIdentifier}: swapping label back to {RevertLabel} (runType={RunType})",
             request.IssueIdentifier, revertLabel, request.RunType);

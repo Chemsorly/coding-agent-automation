@@ -449,6 +449,7 @@ public class AssignmentEnricher
             IssueTitle = issue.Title,
             IssueUrl = issue.Url,
             StartedAt = DateTimeOffset.UtcNow,
+            IsEpicCheck = identity.IsEpicCheck,
         }, ct);
         if (recorded is null)
             _logger.Warning("AssignmentEnricher: the triage of {IssueIdentifier} belongs to another project; this attempt is not recorded on it",

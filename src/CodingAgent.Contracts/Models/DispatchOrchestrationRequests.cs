@@ -75,7 +75,7 @@ public sealed record DecompositionDispatchOrchestrationRequest
 /// </summary>
 public sealed record TriageDispatchOrchestrationRequest
 {
-    /// <summary>The <c>agent:triage</c> issue.</summary>
+    /// <summary>The <c>agent:triage</c> issue, or the <c>agent:epic-check</c> epic of an epic check.</summary>
     public required IssueIdentifier IssueIdentifier { get; init; }
 
     /// <summary>The tracker the issue lives in; the run is bound to it.</summary>
@@ -92,4 +92,7 @@ public sealed record TriageDispatchOrchestrationRequest
 
     /// <summary>The project the issue belongs to.</summary>
     public required PipelineProject Project { get; init; }
+
+    /// <summary>Whether this is an epic check, started by <c>agent:epic-check</c>.</summary>
+    public bool IsEpicCheck { get; init; }
 }

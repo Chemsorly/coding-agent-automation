@@ -125,6 +125,18 @@ public sealed class JobAssignmentMessageFactoryTests
         message.EpicScope.Should().BeSameAs(scope);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AssignmentMessage_CarriesIsEpicCheck(bool isEpicCheck)
+    {
+        var request = MinimalRequest() with { IsEpicCheck = isEpicCheck };
+
+        var message = JobAssignmentMessageFactory.BuildJobAssignmentMessage(Guid.NewGuid(), request);
+
+        message.IsEpicCheck.Should().Be(isEpicCheck);
+    }
+
     // ── Null defaults ─────────────────────────────────────────────────────
 
     [Fact]
