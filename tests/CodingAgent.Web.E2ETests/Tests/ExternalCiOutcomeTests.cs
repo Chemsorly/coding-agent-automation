@@ -251,7 +251,7 @@ public sealed class ExternalCiOutcomeTests : HeadlessE2ETestBase
 
     /// <summary>
     /// CI passes on the first round. No fix agent runs, so <c>RetryCount</c> is 0, and the pull request ends ready for
-    /// review with <c>agent:done</c>.
+    /// review with <c>agent:state:done</c>.
     /// </summary>
     [Fact]
     public async Task WhenCiPasses_ShouldProceedWithoutRetry()
@@ -326,7 +326,7 @@ public sealed class ExternalCiOutcomeTests : HeadlessE2ETestBase
 
     /// <summary>
     /// Reading the CI status fails on every attempt. With one infrastructure retry that is two failed reads. The run
-    /// ends Failed with a draft pull request and <c>agent:error</c>, and no fix agent runs, so <c>RetryCount</c> is 0.
+    /// ends Failed with a draft pull request and <c>agent:state:error</c>, and no fix agent runs, so <c>RetryCount</c> is 0.
     /// </summary>
     [Fact]
     public async Task WhenReadingCiStatusAlwaysFails_ShouldEndWithDraftPrWithoutFixAgent()
@@ -353,7 +353,7 @@ public sealed class ExternalCiOutcomeTests : HeadlessE2ETestBase
 
     /// <summary>
     /// CI never starts for the pushed commit. The pipeline re-pushes once, then gives up with an infrastructure failure
-    /// that names the retries. The run ends Failed with a draft pull request and <c>agent:error</c>, and no fix agent
+    /// that names the retries. The run ends Failed with a draft pull request and <c>agent:state:error</c>, and no fix agent
     /// runs: the code is not what is wrong, so <c>RetryCount</c> stays 0.
     ///
     /// <para>

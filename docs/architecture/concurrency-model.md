@@ -225,7 +225,7 @@ second replica or cycle can still pass the check; Defense 1 is the backstop.
 calls the Pipeline API before the orphan sweep changes an issue's labels. This guard fires on the **orphan-recovery path** only
 (`OrphanedLabelRecoveryService`), not on every primary dispatch decision. It prevents
 the orphan sweep from swapping an issue that a different replica has already picked up
-to `agent:error`. Primary new-run dispatch relies on the snapshot pre-check and Defense 1.
+to `agent:state:error`. Primary new-run dispatch relies on the snapshot pre-check and Defense 1.
 
 ### Known gap — no per-agent selection lock
 

@@ -6,35 +6,53 @@ See also: [Pipeline Orchestration](pipeline-orchestration.md) for the internal s
 
 ## Labels
 
-The pipeline uses these `agent:*` labels. The "Add pipeline" form creates them in the issue tracker, unless you turn that off. When you save an issue tracker under Settings → Connections and its labels are missing, the page offers to create them. The **Create labels** button on the tracker does it later: in Settings → Connections, or on the project's Pipelines tab for a tracker the project owns:
+You add some `agent:*` labels to start or approve work. The pipeline sets the others:
+
+- **`agent:state:*`** shows where the work stands. Only the pipeline sets these labels. You remove one when you want to start again.
+- **`agent:generated`** marks an issue the pipeline created. It stays on the issue next to the other labels.
+
+**Labels you add:**
+
+| Label | Color | Meaning |
+|-------|-------|---------|
+| `agent:next` | 🟢 Green | Issue or pull request is queued: an agent implements the issue, or reviews the pull request |
+| `agent:epic` | 🟣 Purple | Epic queued for decomposition analysis |
+| `agent:epic-approved` | 🟢 Green | Plan approved, queued for sub-issue creation |
+| `agent:triage` | 🔵 Teal | Problem report queued for a triage run |
+
+**Labels the pipeline sets:**
 
 | Label | Color | Meaning | Terminal? |
 |-------|-------|---------|-----------|
-| `agent:next` | 🟢 Green | Issue is queued for the pipeline to pick up | No |
-| `agent:in-progress` | 🔵 Blue | Pipeline is actively working on this issue | No |
-| `agent:error` | 🔴 Red | Pipeline failed (build errors, timeout, etc.) | Yes |
-| `agent:needs-refinement` | 🟡 Yellow | Confidence gate rejected — issue needs more detail | Yes |
-| `agent:wont-do` | ⚪ Gray | Agent determined no code changes are needed | Yes |
-| `agent:done` | 🔵 Blue | Pipeline completed, PR awaiting review | Yes |
-| `agent:cancelled` | 🟣 Light blue | Pipeline run was cancelled by user | Yes |
-| `agent:epic` | 🟣 Purple | Epic queued for decomposition analysis | No |
-| `agent:epic-review` | 🟡 Yellow | Decomposition plan posted, awaiting human approval | Yes |
-| `agent:epic-approved` | 🟢 Green | Plan approved, queued for sub-issue creation | No |
-| `agent:triage` | 🔵 Teal | Problem report queued for a triage run | No |
-| `agent:triage-review` | 🟡 Yellow | Root cause analysis posted; the issue drafts wait for review in the app | Yes |
-| `agent:generated` | 🔵 Light blue | Issue was created by the pipeline (a decomposition sub-issue, a refactoring issue or an issue created from a triage draft); stays on the issue next to its status label | No |
+| `agent:state:in-progress` | 🔵 Blue | Pipeline is actively working on this issue | No |
+| `agent:state:review` | 🟡 Yellow | The result waits for you: a decomposition plan to approve, or a root cause analysis with issue drafts to review in the app. The latest comment says which, and which label to set next | Yes |
+| `agent:state:done` | 🔵 Blue | Pipeline completed, PR awaiting review | Yes |
+| `agent:state:error` | 🔴 Red | Pipeline failed (build errors, timeout, etc.) | Yes |
+| `agent:state:needs-refinement` | 🟡 Yellow | Confidence gate rejected — issue needs more detail | Yes |
+| `agent:state:wont-do` | ⚪ Gray | Agent determined no code changes are needed, or the triage was dismissed | Yes |
+| `agent:state:cancelled` | 🟣 Light blue | Pipeline run was cancelled by user | Yes |
+| `agent:generated` | 🔵 Light blue | Issue was created by the pipeline (a decomposition sub-issue, a refactoring issue or an issue created from a triage draft) | No |
+
+### Which labels a repository gets
+
+A repository gets only the labels of the features that are switched on in its pipelines. The epic labels come with `DecompositionEnabled`, the triage labels with `TriageEnabled`.
+
+- **The polling loop creates missing labels** in the issue trackers and code repositories it polls: when it starts, and when you switch a feature on. When that fails, for example because the token may not create labels, it logs a warning and tries again after an hour.
+- **Without the loop,** the "Add pipeline" form creates them in the issue tracker, unless you turn that off. The **Create labels** button on the tracker does it at any time: in Settings → Connections, or on the project's Pipelines tab for a tracker the project owns. When you save an issue tracker under Settings → Connections and its labels are missing, the page offers to create them. A tracker that no pipeline uses yet gets the labels for implementing issues.
+- **Each label has a description** that says who sets it. An existing label without a description gets ours, with our color. A label you described yourself stays as it is.
+- Switching a feature off removes no label.
 
 Only one status label (every `agent:*` label except `agent:generated`) should be present on an issue at a time, except during the brief swap window; `agent:generated` stays next to it. The pipeline swaps labels by first adding the new label, then removing the other status labels. This add-first ordering ensures the issue is never left without a status label if the operation is interrupted mid-swap. During the brief swap window, two status labels may coexist on the issue.
 
-**Terminal labels** (`agent:done`, `agent:error`, `agent:needs-refinement`, `agent:wont-do`, `agent:cancelled`, `agent:epic-review`, `agent:triage-review`) mark states that require human action to re-queue. Remove the terminal label and add `agent:next` to retry; for `agent:epic-review`, add `agent:epic-approved` to approve the plan or `agent:epic` to request a new one; for `agent:triage-review`, re-run or dismiss from the Triage page, or replace the label with `agent:triage` for another attempt. `agent:needs-refinement` specifically indicates the issue body needs more detail — review the analysis confidence output before re-queuing.
+**Terminal labels** (`agent:state:done`, `agent:state:error`, `agent:state:needs-refinement`, `agent:state:wont-do`, `agent:state:cancelled`, `agent:state:review`) mark states that require human action to re-queue. Remove the terminal label and add `agent:next` to retry; for `agent:state:review` on an epic, add `agent:epic-approved` to approve the plan or `agent:epic` to request a new one; on a triaged issue, re-run or dismiss from the Triage page, or replace the label with `agent:triage` for another attempt. `agent:state:needs-refinement` specifically indicates the issue body needs more detail — review the analysis confidence output before re-queuing.
 
 ## Flow 1: Happy Path
 
 1. **User** adds `agent:next` label to a GitHub issue
 2. **Pipeline** picks it up (manually via the web UI, or automatically in closed-loop mode)
-3. **Pipeline** swaps label to `agent:in-progress`
+3. **Pipeline** swaps label to `agent:state:in-progress`
 4. **Pipeline** analyzes the issue, generates code, runs quality gates, creates a PR
-5. **Pipeline** adds `agent:done` label on success
+5. **Pipeline** adds `agent:state:done` label on success
 6. **User** reviews and merges the PR
 
 ## Flow 2: Confidence Gate Rejection (Needs Refinement)
@@ -44,9 +62,9 @@ Only one status label (every `agent:*` label except `agent:generated`) should be
 3. **Pipeline** posts two comments to the issue:
    - `## 🤖 Agent Analysis` — a short summary on top (verdict, reason, plan, blocking issues, concerns) and the agent's full analysis in a collapsed block
    - `## ⚠️ Analysis Gate: Needs Refinement` — the reason and the blocking issues to fix
-4. **Pipeline** swaps label to `agent:needs-refinement`
+4. **Pipeline** swaps label to `agent:state:needs-refinement`
 5. **User** reads the feedback, edits the issue description to address blocking issues
-6. **User** removes `agent:needs-refinement` and re-adds `agent:next`
+6. **User** removes `agent:state:needs-refinement` and re-adds `agent:next`
 7. **Pipeline** detects the re-queue (gate rejection comment is newer than analysis comment), forces a fresh analysis (a refreshed analysis edits the same comment; the comment records when it was last written, and later runs compare against that time)
 
 ## Flow 3: Confidence Gate — Won't Do
@@ -54,15 +72,15 @@ Only one status label (every `agent:*` label except `agent:generated`) should be
 1. **User** adds `agent:next` label
 2. **Pipeline** analyzes the issue and determines no code changes are needed (bug already fixed, feature already exists, working as designed)
 3. **Pipeline** posts analysis + `## 🚫 Analysis Gate: Won't Do` comment with reasoning
-4. **Pipeline** swaps label to `agent:wont-do`, marks run as Completed
-5. **User** can disagree: remove `agent:wont-do`, re-add `agent:next` to force re-analysis
+4. **Pipeline** swaps label to `agent:state:wont-do`, marks run as Completed
+5. **User** can disagree: remove `agent:state:wont-do`, re-add `agent:next` to force re-analysis
 
 ## Flow 4: Quality Gate Failure with Draft PR
 
 1. **Pipeline** generates code but quality gates fail (build errors, test failures, etc.)
 2. **Pipeline** retries up to `maxRetries` times, giving the agent error feedback each time
 3. If retries are exhausted, **pipeline** creates a **draft PR** with the failing code
-4. **Pipeline** swaps label to `agent:error`
+4. **Pipeline** swaps label to `agent:state:error`
 5. **User** can review the draft PR, fix issues manually, or close it
 
 ### Quality-gate configuration changes stay a draft
@@ -75,24 +93,24 @@ Mark the PR ready before you queue the issue again for changes: a run closes eve
 
 ### When GitHub does not mark the PR ready
 
-If GitHub does not accept the change to ready for review, the pipeline tries once more after 5 seconds. If the PR is still a draft, the run output says so and the PR stays a draft with the issue on agent:done; mark it ready by hand.
+If GitHub does not accept the change to ready for review, the pipeline tries once more after 5 seconds. If the PR is still a draft, the run output says so and the PR stays a draft with the issue on agent:state:done; mark it ready by hand.
 
 ## Flow 5: Pipeline Error
 
 1. **Pipeline** encounters an unrecoverable error (clone failure, timeout, provider error)
-2. **Pipeline** swaps label to `agent:error`, records the failure reason
-3. **User** can investigate via the web UI output log, fix the underlying issue, then remove `agent:error` and re-add `agent:next`
+2. **Pipeline** swaps label to `agent:state:error`, records the failure reason
+3. **User** can investigate via the web UI output log, fix the underlying issue, then remove `agent:state:error` and re-add `agent:next`
 
 ## Flow 6: PR Rework
 
 1. **User** adds `agent:next` label to an issue that already has an open agent-created PR
 2. **Pipeline** detects the existing PR by matching the branch name pattern (`feature/auto-{issueNumber}-*`)
-3. **Pipeline** swaps label to `agent:in-progress`, enters rework mode
+3. **Pipeline** swaps label to `agent:state:in-progress`, enters rework mode
 4. **Pipeline** checks out the existing PR branch and rebases it onto main. Main is authoritative: where the branch and main changed the same file, main's version is kept and the branch's change to it is dropped. A branch rename of a file main changed or deleted is dropped too, because the rebase does no rename detection and would otherwise leave the branch's stale copy next to main's version. For each such file, `.agent/rework-context.md` records the dropped change, main's change and main's commits
 5. **Pipeline** builds a rework prompt from the dropped files (if any) and/or PR review feedback. It tells the agent to re-apply only what the issue still needs, and not changes outside the issue's scope or changes main has since made in another way. Only comments by [verified authors](#verified-authors) count as review feedback.
 6. **Pipeline** re-runs code generation and quality gates using the rework prompt
 7. **Pipeline** pushes to the existing branch (updates the PR automatically) and refreshes the PR body with current quality gate results
-8. **Pipeline** adds `agent:done` label on success
+8. **Pipeline** adds `agent:state:done` label on success
 
 If the user wants a fresh run instead of rework, they close the existing PR first, then add `agent:next`. The pipeline only enters rework mode when an open, non-draft agent PR exists for the issue. An open draft agent PR (left by a run whose quality gates failed, Flow 4) is closed, and the run starts on a fresh branch.
 
@@ -100,15 +118,15 @@ If the user wants a fresh run instead of rework, they close the existing PR firs
 
 1. **User** adds `agent:epic` label to a high-level GitHub issue describing a feature or goal
 2. **Pipeline** picks it up (in closed-loop mode when `DecompositionEnabled` is true on the template)
-3. **Pipeline** swaps label to `agent:in-progress`
+3. **Pipeline** swaps label to `agent:state:in-progress`
 4. **Pipeline** explores the codebase, downloads open issues for deduplication, generates a decomposition plan, validates it via adversarial review
-5. **Pipeline** posts the plan as a comment on the epic, swaps label to `agent:epic-review`
+5. **Pipeline** posts the plan as a comment on the epic, swaps label to `agent:state:review`
 6. **User** reviews the proposed sub-issues on GitHub
 7. **User** approves by swapping label to `agent:epic-approved`, OR requests changes by posting a comment and swapping back to `agent:epic`
 8. **Pipeline** picks up the approved epic, generates full sub-issue descriptions, creates GitHub issues sequentially with dependency resolution
-9. **Pipeline** posts a summary comment listing created sub-issues, swaps label to `agent:done`
+9. **Pipeline** posts a summary comment listing created sub-issues, swaps label to `agent:state:done`
 
-If either phase fails, the label is swapped to `agent:error`. The user can retry by removing `agent:error` and adding `agent:epic` (re-runs Phase 1) or `agent:epic-approved` (re-runs Phase 2 only).
+If either phase fails, the label is swapped to `agent:state:error`. The user can retry by removing `agent:state:error` and adding `agent:epic` (re-runs Phase 1) or `agent:epic-approved` (re-runs Phase 2 only).
 
 ### Cross-Repository Epic Decomposition
 
@@ -124,13 +142,13 @@ See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-ep
 
 1. **User** adds `agent:triage` to an issue describing a problem (what happened, what was expected)
 2. **Pipeline** picks it up in closed-loop mode when a template polling that tracker has `TriageEnabled`, or when the tracker is the project's epic tracker and a template of the project has `TriageEnabled`
-3. **Pipeline** swaps the label to `agent:in-progress`
+3. **Pipeline** swaps the label to `agent:state:in-progress`
 4. **Pipeline** investigates with every repository of the project, its MCP servers, the open and recently closed issues and earlier triages, reviews the analysis adversarially, and posts (or updates) one RCA comment on the issue
-5. **Pipeline** swaps the label to `agent:triage-review`, whatever the verdict
+5. **Pipeline** swaps the label to `agent:state:review`, whatever the verdict
 6. **User** reviews the RCA and the issue drafts on the app's Triage page, edits drafts, and creates the ones they want — or dismisses the triage, or asks for another attempt
-7. **App** creates the issues, posts a summary comment and swaps the label to `agent:done` (dismissed: a short comment and `agent:wont-do`)
+7. **App** creates the issues, posts a summary comment and swaps the label to `agent:state:done` (dismissed: a short comment and `agent:state:wont-do`)
 
-To ask for another attempt from the tracker, post a comment and replace `agent:triage-review` with `agent:triage`; the next attempt reads the newest 50 comments by verified authors and the newest 50 by other authors. A failed dispatch returns the issue to `agent:triage`. Operators can also start a triage without an issue on the Triage page. See [Triage](triage.md).
+To ask for another attempt from the tracker, post a comment and replace `agent:state:review` with `agent:triage`; the next attempt reads the newest 50 comments by verified authors and the newest 50 by other authors. A failed dispatch returns the issue to `agent:triage`. Operators can also start a triage without an issue on the Triage page. See [Triage](triage.md).
 
 ## Verified authors
 
@@ -167,7 +185,7 @@ An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or 
 When the pipeline loop is active, it polls for `agent:next` issues automatically:
 
 - Issues are processed FIFO (oldest `CreatedAt` first)
-- Issues with `agent:error` or `agent:needs-refinement` are **skipped** (even if they also have `agent:next`)
+- Issues with `agent:state:error` or `agent:state:needs-refinement` are **skipped** (even if they also have `agent:next`)
 - Runs execute in parallel, each in its own Kubernetes Job. Each poll cycle dispatches up to `closedLoopMaxRunsPerCycle` items (0 = no limit). How many run at once is capped by the agent limits, per job template and for all agents, set in the Helm chart and lowered under Settings → Agents → Capacity (see [Configuration — Agent Capacity](configuration.md#agent-capacity)), and by the available credential PVCs; chats count toward the limits too. Decomposition is additionally capped by `MaxConcurrentDecompositions`. Work beyond that capacity waits in the queue (Work page) until a slot frees up
 - Configurable poll interval and max runs per cycle. When every enabled template has failed `closedLoopMaxConsecutivePollFailures` polls in a row (default 5), the loop pauses for `closedLoopCircuitBreakerCooldown` (default 5 minutes) or until someone resumes it
 - To take queued work back out, remove the label that queued it: `agent:next` from the issue or pull request, `agent:epic` or `agent:epic-approved` from an epic, `agent:triage` from a triage issue. The label is checked right before the run starts. When it is gone, the work leaves the queue, no agent starts, the run shows as cancelled with the reason in the run history, and the pipeline changes no label. A review whose pull request was closed leaves the queue the same way. Put the label back to queue the work again; the loop takes it once five minutes have passed since it left the queue. Work queued by hand (dispatch drawers, Work backlog, re-dispatch) needs no label: remove it on the Work page

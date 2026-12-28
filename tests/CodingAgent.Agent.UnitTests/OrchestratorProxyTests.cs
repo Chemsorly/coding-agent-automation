@@ -87,7 +87,7 @@ public class OrchestratorProxyTests
 
         var proxy = new OrchestratorProxy(() => connection, "job-42");
 
-        var act = () => proxy.SwapLabelAsync("issue-1", "agent:done", CancellationToken.None);
+        var act = () => proxy.SwapLabelAsync("issue-1", "agent:state:done", CancellationToken.None);
 
         // Should throw because the connection isn't started
         await act.Should().ThrowAsync<InvalidOperationException>();

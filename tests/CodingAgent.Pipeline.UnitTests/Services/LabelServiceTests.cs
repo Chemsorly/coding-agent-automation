@@ -235,95 +235,12 @@ public sealed class LabelServiceTests
         await act.Should().NotThrowAsync();
     }
 
-    // ── EnsureAgentLabelsAsync ────────────────────────────────────────────
-
-    [Fact]
-    public async Task EnsureAgentLabelsAsync_IssueTargetNotFound_ReturnsFalse()
-    {
-        _configStore.Setup(s => s.GetProviderConfigByIdAsync(It.IsAny<string>(), ProviderKind.Issue, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ProviderConfig?)null);
-
-        var result = await _sut.EnsureAgentLabelsAsync(
-            new ProviderConfigId("github"), LabelTargetKind.Issue, CancellationToken.None);
-
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task EnsureAgentLabelsAsync_IssueTargetFound_ReturnsProviderResult()
-    {
-        var config = MakeConfig("github", ProviderKind.Issue);
-        _configStore.Setup(s => s.GetProviderConfigByIdAsync("github", ProviderKind.Issue, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(config);
-
-        var mockProvider = new Mock<IIssueProvider>();
-        mockProvider.Setup(p => p.EnsureAgentLabelsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        mockProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
-        _providerFactory.Setup(f => f.CreateIssueProvider(config)).Returns(mockProvider.Object);
-
-        var result = await _sut.EnsureAgentLabelsAsync(
-            new ProviderConfigId("github"), LabelTargetKind.Issue, CancellationToken.None);
-
-        result.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task EnsureAgentLabelsAsync_PRTargetNotFound_ReturnsFalse()
-    {
-        _configStore.Setup(s => s.GetProviderConfigByIdAsync(It.IsAny<string>(), ProviderKind.Repository, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ProviderConfig?)null);
-
-        var result = await _sut.EnsureAgentLabelsAsync(
-            new ProviderConfigId("github-repo"), LabelTargetKind.PullRequest, CancellationToken.None);
-
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task EnsureAgentLabelsAsync_PRTargetFound_ReturnsProviderResult()
-    {
-        var config = MakeConfig("github-repo", ProviderKind.Repository);
-        _configStore.Setup(s => s.GetProviderConfigByIdAsync("github-repo", ProviderKind.Repository, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(config);
-
-        var mockProvider = new Mock<IRepositoryProvider>();
-        mockProvider.Setup(p => p.EnsureAgentLabelsForPullRequestsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        mockProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
-        _providerFactory.Setup(f => f.CreateRepositoryProvider(config)).Returns(mockProvider.Object);
-
-        var result = await _sut.EnsureAgentLabelsAsync(
-            new ProviderConfigId("github-repo"), LabelTargetKind.PullRequest, CancellationToken.None);
-
-        result.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task EnsureAgentLabelsAsync_UnknownTargetKind_ReturnsFalse()
-    {
-        var result = await _sut.EnsureAgentLabelsAsync(
-            new ProviderConfigId("cfg"), (LabelTargetKind)999, CancellationToken.None);
-
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task EnsureAgentLabelsAsync_WhenExceptionThrown_ReturnsFalse()
-    {
-        _configStore.Setup(s => s.GetProviderConfigByIdAsync(It.IsAny<string>(), ProviderKind.Issue, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("store error"));
-
-        var result = await _sut.EnsureAgentLabelsAsync(
-            new ProviderConfigId("github"), LabelTargetKind.Issue, CancellationToken.None);
-
-        result.Should().BeFalse();
-    }
-
     // ── SwapIssueLabelAsync — currentLabels filtering (AC3) ───────────────
 
     [Fact]
     public async Task SwapLabelAsync_IssuePath_WhenIssueHasOneAgentLabel_OnlyRemovesThatLabel()
     {
-        // Arrange: issue has only agent:in-progress.
+        // Arrange: issue has only agent:state:in-progress.
         var config = MakeConfig("github", ProviderKind.Issue);
         _configStore.Setup(s => s.GetProviderConfigByIdAsync("github", ProviderKind.Issue, It.IsAny<CancellationToken>()))
             .ReturnsAsync(config);
@@ -350,7 +267,7 @@ public sealed class LabelServiceTests
             new ProviderConfigId("github"), new IssueIdentifier("GH-1"),
             AgentLabels.Done, LabelTargetKind.Issue, CancellationToken.None);
 
-        // Assert: only agent:in-progress is removed (the one label actually on the issue).
+        // Assert: only agent:state:in-progress is removed (the one label actually on the issue).
         mockProvider.Verify(
             p => p.RemoveLabelAsync(new IssueIdentifier("GH-1"), AgentLabels.InProgress, It.IsAny<CancellationToken>()),
             Times.Once);

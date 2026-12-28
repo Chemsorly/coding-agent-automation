@@ -102,13 +102,13 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
 
         // 4. Apply the pre-resolved label from the HTTP path (if provided), then compute target label.
         //    resolvedFinalLabel is set by WorkItemStatusTransitionService when the HTTP POST payload
-        //    carries agent:needs-refinement; it is null for all other callers (timeouts, reconciliation,
-        //    operator cancel). When non-null, it overrides the default agent:error fallback.
+        //    carries agent:state:needs-refinement; it is null for all other callers (timeouts, reconciliation,
+        //    operator cancel). When non-null, it overrides the default agent:state:error fallback.
         if (CompletionOutcomeResolver.IsApplicableFinalLabel(resolvedFinalLabel))
             run.FinalLabel = resolvedFinalLabel;
 
         // 5. Compute the target label — skip for consolidation runs (they have no issue label),
-        //    respect pipeline-determined FinalLabel, fall back to agent:error.
+        //    respect pipeline-determined FinalLabel, fall back to agent:state:error.
         string? errorLabel = null;
         if (!run.IsConsolidation())
         {
@@ -181,7 +181,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         return run;
     }
 
-    /// <summary>The issue goes back to its queue (spec 056 req 6.3), never to agent:error; consolidation has no label.</summary>
+    /// <summary>The issue goes back to its queue (spec 056 req 6.3), never to agent:state:error; consolidation has no label.</summary>
     private async Task RestoreQueueLabelAsync(PipelineRun? run, RequeueTarget target, CancellationToken ct)
     {
         const string caller = "RunLifecycleManager.RequeueRunAsync";
@@ -314,7 +314,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         run.CurrentStep = PipelineStep.Cancelled;
 
         // 2. Transition WorkItem in DB. When another path moved it to a different terminal status first (e.g. the
-        //    JobController's Failed for a timeout, which keeps agent:error, #3009), the run's history and label
+        //    JobController's Failed for a timeout, which keeps agent:state:error, #3009), the run's history and label
         //    follow the WorkItem, as in CompleteRunAsync.
         var effectiveStatus = await TransitionWorkItemAsync(runId, WorkItemStatus.Cancelled, ct);
         if (effectiveStatus != WorkItemStatus.Cancelled)
@@ -414,7 +414,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
                 agentId);
         }
 
-        // 3. Swap label to agent:in-progress (best-effort)
+        // 3. Swap label to agent:state:in-progress (best-effort)
         // For Review and Rework runs, use repoProviderConfigId (PR labels live on repo provider).
         // For all others, use issueProviderConfigId.
         var providerForLabel = runType.IsPullRequestRun()

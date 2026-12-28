@@ -829,7 +829,7 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
 
     /// <summary>
     /// A provider failure while posting the won't-do comment is non-fatal: the run still ends Completed
-    /// with agent:wont-do and GateRejected, not Failed.
+    /// with agent:state:wont-do and GateRejected, not Failed.
     /// </summary>
     [Fact]
     public async Task HandleWontDoGate_PostCommentThrows_EndsRunCompletedWithWontDoLabel()

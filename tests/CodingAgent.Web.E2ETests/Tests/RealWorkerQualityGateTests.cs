@@ -248,7 +248,7 @@ public sealed class RealWorkerQualityGateTests : HeadlessE2ETestBase
 
     /// <summary>
     /// Every gate pass fails. The fix loop uses all 3 retries, one extra feedback call collects the failure (it does not
-    /// count against <c>MaxRetries</c>), and the run ends Failed with a draft pull request and <c>agent:error</c>.
+    /// count against <c>MaxRetries</c>), and the run ends Failed with a draft pull request and <c>agent:state:error</c>.
     ///
     /// <para>
     /// Validator calls: the initial fail and one after each of the 3 fixes. Exhaustion goes straight to the draft

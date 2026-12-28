@@ -35,7 +35,7 @@ public class OrchestratorRunServicePropertyTests
 
     /// <summary>
     /// Property 14: Final Label Matches Completion State
-    /// Completed and !IsDraftPr → agent:done; Failed or IsDraftPr → agent:error; Cancelled → agent:cancelled.
+    /// Completed and !IsDraftPr → agent:state:done; Failed or IsDraftPr → agent:state:error; Cancelled → agent:state:cancelled.
     /// **Validates: Requirements 7.4**
     /// </summary>
     [Property(MaxTest = 20)]
@@ -47,17 +47,17 @@ public class OrchestratorRunServicePropertyTests
         if (isCancelled)
         {
             finalStep = PipelineStep.Cancelled;
-            expectedLabel = "agent:cancelled";
+            expectedLabel = "agent:state:cancelled";
         }
         else if (isFailed || isDraftPr)
         {
             finalStep = isFailed ? PipelineStep.Failed : PipelineStep.Completed;
-            expectedLabel = "agent:error";
+            expectedLabel = "agent:state:error";
         }
         else
         {
             finalStep = PipelineStep.Completed;
-            expectedLabel = "agent:done";
+            expectedLabel = "agent:state:done";
         }
 
         var label = DetermineFinalLabel(finalStep, isDraftPr);
@@ -66,18 +66,18 @@ public class OrchestratorRunServicePropertyTests
 
     /// <summary>
     /// Property 15: Failed Dispatch Label Revert
-    /// Failed dispatch reverts label from agent:in-progress to agent:next.
+    /// Failed dispatch reverts label from agent:state:in-progress to agent:next.
     /// **Validates: Requirements 7.7**
     /// </summary>
     [Fact]
     public void FailedDispatch_RevertsLabel()
     {
         // The label revert logic: on dispatch failure, the label should go back to agent:next
-        var currentLabel = "agent:in-progress";
+        var currentLabel = "agent:state:in-progress";
         var revertedLabel = "agent:next";
 
         // Simulate: dispatch failed, revert label
-        currentLabel.Should().Be("agent:in-progress");
+        currentLabel.Should().Be("agent:state:in-progress");
         revertedLabel.Should().Be("agent:next");
     }
 
@@ -206,9 +206,9 @@ public class OrchestratorRunServicePropertyTests
     {
         return finalStep switch
         {
-            PipelineStep.Cancelled => "agent:cancelled",
-            PipelineStep.Completed when !isDraftPr => "agent:done",
-            _ => "agent:error"
+            PipelineStep.Cancelled => "agent:state:cancelled",
+            PipelineStep.Completed when !isDraftPr => "agent:state:done",
+            _ => "agent:state:error"
         };
     }
 }

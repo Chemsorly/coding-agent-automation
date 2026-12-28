@@ -192,10 +192,10 @@ public class ParameterObjectTests
             OnStepChanged: null,
             Ct: CancellationToken.None,
             RethrowOnSigterm: default,
-            CancelledLabel: "agent:cancelled");
+            CancelledLabel: "agent:state:cancelled");
 
         req.Assignment.Should().BeSameAs(assignment);
-        req.CancelledLabel.Should().Be("agent:cancelled");
+        req.CancelledLabel.Should().Be("agent:state:cancelled");
         req.RethrowOnSigterm.Should().Be(default(CancellationToken));
     }
 

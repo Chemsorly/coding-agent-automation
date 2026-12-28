@@ -374,7 +374,7 @@ public class PreparingForPullRequestPropertyTests
             .ReturnsAsync((string?)null);
         mockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<IssueComment>());
-        mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         var mockRepoProvider = new Mock<IRepositoryProvider>();

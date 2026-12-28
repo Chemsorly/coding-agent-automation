@@ -26,7 +26,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 ///
 /// <para>
 /// Each test uses its own pull request number. The PR carries <c>agent:next</c> and the claim moves it to
-/// <c>agent:in-progress</c> and, when the run completes, to <c>agent:done</c>.
+/// <c>agent:state:in-progress</c> and, when the run completes, to <c>agent:state:done</c>.
 /// </para>
 /// </summary>
 [Trait("Category", "E2E")]
@@ -372,8 +372,8 @@ public sealed class RealWorkerPrReviewTests : HeadlessE2ETestBase
             .ToList();
 
     /// <summary>
-    /// The pull request ends with <c>agent:done</c> alone: the run's own swaps removed <c>agent:next</c> and
-    /// <c>agent:in-progress</c>. The state is polled, as the swap is the last thing the hub does for the run.
+    /// The pull request ends with <c>agent:state:done</c> alone: the run's own swaps removed <c>agent:next</c> and
+    /// <c>agent:state:in-progress</c>. The state is polled, as the swap is the last thing the hub does for the run.
     /// </summary>
     private async Task AssertPrLabelIsDoneAsync(int prNumber)
     {

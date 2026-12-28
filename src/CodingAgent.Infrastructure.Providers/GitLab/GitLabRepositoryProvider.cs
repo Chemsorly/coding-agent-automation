@@ -301,14 +301,6 @@ public partial class GitLabRepositoryProvider : GitLabProviderBase, IRepositoryP
         }, ct);
     }
 
-    /// <inheritdoc />
-    public Task<bool> EnsureAgentLabelsForPullRequestsAsync(CancellationToken ct)
-    {
-        // GitLab labels are project-scoped — issues and MRs share the same namespace.
-        // No additional label creation needed for MRs.
-        return Task.FromResult(true);
-    }
-
     // ─── MR/Review Operations (implemented in GitLabRepositoryProvider.MergeRequests.cs) ───
 
     // ─── Private Helpers ─────────────────────────────────────────────────────────

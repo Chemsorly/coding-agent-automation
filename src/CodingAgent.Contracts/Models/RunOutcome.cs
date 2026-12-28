@@ -18,10 +18,10 @@ public enum RunOutcome
     /// <summary>The run opened a draft pull request.</summary>
     DraftPr = 2,
 
-    /// <summary>The analysis gate decided no code change is needed (<c>agent:wont-do</c>).</summary>
+    /// <summary>The analysis gate decided no code change is needed (<c>agent:state:wont-do</c>).</summary>
     WontDo = 3,
 
-    /// <summary>The analysis gate decided the issue is not ready (<c>agent:needs-refinement</c>).</summary>
+    /// <summary>The analysis gate decided the issue is not ready (<c>agent:state:needs-refinement</c>).</summary>
     NeedsRefinement = 4,
 
     /// <summary>The run failed.</summary>

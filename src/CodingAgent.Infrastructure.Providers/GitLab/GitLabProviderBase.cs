@@ -5,6 +5,7 @@ using Polly;
 using Polly.Timeout;
 using Serilog;
 using CodingAgent.Infrastructure.Resilience;
+using CodingAgent.Pipeline.Models;
 using PipelineRateLimitExceededException = CodingAgent.Pipeline.Models.RateLimitExceededException;
 
 namespace CodingAgent.Infrastructure.GitLab;
@@ -16,6 +17,8 @@ namespace CodingAgent.Infrastructure.GitLab;
 /// </summary>
 public abstract class GitLabProviderBase : IAsyncDisposable
 {
+    private const string EnsureAgentLabelsOperation = "EnsureAgentLabels";
+
     private readonly GitLabClientProvider _clientProvider;
     private readonly ResiliencePipeline _readPipeline;
     private readonly ResiliencePipeline _writePipeline;
@@ -118,6 +121,44 @@ public abstract class GitLabProviderBase : IAsyncDisposable
     /// </summary>
     protected Task<string> GetTokenAsync(CancellationToken ct)
         => _clientProvider.GetTokenAsync(ct);
+
+    /// <summary>
+    /// Creates the missing ones of <paramref name="labels"/>. An existing one without a description gets ours and our
+    /// color; a label a person described stays as it is. Issues and merge requests share one list, which includes the
+    /// labels of the project's groups.
+    /// </summary>
+    public async Task<bool> EnsureAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(labels);
+        var existing = await ExecuteWithResilienceAsync(
+            client => Task.Run(() => client.Labels.ForProject(ProjectId).ToList(), ct), EnsureAgentLabelsOperation, ct);
+
+        var allExist = true;
+        foreach (var (name, color, description) in AgentLabels.Definitions.Where(d => labels.Contains(d.Name)))
+        {
+            var label = existing.Find(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (label is not null && !string.IsNullOrEmpty(label.Description))
+                continue;
+            try
+            {
+                await ExecuteWriteWithResilienceAsync(
+                    client => Task.Run(() => label is null
+                        ? client.Labels.CreateProjectLabel(ProjectId, new ProjectLabelCreate { Name = name, Color = $"#{color}", Description = description })
+                        : client.Labels.EditProjectLabel(ProjectId, new ProjectLabelEdit { Name = label.Name, Color = $"#{color}", Description = description }), ct),
+                    EnsureAgentLabelsOperation, ct);
+            }
+            catch (GitLabException ex) when (label is null && ex.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
+            {
+                // Created by someone else in the meantime (409 Conflict, or 400 with an "already exists" message)
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Log.Warning(ex, "Failed to create or describe agent label '{LabelName}' in project {ProjectId}", name, ProjectId);
+                allExist &= label is not null;
+            }
+        }
+        return allExist;
+    }
 
     /// <summary>
     /// Validates the provider configuration by retrieving project metadata from the GitLab API.

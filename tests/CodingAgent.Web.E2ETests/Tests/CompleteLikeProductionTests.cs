@@ -67,9 +67,9 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
     /// <list type="bullet">
     ///   <item>Transition the WorkItem to <see cref="WorkItemStatus.Succeeded"/></item>
     ///   <item>Persist a history entry with <see cref="PipelineStep.Completed"/></item>
-    ///   <item>Apply the <c>agent:done</c> label to the issue</item>
+    ///   <item>Apply the <c>agent:state:done</c> label to the issue</item>
     /// </list>
-    /// The <c>agent:done</c> label is applied by the hub path
+    /// The <c>agent:state:done</c> label is applied by the hub path
     /// (<c>HandleJobCompletedAsync → SwapLabelAndPostCommentAsync</c>), so
     /// <see cref="HeadlessE2ETestBase.WaitForHistoryAsync"/> is used as the timing anchor to avoid
     /// asserting on labels before the SignalR handler has finished.
@@ -118,7 +118,7 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
         Assert.NotNull(workItem.CompletedAt);
 
         // Assert: history entry exists with FinalStep == Completed.
-        // IMPORTANT: WaitForHistoryAsync is the correct timing anchor here because agent:done
+        // IMPORTANT: WaitForHistoryAsync is the correct timing anchor here because agent:state:done
         // is applied by the hub path (HandleJobCompletedAsync → SwapLabelAndPostCommentAsync),
         // which runs inline inside the SignalR handler. History is persisted before the label
         // swap, so once history is visible the swap has also completed. Asserting on LabelChanges
@@ -130,7 +130,7 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
         Assert.NotNull(history);
         Assert.Equal(PipelineStep.Completed, history.FinalStep);
 
-        // Assert: issue received the agent:done label (safe to check after WaitForHistoryAsync).
+        // Assert: issue received the agent:state:done label (safe to check after WaitForHistoryAsync).
         // TODO: [WARNING] WaitForHistoryAsync as a timing anchor assumes history is persisted
         // before the label swap in HandleJobCompletedAsync. If the ordering is reversed (label swap
         // precedes history write), the label assertion below could run before AddLabelAsync has
@@ -142,9 +142,9 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
             .Select(lc => lc.Label)
             .ToList();
         Assert.True(labelAdds.Contains(AgentLabels.Done),
-            $"Expected agent:done label to be added. Actual adds: {string.Join(", ", labelAdds)}");
+            $"Expected agent:state:done label to be added. Actual adds: {string.Join(", ", labelAdds)}");
         // TODO: [WARNING] Also assert that AgentLabels.Error was NOT added for a successful run.
-        // Without this, a bug that applies agent:error in addition to agent:done would go undetected.
+        // Without this, a bug that applies agent:state:error in addition to agent:state:done would go undetected.
         // See review-findings.md [WARNING] TestQualityReviewer — CompleteLikeProductionTests.cs:75.
     }
 
@@ -153,13 +153,13 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
     /// <see cref="PipelineStep.Failed"/> should:
     /// <list type="bullet">
     ///   <item>Transition the WorkItem to <see cref="WorkItemStatus.Failed"/></item>
-    ///   <item>Apply the <c>agent:error</c> label to the issue</item>
+    ///   <item>Apply the <c>agent:state:error</c> label to the issue</item>
     /// </list>
-    /// The <c>agent:error</c> label is applied synchronously by <c>FailRunWithLabelAsync</c>
+    /// The <c>agent:state:error</c> label is applied synchronously by <c>FailRunWithLabelAsync</c>
     /// inside the HTTP POST handler (before the HTTP response is returned). It exercises
     /// <c>WorkItemStatusTransitionService.ResolveFailedFinalLabel</c>: the payload's
-    /// <c>Result</c> JSON is parsed, and because no <c>FinalLabel = agent:needs-refinement</c>
-    /// is set, the fallback <c>agent:error</c> is used.
+    /// <c>Result</c> JSON is parsed, and because no <c>FinalLabel = agent:state:needs-refinement</c>
+    /// is set, the fallback <c>agent:state:error</c> is used.
     /// </summary>
     [Fact]
     public async Task CompleteLikeProduction_Failed_WorkItemFailed_LabelError()
@@ -182,7 +182,7 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
         // Act — complete with Failed via the production two-channel path.
         // The Result JSON in the HTTP POST body must be parseable by ResolveFailedFinalLabel
         // (it is: CompleteLikeProductionAsync serializes the payload with PipelineJsonOptions.Default).
-        // Because no FinalLabel = agent:needs-refinement is set, the fallback agent:error is applied.
+        // Because no FinalLabel = agent:state:needs-refinement is set, the fallback agent:state:error is applied.
         await agent.CompleteLikeProductionAsync(assignment.JobId, new JobCompletionPayload
         {
             FinalStep = PipelineStep.Failed,
@@ -209,14 +209,14 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
         // the omission here would silently hide that regression.
         // See review-findings.md [WARNING] TestQualityReviewer — CompleteLikeProductionTests.cs:140.
 
-        // Assert: issue received the agent:error label.
-        // For the Failed case, agent:error is applied synchronously inside the HTTP POST handler
+        // Assert: issue received the agent:state:error label.
+        // For the Failed case, agent:state:error is applied synchronously inside the HTTP POST handler
         // (via FailRunWithLabelAsync), so it is safe to assert immediately after
         // WaitForWorkItemStatusAsync(Failed) without an additional polling anchor.
-        // TODO: [WARNING] This assertion cannot distinguish whether agent:error was applied by the
+        // TODO: [WARNING] This assertion cannot distinguish whether agent:state:error was applied by the
         // HTTP POST handler (via FailRunWithLabelAsync/ResolveFailedFinalLabel) or by the hub path
         // (ReportJobCompleted → HandleJobCompletedAsync). If the HTTP channel silently fails,
-        // the hub path would still apply agent:error, making the test pass without the HTTP
+        // the hub path would still apply agent:state:error, making the test pass without the HTTP
         // channel having executed. Now that PostStatusHttpAsync throws on non-2xx responses, this
         // risk is mitigated — but a positive assertion that the label was set *before* the hub
         // call (e.g. checking label state between the two channel calls) would fully close the gap.
@@ -226,6 +226,6 @@ public sealed class CompleteLikeProductionTests : HeadlessE2ETestBase
             .Select(lc => lc.Label)
             .ToList();
         Assert.True(labelAdds.Contains(AgentLabels.Error),
-            $"Expected agent:error label to be added. Actual adds: {string.Join(", ", labelAdds)}");
+            $"Expected agent:state:error label to be added. Actual adds: {string.Join(", ", labelAdds)}");
     }
 }

@@ -1013,10 +1013,10 @@ public class RefactoringExecutorTests : IDisposable
         {
             Items = new[]
             {
-                new IssueSummary { Identifier = "100", Title = "Implemented refactoring", Labels = new[] { "agent:generated", "agent:done" }, Description = scanFooter, IsAuthorVerified = true },
-                new IssueSummary { Identifier = "101", Title = "Rejected refactoring", Labels = new[] { "agent:generated", "agent:wont-do" }, Description = scanFooter, IsAuthorVerified = true },
+                new IssueSummary { Identifier = "100", Title = "Implemented refactoring", Labels = new[] { "agent:generated", "agent:state:done" }, Description = scanFooter, IsAuthorVerified = true },
+                new IssueSummary { Identifier = "101", Title = "Rejected refactoring", Labels = new[] { "agent:generated", "agent:state:wont-do" }, Description = scanFooter, IsAuthorVerified = true },
                 // A decomposition sub-issue shares agent:generated but is not a scan proposal
-                new IssueSummary { Identifier = "102", Title = "Sub-issue of an epic", Labels = new[] { "agent:generated", "agent:done" }, Description = "## Summary\nPart 2 of the epic.", IsAuthorVerified = true }
+                new IssueSummary { Identifier = "102", Title = "Sub-issue of an epic", Labels = new[] { "agent:generated", "agent:state:done" }, Description = "## Summary\nPart 2 of the epic.", IsAuthorVerified = true }
             },
             Page = 1,
             PageSize = 50,
@@ -1064,7 +1064,7 @@ public class RefactoringExecutorTests : IDisposable
             [
                 new IssueSummary
                 {
-                    Identifier = "3236", Title = "Stop swallowing cancellation", Labels = ["agent:generated", "agent:done"],
+                    Identifier = "3236", Title = "Stop swallowing cancellation", Labels = ["agent:generated", "agent:state:done"],
                     Description = $"*{RefactoringIssueBodyFormatter.GeneratedIssueFooter}.*",
                     IsAuthorVerified = true
                 }
@@ -1115,7 +1115,7 @@ public class RefactoringExecutorTests : IDisposable
                 [
                     new IssueSummary
                     {
-                        Identifier = "3236", Title = "Stop swallowing cancellation", Labels = ["agent:generated", "agent:done"],
+                        Identifier = "3236", Title = "Stop swallowing cancellation", Labels = ["agent:generated", "agent:state:done"],
                         Description = $"*{RefactoringIssueBodyFormatter.GeneratedIssueFooter}.*",
                         IsAuthorVerified = true
                     }
@@ -1170,7 +1170,7 @@ public class RefactoringExecutorTests : IDisposable
                 [
                     new IssueSummary
                     {
-                        Identifier = "7", Title = "Remove dead helper", Labels = ["agent:generated", "agent:done"],
+                        Identifier = "7", Title = "Remove dead helper", Labels = ["agent:generated", "agent:state:done"],
                         Description = $"*{RefactoringIssueBodyFormatter.GeneratedIssueFooter}.*",
                         IsAuthorVerified = true
                     }

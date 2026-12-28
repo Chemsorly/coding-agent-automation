@@ -325,7 +325,7 @@ public sealed class ExternalCiTerminalPathTests : HeadlessE2ETestBase
 
     /// <summary>
     /// CI never appears and the PR was merged. The run ends <c>PrMerged</c>, which reports <c>Succeeded</c> with no
-    /// retry used and <c>agent:done</c>.
+    /// retry used and <c>agent:state:done</c>.
     /// </summary>
     [Fact]
     public async Task WhenPrIsMergedDuringPoll_ShouldEndCleanlyWithDoneLabel()
@@ -344,7 +344,7 @@ public sealed class ExternalCiTerminalPathTests : HeadlessE2ETestBase
 
     /// <summary>
     /// CI never appears and the PR was closed without merging. The run ends <c>PrClosed</c>, which reports
-    /// <c>Cancelled</c> with <c>agent:cancelled</c>. The run's history row may show <c>Cancelled</c> as its last step,
+    /// <c>Cancelled</c> with <c>agent:state:cancelled</c>. The run's history row may show <c>Cancelled</c> as its last step,
     /// so only the worker's reported <c>PrClosed</c> is asserted.
     /// </summary>
     [Fact]
@@ -383,7 +383,7 @@ public sealed class ExternalCiTerminalPathTests : HeadlessE2ETestBase
     /// <summary>
     /// Both the push and the push after the fix agent are refused. The second refusal is an infrastructure failure, so
     /// the loop stops without a second fix agent although <c>MaxRetries</c> is 3, and the run ends <c>Failed</c> with a
-    /// draft PR and <c>agent:error</c>.
+    /// draft PR and <c>agent:state:error</c>.
     ///
     /// <para>
     /// Both pushes fail before the first CI poll, so CI is never waited on. The draft finalization pushes a third time;

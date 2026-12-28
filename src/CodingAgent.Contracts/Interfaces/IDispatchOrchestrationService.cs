@@ -56,7 +56,7 @@ public interface IDispatchOrchestrationService
     /// handles the confirm/revert lifecycle:
     /// <list type="bullet">
     ///   <item>On failure → reverts the label and removes the dangling run.</item>
-    ///   <item>On success (not queued) → confirms the label swap to <c>agent:in-progress</c>.</item>
+    ///   <item>On success (not queued) → confirms the label swap to <c>agent:state:in-progress</c>.</item>
     ///   <item>On success (queued) → no label swap (drain service handles it later).</item>
     /// </list>
     /// </summary>
@@ -80,7 +80,7 @@ public interface IDispatchOrchestrationService
 
     /// <summary>
     /// Confirms the distribution was successful by swapping the issue label to
-    /// <c>agent:in-progress</c>. Call this when <see cref="IWorkDistributor.DistributeAsync"/>
+    /// <c>agent:state:in-progress</c>. Call this when <see cref="IWorkDistributor.DistributeAsync"/>
     /// returns <c>Success = true</c> AND <see cref="DistributionResult.Queued"/> is <c>false</c>
     /// (agent actually accepted the job, not just queued as Pending).
     /// </summary>

@@ -344,13 +344,13 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
     }
 
     /// <inheritdoc />
-    public async Task<bool> HasAgentLabelsAsync(CancellationToken ct)
+    public async Task<bool> HasAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct)
     {
         var repoLabels = await ExecuteWithResilienceAsync(
             client => client.Issue.Labels.GetAllForRepository(Owner, Repo),
             "HasAgentLabels", ct);
         var repoLabelNames = repoLabels.Select(l => l.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return AgentLabels.All.All(name => repoLabelNames.Contains(name));
+        return labels.All(repoLabelNames.Contains);
     }
 
     /// <inheritdoc />
@@ -380,30 +380,6 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
             Log.Error(ex, "Repository not found or app lacks access: {Owner}/{Repo}", Owner, Repo);
             throw new InvalidOperationException("Repository not found or app lacks access", ex);
         }
-    }
-
-    public async Task<bool> EnsureAgentLabelsAsync(CancellationToken ct)
-    {
-        var allSucceeded = true;
-        foreach (var (name, color) in AgentLabels.Definitions)
-        {
-            try
-            {
-                await ExecuteWithResilienceAsync(
-                    c => c.Issue.Labels.Create(Owner, Repo, new NewLabel(name, color)),
-                    "EnsureAgentLabels", ct);
-            }
-            catch (ApiValidationException)
-            {
-                // Label already exists — skip
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                Log.Warning(ex, "Failed to create agent label {LabelName} on {Owner}/{Repo}", name, Owner, Repo);
-                allSucceeded = false;
-            }
-        }
-        return allSucceeded;
     }
 
     /// <inheritdoc />

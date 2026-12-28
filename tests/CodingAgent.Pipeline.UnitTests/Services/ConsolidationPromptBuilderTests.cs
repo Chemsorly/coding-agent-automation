@@ -159,7 +159,7 @@ public class ConsolidationPromptBuilderTests
     {
         var issues = new[]
         {
-            new IssueSummary { Identifier = "315", Title = "Extract shared retry logic", Labels = new[] { "agent:generated", "agent:done" } }
+            new IssueSummary { Identifier = "315", Title = "Extract shared retry logic", Labels = new[] { "agent:generated", "agent:state:done" } }
         };
 
         var result = ConsolidationPromptBuilder.BuildProposalOutcomeContext(issues);
@@ -176,8 +176,8 @@ public class ConsolidationPromptBuilderTests
     {
         var issues = new[]
         {
-            new IssueSummary { Identifier = "320", Title = "Restructure interfaces", Labels = new[] { "agent:generated", "agent:wont-do" } },
-            new IssueSummary { Identifier = "322", Title = "Replace serializer", Labels = new[] { "agent:generated", "agent:cancelled" } }
+            new IssueSummary { Identifier = "320", Title = "Restructure interfaces", Labels = new[] { "agent:generated", "agent:state:wont-do" } },
+            new IssueSummary { Identifier = "322", Title = "Replace serializer", Labels = new[] { "agent:generated", "agent:state:cancelled" } }
         };
 
         var result = ConsolidationPromptBuilder.BuildProposalOutcomeContext(issues);
@@ -193,9 +193,9 @@ public class ConsolidationPromptBuilderTests
     {
         var issues = new[]
         {
-            new IssueSummary { Identifier = "1", Title = "Done", Labels = new[] { "agent:done" } },
+            new IssueSummary { Identifier = "1", Title = "Done", Labels = new[] { "agent:state:done" } },
             new IssueSummary { Identifier = "2", Title = "Ambiguous", Labels = new[] { "agent:generated" } },
-            new IssueSummary { Identifier = "3", Title = "Rejected", Labels = new[] { "agent:wont-do" } }
+            new IssueSummary { Identifier = "3", Title = "Rejected", Labels = new[] { "agent:state:wont-do" } }
         };
 
         var result = ConsolidationPromptBuilder.BuildProposalOutcomeContext(issues);
@@ -210,8 +210,8 @@ public class ConsolidationPromptBuilderTests
     {
         var issues = new[]
         {
-            new IssueSummary { Identifier = "3236", Title = "Stop swallowing cancellation", Labels = new[] { "agent:done" } },
-            new IssueSummary { Identifier = "3240", Title = "Delete placeholder", Labels = new[] { "agent:done" } }
+            new IssueSummary { Identifier = "3236", Title = "Stop swallowing cancellation", Labels = new[] { "agent:state:done" } },
+            new IssueSummary { Identifier = "3240", Title = "Delete placeholder", Labels = new[] { "agent:state:done" } }
         };
         var feedback = new Dictionary<string, string> { ["3236"] = "partial scope: the outer catch at L777 was missed" };
 

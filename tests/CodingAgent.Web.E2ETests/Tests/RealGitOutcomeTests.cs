@@ -185,7 +185,7 @@ public sealed class RealGitOutcomeTests : HeadlessE2ETestBase
     /// <summary>
     /// The code generation script writes nothing. The seeded <c>.gitignore</c> already holds <c>.agent/</c>, so
     /// <c>EnsureAgentGitignoreStep</c> edits nothing either, and the branch has no commit ahead of <c>main</c>.
-    /// The run ends <c>Failed</c> with <c>AgentError</c>, opens no pull request and sets <c>agent:error</c>.
+    /// The run ends <c>Failed</c> with <c>AgentError</c>, opens no pull request and sets <c>agent:state:error</c>.
     ///
     /// The branch itself is pushed before the pipeline finds no commits ahead, so the test does not look at the remote.
     /// </summary>
@@ -244,7 +244,7 @@ public sealed class RealGitOutcomeTests : HeadlessE2ETestBase
     /// <summary>
     /// The work item's payload links pull request 41, which is already merged. <c>CreateBranchStep</c> ends the run
     /// before any git change and before any agent call: the work item is <c>Succeeded</c>, the issue is
-    /// <c>agent:done</c>, the pull request is untouched and no branch is pushed.
+    /// <c>agent:state:done</c>, the pull request is untouched and no branch is pushed.
     /// </summary>
     [Fact]
     public async Task WhenLinkedPrAlreadyMerged_ShouldSucceedWithoutAgentCallsOrCommits()
@@ -317,7 +317,7 @@ public sealed class RealGitOutcomeTests : HeadlessE2ETestBase
 
     /// <summary>
     /// The work item's payload links pull request 42, which was closed without a merge. The run ends before any agent
-    /// call: the work item is <c>Cancelled</c> and the issue is <c>agent:cancelled</c>.
+    /// call: the work item is <c>Cancelled</c> and the issue is <c>agent:state:cancelled</c>.
     /// </summary>
     [Fact]
     public async Task WhenLinkedPrAlreadyClosed_ShouldEndCancelledWithCancelledLabel()
@@ -454,7 +454,7 @@ public sealed class RealGitOutcomeTests : HeadlessE2ETestBase
     /// <summary>
     /// The code generation script writes <c>sonar-project.properties</c>, a quality-gate configuration file, and a
     /// source file. The pipeline leaves the pull request a draft and adds a warning to its body. The run itself still
-    /// ends <c>Succeeded</c> with <c>agent:done</c>, because the run was not a draft run.
+    /// ends <c>Succeeded</c> with <c>agent:state:done</c>, because the run was not a draft run.
     /// </summary>
     [Fact]
     public async Task WhenBranchChangesGateConfig_ShouldLeavePrDraftWithWarning()

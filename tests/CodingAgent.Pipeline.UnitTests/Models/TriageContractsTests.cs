@@ -15,23 +15,24 @@ public sealed class TriageContractsTests
     [Fact]
     public void TriageLabels_AreDefined_SoTheyAreCreatedWithTheOthers()
     {
-        AgentLabels.All.Should().Contain([AgentLabels.Triage, AgentLabels.TriageReview]);
-        AgentLabels.SwapTargets.Should().Contain([AgentLabels.Triage, AgentLabels.TriageReview]);
+        AgentLabels.All.Should().Contain([AgentLabels.Triage, AgentLabels.Review]);
+        AgentLabels.SwapTargets.Should().Contain([AgentLabels.Triage, AgentLabels.Review]);
     }
 
     [Fact]
-    public void TriageReview_IsTerminalAndDispatchIneligible_LikeEpicReview()
+    public void Review_IsTerminalAndDispatchIneligible()
     {
-        AgentLabels.TerminalLabels.Should().Contain(AgentLabels.TriageReview);
-        AgentLabels.DispatchIneligibleLabels.Should().Contain(AgentLabels.TriageReview);
+        AgentLabels.TerminalLabels.Should().Contain(AgentLabels.Review);
+        AgentLabels.DispatchIneligibleLabels.Should().Contain(AgentLabels.Review);
     }
 
     [Fact]
-    public void TriageLabels_AreNotGatedAndNotHousekeepingActive()
+    public void TriageLabels_AreNotGated_AndTriageIsNotHousekeepingActive()
     {
-        // Drafts are approved in the app, so no triage label is a human-approval label; triage has no branches.
-        AgentLabels.DispatchGatedLabels.Should().NotContain([AgentLabels.Triage, AgentLabels.TriageReview]);
-        AgentLabels.HousekeepingActiveLabels.Should().NotContain([AgentLabels.Triage, AgentLabels.TriageReview]);
+        // Drafts are approved in the app, so no triage label is a human-approval label. Triage has no branches; the
+        // review label is active because an epic's plan waits with it too.
+        AgentLabels.DispatchGatedLabels.Should().NotContain([AgentLabels.Triage, AgentLabels.Review]);
+        AgentLabels.HousekeepingActiveLabels.Should().NotContain(AgentLabels.Triage).And.Contain(AgentLabels.Review);
     }
 
     [Fact]
@@ -39,18 +40,18 @@ public sealed class TriageContractsTests
     {
         var precedence = AgentLabels.DualLabelResolutionPrecedence.ToList();
 
-        precedence.Should().Contain([AgentLabels.Triage, AgentLabels.TriageReview]);
-        precedence.IndexOf(AgentLabels.TriageReview).Should().BeLessThan(precedence.IndexOf(AgentLabels.InProgress));
+        precedence.Should().Contain([AgentLabels.Triage, AgentLabels.Review]);
+        precedence.IndexOf(AgentLabels.Review).Should().BeLessThan(precedence.IndexOf(AgentLabels.InProgress));
         precedence.IndexOf(AgentLabels.Triage).Should().BeGreaterThan(precedence.IndexOf(AgentLabels.InProgress));
     }
 
     [Theory]
     [InlineData(AgentLabels.Triage, AgentLabels.InProgress)]
-    [InlineData(AgentLabels.InProgress, AgentLabels.TriageReview)]
+    [InlineData(AgentLabels.InProgress, AgentLabels.Review)]
     [InlineData(AgentLabels.InProgress, AgentLabels.Triage)]
-    [InlineData(AgentLabels.TriageReview, AgentLabels.Triage)]
-    [InlineData(AgentLabels.TriageReview, AgentLabels.Done)]
-    [InlineData(AgentLabels.TriageReview, AgentLabels.WontDo)]
+    [InlineData(AgentLabels.Review, AgentLabels.Triage)]
+    [InlineData(AgentLabels.Review, AgentLabels.Done)]
+    [InlineData(AgentLabels.Review, AgentLabels.WontDo)]
     [InlineData(AgentLabels.Error, AgentLabels.Triage)]
     public void LabelStateMachine_AllowsTheTriageTransitions(string from, string to)
     {
@@ -60,7 +61,7 @@ public sealed class TriageContractsTests
     [Fact]
     public void LabelStateMachine_DoesNotLetATriagedIssueJumpToImplementation()
     {
-        LabelStateMachine.IsValidTransition(AgentLabels.TriageReview, AgentLabels.Next).Should().BeFalse();
+        LabelStateMachine.IsValidTransition(AgentLabels.Review, AgentLabels.Next).Should().BeFalse();
     }
 
     // ── Constants ────────────────────────────────────────────────────────────

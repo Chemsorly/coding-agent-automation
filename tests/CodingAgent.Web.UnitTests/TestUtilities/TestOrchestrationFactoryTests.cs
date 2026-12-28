@@ -23,7 +23,7 @@ public class TestOrchestrationFactoryTests
     public async Task NoOpLabelService_SwapLabelAsync_WithTargetKind_Completes()
     {
         var svc = TestOrchestrationFactory.NoOpLabelService.Instance;
-        var act = () => svc.SwapLabelAsync("ip-1", "owner/repo#1", "agent:done",
+        var act = () => svc.SwapLabelAsync("ip-1", "owner/repo#1", "agent:state:done",
             LabelTargetKind.Issue, CancellationToken.None);
         await act.Should().NotThrowAsync();
     }
@@ -32,8 +32,8 @@ public class TestOrchestrationFactoryTests
     public async Task NoOpLabelService_SwapLabelAsync_WithExpectedLabel_Completes()
     {
         var svc = TestOrchestrationFactory.NoOpLabelService.Instance;
-        var act = () => svc.SwapLabelAsync("ip-1", "owner/repo#1", "agent:done",
-            LabelTargetKind.Issue, "agent:in-progress", CancellationToken.None);
+        var act = () => svc.SwapLabelAsync("ip-1", "owner/repo#1", "agent:state:done",
+            LabelTargetKind.Issue, "agent:state:in-progress", CancellationToken.None);
         await act.Should().NotThrowAsync();
     }
 
@@ -41,17 +41,9 @@ public class TestOrchestrationFactoryTests
     public async Task NoOpLabelService_SwapLabelStrictAsync_Completes()
     {
         var svc = TestOrchestrationFactory.NoOpLabelService.Instance;
-        var act = () => svc.SwapLabelStrictAsync("ip-1", "owner/repo#1", "agent:done",
+        var act = () => svc.SwapLabelStrictAsync("ip-1", "owner/repo#1", "agent:state:done",
             LabelTargetKind.Issue, CancellationToken.None);
         await act.Should().NotThrowAsync();
-    }
-
-    [Fact]
-    public async Task NoOpLabelService_EnsureAgentLabelsAsync_ReturnsTrue()
-    {
-        var svc = TestOrchestrationFactory.NoOpLabelService.Instance;
-        var result = await svc.EnsureAgentLabelsAsync("ip-1", LabelTargetKind.Issue, CancellationToken.None);
-        result.Should().BeTrue();
     }
 
     // ── NullHistoryService ────────────────────────────────────────────────

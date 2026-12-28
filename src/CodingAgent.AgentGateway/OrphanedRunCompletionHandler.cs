@@ -57,7 +57,7 @@ internal sealed class OrphanedRunCompletionHandler
         // Fetch the full work item record for the label swap below.
         // The record includes TaskType and RepoProviderConfigId which are needed to:
         //   - select the correct label target (PullRequest for Review and Rework runs, Issue for all others)
-        //   - apply payload.FinalLabel when valid (e.g. agent:epic-review for a DecompositionAnalysis)
+        //   - apply payload.FinalLabel when valid (e.g. agent:state:review for a DecompositionAnalysis)
         // The reverted label on the issue depends on the run type (see RevertFailedDistributionAsync).
         // Duplicate dispatch is prevented by the partial unique index on WorkItems
         // (IssueIdentifier, IssueProviderConfigId) filtered to non-terminal statuses,
@@ -82,10 +82,10 @@ internal sealed class OrphanedRunCompletionHandler
         // Determine the label to apply — mirrors the logic in SwapLabelAndPostCommentAsync:
         // use payload.FinalLabel when it is a known swap-target agent label, else fall back to a
         // step-based default that depends on the task type.
-        //   - DecompositionAnalysis (Phase 1) sends FinalLabel = agent:epic-review via PostDecompositionPlanStep.
-        //   - Decomposition (Phase 2) sends no FinalLabel → falls back to agent:done (Completed default).
-        //   - Review sends no FinalLabel → falls back to agent:done (same as the normal completion path).
-        //   - Implementation / Consolidation → agent:done.
+        //   - DecompositionAnalysis (Phase 1) sends FinalLabel = agent:state:review via PostDecompositionPlanStep.
+        //   - Decomposition (Phase 2) sends no FinalLabel → falls back to agent:state:done (Completed default).
+        //   - Review sends no FinalLabel → falls back to agent:state:done (same as the normal completion path).
+        //   - Implementation / Consolidation → agent:state:done.
         // CompletionOutcomeResolver.IsApplicableFinalLabel uses AgentLabels.SwapTargets (All minus
         // agent:generated). agent:generated is a provenance/kind label that must not be used as a
         // pipeline status — accepting it would corrupt the label state machine by stripping every
@@ -106,7 +106,7 @@ internal sealed class OrphanedRunCompletionHandler
             {
                 WorkItemTaskType.Review => AgentLabels.Done,
                 // A completed triage waits for a person to review its drafts in the app
-                WorkItemTaskType.Triage => AgentLabels.TriageReview,
+                WorkItemTaskType.Triage => AgentLabels.Review,
                 _ => AgentLabels.Done
             },
             _ => null

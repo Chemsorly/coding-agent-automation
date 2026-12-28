@@ -232,8 +232,8 @@ public class PipelineLoopServiceTests : IAsyncDisposable
             {
                 Items = new List<IssueSummary>
                 {
-                    new() { Identifier = "1", Title = "Errored", Labels = new[] { "agent:next", "agent:error" }, CreatedAt = new DateTime(2026, 1, 1) },
-                    new() { Identifier = "2", Title = "Also Errored", Labels = new[] { "agent:next", "agent:error" }, CreatedAt = new DateTime(2026, 1, 2) }
+                    new() { Identifier = "1", Title = "Errored", Labels = new[] { "agent:next", "agent:state:error" }, CreatedAt = new DateTime(2026, 1, 1) },
+                    new() { Identifier = "2", Title = "Also Errored", Labels = new[] { "agent:next", "agent:state:error" }, CreatedAt = new DateTime(2026, 1, 2) }
                 },
                 Page = 1,
                 PageSize = PipelineConstants.DefaultPageSize,
@@ -252,7 +252,7 @@ public class PipelineLoopServiceTests : IAsyncDisposable
         while (!svc.StatusMessage.Contains("Cycle complete", StringComparison.OrdinalIgnoreCase) && DateTime.UtcNow < deadline)
             await Task.Delay(50);
 
-        // No issues should have been processed (all have agent:error)
+        // No issues should have been processed (all have agent:state:error)
         Assert.Equal(0, svc.ProcessedCount);
 
         svc.StopLoop();
@@ -269,8 +269,8 @@ public class PipelineLoopServiceTests : IAsyncDisposable
             {
                 Items = new List<IssueSummary>
                 {
-                    new() { Identifier = "1", Title = "Errored", Labels = new[] { "agent:next", "agent:error" }, CreatedAt = new DateTime(2026, 1, 1) },
-                    new() { Identifier = "2", Title = "Needs Refinement", Labels = new[] { "agent:next", "agent:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 2) }
+                    new() { Identifier = "1", Title = "Errored", Labels = new[] { "agent:next", "agent:state:error" }, CreatedAt = new DateTime(2026, 1, 1) },
+                    new() { Identifier = "2", Title = "Needs Refinement", Labels = new[] { "agent:next", "agent:state:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 2) }
                 },
                 Page = 1,
                 PageSize = PipelineConstants.DefaultPageSize,
@@ -305,8 +305,8 @@ public class PipelineLoopServiceTests : IAsyncDisposable
             {
                 Items = new List<IssueSummary>
                 {
-                    new() { Identifier = "1", Title = "Needs Refinement 1", Labels = new[] { "agent:next", "agent:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 1) },
-                    new() { Identifier = "2", Title = "Needs Refinement 2", Labels = new[] { "agent:next", "agent:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 2) }
+                    new() { Identifier = "1", Title = "Needs Refinement 1", Labels = new[] { "agent:next", "agent:state:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 1) },
+                    new() { Identifier = "2", Title = "Needs Refinement 2", Labels = new[] { "agent:next", "agent:state:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 2) }
                 },
                 Page = 1,
                 PageSize = PipelineConstants.DefaultPageSize,
@@ -339,8 +339,8 @@ public class PipelineLoopServiceTests : IAsyncDisposable
             {
                 Items = new List<IssueSummary>
                 {
-                    new() { Identifier = "1", Title = "Errored", Labels = new[] { "agent:next", "agent:error" }, CreatedAt = new DateTime(2026, 1, 1) },
-                    new() { Identifier = "2", Title = "Needs Refinement", Labels = new[] { "agent:next", "agent:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 2) }
+                    new() { Identifier = "1", Title = "Errored", Labels = new[] { "agent:next", "agent:state:error" }, CreatedAt = new DateTime(2026, 1, 1) },
+                    new() { Identifier = "2", Title = "Needs Refinement", Labels = new[] { "agent:next", "agent:state:needs-refinement" }, CreatedAt = new DateTime(2026, 1, 2) }
                 },
                 Page = 1,
                 PageSize = PipelineConstants.DefaultPageSize,
@@ -2140,6 +2140,36 @@ public class PipelineLoopServiceTests : IAsyncDisposable
 
         Assert.Contains("Polling 1 template every", svc.StatusMessage);
         Assert.DoesNotContain("1 templates", svc.StatusMessage);
+
+        svc.StopLoop();
+        await BackgroundWait.StoppedAsync(svc);
+        cts.Cancel();
+        try { await svc.StopAsync(CancellationToken.None); } catch { }
+    }
+
+    [Fact]
+    public async Task Loop_CreatesTheLabelsItsTrackerNeeds_AndNoOthers()
+    {
+        _mockIssueProvider.Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<IssueSummary>
+            {
+                Items = new List<IssueSummary>(),
+                Page = 1,
+                PageSize = PipelineConstants.DefaultPageSize,
+                HasMore = false
+            });
+
+        var svc = CreateService();
+        using var cts = new CancellationTokenSource();
+        await svc.StartAsync(cts.Token);
+        await svc.StartLoopAsync();
+
+        await BackgroundWait.CycleCompleteAsync(svc);
+
+        _mockIssueProvider.Verify(p => p.EnsureAgentLabelsAsync(
+            It.Is<IReadOnlySet<string>>(l => l.Contains(AgentLabels.Next) && !l.Contains(AgentLabels.Epic) && !l.Contains(AgentLabels.Triage)),
+            It.IsAny<CancellationToken>()), Times.Once);
 
         svc.StopLoop();
         await BackgroundWait.StoppedAsync(svc);

@@ -454,9 +454,9 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
 
         var hub = CreateHub();
-        await hub.RequestLabelChange("job-1", "agent:error");
+        await hub.RequestLabelChange("job-1", "agent:state:error");
 
-        _mockIssueOps.Verify(s => s.SwapLabelAsync(run, "agent:error"), Times.Once);
+        _mockIssueOps.Verify(s => s.SwapLabelAsync(run, "agent:state:error"), Times.Once);
     }
 
     [Fact]
@@ -465,7 +465,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns((PipelineRun?)null);
 
         var hub = CreateHub();
-        await hub.RequestLabelChange("job-1", "agent:error");
+        await hub.RequestLabelChange("job-1", "agent:state:error");
 
         _mockIssueOps.Verify(s => s.SwapLabelAsync(It.IsAny<PipelineRun>(), It.IsAny<string>()), Times.Never);
     }
@@ -2336,7 +2336,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
     {
         // On first rejection (dispatch race), the work item should be re-queued
         // (transitioned back to Pending) so the drain service picks it up again.
-        // Only after max retries (3) should it permanently fail with agent:error.
+        // Only after max retries (3) should it permanently fail with agent:state:error.
         var agent = CreateAgent();
         var run = CreateRun("job-requeue-1");
         _mockFacade.Setup(f => f.GetByConnectionId("conn-1")).Returns(agent);
@@ -2353,7 +2353,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         // Should NOT transition to Failed
         _mockFacade.Verify(f => f.TransitionWorkItemAsync("job-requeue-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
             It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Never);
-        // Should NOT swap label to agent:error (item will be retried)
+        // Should NOT swap label to agent:state:error (item will be retried)
         _mockLabelService.Verify(s => s.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Error, It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -2361,7 +2361,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
     public async Task JobRejected_ThirdRejection_PermanentlyFails()
     {
         // After 3 rejections, the work item should be permanently marked as Failed
-        // with agent:error label — human intervention needed.
+        // with agent:state:error label — human intervention needed.
         var agent = CreateAgent();
         var run = CreateRun("job-maxretry-1");
         _mockFacade.Setup(f => f.GetByConnectionId("conn-1")).Returns(agent);
@@ -2377,7 +2377,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Verify(f => f.TransitionWorkItemAsync("job-maxretry-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
             It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once);
         _mockFacade.Verify(f => f.RequeueWorkItemAsync("job-maxretry-1", It.IsAny<CancellationToken>()), Times.Never);
-        // Should swap label to agent:error
+        // Should swap label to agent:state:error
         _mockLabelService.Verify(s => s.SwapLabelAsync("issue-cfg-1", "org/repo#42", AgentLabels.Error, LabelTargetKind.Issue, It.IsAny<CancellationToken>()), Times.Once);
     }
 

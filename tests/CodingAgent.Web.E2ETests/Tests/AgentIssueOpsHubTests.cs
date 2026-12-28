@@ -196,7 +196,7 @@ public sealed class AgentIssueOpsHubTests : HeadlessE2ETestBase
 
     /// <summary>
     /// Scenario 3: RequestLabelChange with an allowed label applies it to the issue.
-    /// agent:in-progress is in AgentLabels.All so it passes both the validity guard and the
+    /// agent:state:in-progress is in AgentLabels.All so it passes both the validity guard and the
     /// DispatchGatedLabels guard and reaches SwapLabelAsync.
     /// </summary>
     [Fact]

@@ -79,7 +79,7 @@ internal sealed class RegularJobCompletionStrategy : IJobCompletionStrategy
                 // path's status and label stand and the caller skips its label swap. When it takes
                 // effect (a Succeeded run that outlived a Timeout or InfrastructureFailure, #2146) or the
                 // item is already at this status, the caller applies this payload's label; keeping the
-                // other path's agent:error would contradict the recovered status.
+                // other path's agent:state:error would contradict the recovered status.
                 _logger.Warning(
                     "CompleteRunAsync returned null for job {JobId} (another terminal path won — HTTP Failed or RevertFailedDistributionAsync), attempting direct DB transition",
                     jobId.Value);
@@ -89,7 +89,7 @@ internal sealed class RegularJobCompletionStrategy : IJobCompletionStrategy
         catch (Exception ex)
         {
             // The label follows the defensive transition too: when it is rejected, another path's status and
-            // label stand (#3009: a JobController timeout keeps agent:error).
+            // label stand (#3009: a JobController timeout keeps agent:state:error).
             outcomeApplied = await DefensiveRunCleanupAsync(jobId, run, payload, workItemStatus, ex);
         }
 

@@ -16,7 +16,7 @@ namespace CodingAgent.Api.IntegrationTests.Dispatch;
 /// Spec 051 2.3c: the drawers' manual dispatch moved from the web host's drawer services into the API.
 /// These cover what the web's IssueDrawerServiceTests, PrReviewDrawerServiceTests and
 /// EpicDrawerServiceTests covered at the provider level. The issue or pull request is now read from the
-/// provider, not taken from the browser: the force-requeue of a blocking label, the epic-review and
+/// provider, not taken from the browser: the force-requeue of a blocking label, the agent:state:review and
 /// dependency refusals, the epic phase and tracker, and the messages. The RunPage's re-dispatch, which
 /// now queues the run, is covered at the end.
 /// </summary>
@@ -214,7 +214,7 @@ public class ManualDispatchServiceTests
 
     /// <summary>
     /// Manual dispatch of an issue with a blocking label is a force-requeue: agent:next is set and the
-    /// blocking label removed before the work item is created. agent:epic-review is refused instead.
+    /// blocking label removed before the work item is created. agent:state:review is refused instead.
     /// </summary>
     [Theory]
     [InlineData(AgentLabels.Cancelled)]
@@ -245,13 +245,13 @@ public class ManualDispatchServiceTests
     }
 
     [Fact]
-    public async Task DispatchIssueAsync_AwaitingEpicReview_IsRefused_BeforeAnyLabelOrDispatch()
+    public async Task DispatchIssueAsync_WaitingForReview_IsRefused_BeforeAnyLabelOrDispatch()
     {
-        HasIssue(_issues, "99", "Epic awaiting approval", AgentLabels.EpicReview);
+        HasIssue(_issues, "99", "Epic or triage awaiting a decision", AgentLabels.Review);
 
         var act = () => Service().DispatchIssueAsync(Target(), "99", CancellationToken.None);
 
-        (await act.Should().ThrowAsync<DispatchRefusedException>()).WithMessage("*human approval*epic approval workflow*");
+        (await act.Should().ThrowAsync<DispatchRefusedException>()).WithMessage("*agent:epic-approved*Triage page*agent:next*");
         _issues.Verify(t => t.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         _issues.Verify(t => t.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         _orchestration.VerifyNoOtherCalls();

@@ -386,8 +386,8 @@ public class CreateSubIssuesStepTests : IDisposable
     public async Task ExecuteAsync_ProposalWithAgentStatusLabels_DropsThemAll()
     {
         // All agent status labels except agent:next and agent:generated must be stripped.
-        // TODO: This test covers agent:epic, agent:in-progress, agent:done, agent:error but does NOT
-        // assert that agent:cancelled, agent:wont-do, agent:needs-refinement, or agent:epic-approved
+        // TODO: This test covers agent:epic, agent:state:in-progress, agent:state:done, agent:state:error but does NOT
+        // assert that agent:state:cancelled, agent:state:wont-do, agent:state:needs-refinement, or agent:epic-approved
         // are also dropped. If any of those labels were mistakenly removed from AgentLabels.All the
         // regression would go undetected. Consider extending to the full AgentLabels.All member set,
         // or converting to a [Theory, MemberData] test parameterised over all agent label strings.

@@ -248,11 +248,11 @@ public class TemplatePolllerInstanceTests
     // Expected rules: docs/internals/decomposition-implementation.md, "Eligibility Filters".
 
     /// <summary>
-    /// Phase 1: an agent:epic issue that also carries agent:epic-review (its plan awaits human approval),
-    /// agent:in-progress, agent:error or agent:done is not queued, while a clean epic next to it is.
+    /// Phase 1: an agent:epic issue that also carries agent:state:review (its plan awaits human approval),
+    /// agent:state:in-progress, agent:state:error or agent:state:done is not queued, while a clean epic next to it is.
     /// </summary>
     [Theory]
-    [InlineData(AgentLabels.EpicReview)]
+    [InlineData(AgentLabels.Review)]
     [InlineData(AgentLabels.InProgress)]
     [InlineData(AgentLabels.Error)]
     [InlineData(AgentLabels.Done)]
@@ -276,8 +276,8 @@ public class TemplatePolllerInstanceTests
     }
 
     /// <summary>
-    /// Phase 2: an agent:epic-approved issue that also carries agent:in-progress, agent:error or
-    /// agent:done is not queued, while a clean approved epic next to it is.
+    /// Phase 2: an agent:epic-approved issue that also carries agent:state:in-progress, agent:state:error or
+    /// agent:state:done is not queued, while a clean approved epic next to it is.
     /// </summary>
     [Theory]
     [InlineData(AgentLabels.InProgress)]

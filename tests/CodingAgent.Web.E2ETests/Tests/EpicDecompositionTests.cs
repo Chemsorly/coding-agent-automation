@@ -7,7 +7,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
 /// Tests the Epic Decomposition Pipeline two-phase workflow:
-/// Phase 1 (agent:epic → agent:epic-review) and Phase 2 (agent:epic-approved → agent:done).
+/// Phase 1 (agent:epic → agent:state:review) and Phase 2 (agent:epic-approved → agent:state:done).
 /// Verifies label state machine transitions and correct RunType dispatch.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -66,12 +66,12 @@ public sealed class EpicDecompositionTests : E2ETestBase
             Assert.Equal("100", assignment.IssueIdentifier);
             Assert.Equal(PipelineRunType.DecompositionAnalysis, assignment.RunType);
 
-            // Agent completes Phase 1 with epic-review label
+            // Agent completes Phase 1 with agent:state:review label
             await fakeAgent.AcceptJobAsync(assignment.JobId);
             await fakeAgent.ReportCompletionAsync(assignment.JobId, new JobCompletionPayload
             {
                 FinalStep = PipelineStep.Completed,
-                FinalLabel = "agent:epic-review",
+                FinalLabel = "agent:state:review",
                 CompletedAt = DateTimeOffset.UtcNow
             });
 
@@ -83,9 +83,9 @@ public sealed class EpicDecompositionTests : E2ETestBase
                 .Where(c => c.Identifier == "100" && c.Added)
                 .Select(c => c.Label)
                 .ToList();
-            // TODO: Verify label removal of agent:epic when agent:in-progress is added
-            Assert.Contains("agent:in-progress", labelAdds);
-            Assert.Contains("agent:epic-review", labelAdds);
+            // TODO: Verify label removal of agent:epic when agent:state:in-progress is added
+            Assert.Contains("agent:state:in-progress", labelAdds);
+            Assert.Contains("agent:state:review", labelAdds);
 
             // TODO: Verify that a plan comment was posted to the issue via Fixture.IssueProvider.PostedComments
 
@@ -165,7 +165,7 @@ public sealed class EpicDecompositionTests : E2ETestBase
             await fakeAgent.ReportCompletionAsync(assignment.JobId, new JobCompletionPayload
             {
                 FinalStep = PipelineStep.Completed,
-                FinalLabel = "agent:done",
+                FinalLabel = "agent:state:done",
                 CompletedAt = DateTimeOffset.UtcNow
             });
 
@@ -177,9 +177,9 @@ public sealed class EpicDecompositionTests : E2ETestBase
                 .Where(c => c.Identifier == "200" && c.Added)
                 .Select(c => c.Label)
                 .ToList();
-            // TODO: Verify label removal of agent:epic-approved when agent:in-progress is added, and agent:in-progress when agent:done is added
-            Assert.Contains("agent:in-progress", labelAdds);
-            Assert.Contains("agent:done", labelAdds);
+            // TODO: Verify label removal of agent:epic-approved when agent:state:in-progress is added, and agent:state:in-progress when agent:state:done is added
+            Assert.Contains("agent:state:in-progress", labelAdds);
+            Assert.Contains("agent:state:done", labelAdds);
 
             // Assert: sub-issues created
             Assert.Equal(2, Fixture.IssueProvider.CreatedIssues.Count);
@@ -276,8 +276,8 @@ public sealed class EpicDecompositionTests : E2ETestBase
                 .Where(c => c.Identifier == "300" && c.Added)
                 .Select(c => c.Label)
                 .ToList();
-            Assert.Contains("agent:in-progress", labelAdds);
-            Assert.Contains("agent:error", labelAdds);
+            Assert.Contains("agent:state:in-progress", labelAdds);
+            Assert.Contains("agent:state:error", labelAdds);
 
             // Assert: history
             Assert.Equal(PipelineStep.Failed, failedRun.FinalStep);

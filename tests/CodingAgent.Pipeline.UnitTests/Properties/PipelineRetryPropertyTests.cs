@@ -109,7 +109,7 @@ public class PipelineRetryPropertyTests
             .ReturnsAsync((string?)null);
         mockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<IssueComment>());
-        mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         var mockRepoProvider = new Mock<IRepositoryProvider>();
         mockRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))

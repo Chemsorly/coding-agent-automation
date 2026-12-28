@@ -65,16 +65,17 @@ public interface IIssueProvider : IAsyncDisposable
         => AddLabelsAsync(identifier, new[] { label }, ct);
 
     /// <summary>
-    /// Checks whether all agent status labels already exist in the repository.
+    /// Checks whether every one of <paramref name="labels"/> already exists in the repository.
     /// </summary>
-    Task<bool> HasAgentLabelsAsync(CancellationToken ct);
+    Task<bool> HasAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct);
 
     /// <summary>
-    /// Ensures the agent status labels exist in the repository. Creates any that are missing.
+    /// Ensures the agent labels named in <paramref name="labels"/> exist in the repository. Creates the missing ones, and
+    /// gives an existing one without a description its color and description from <see cref="AgentLabels.Definitions"/>.
     /// Idempotent — safe to call multiple times.
-    /// Returns <c>true</c> if all labels were created or already exist, <c>false</c> if any label creation failed.
+    /// Returns <c>true</c> if all of them exist afterwards, <c>false</c> if any could not be created.
     /// </summary>
-    Task<bool> EnsureAgentLabelsAsync(CancellationToken ct);
+    Task<bool> EnsureAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct);
 
     /// <summary>
     /// Lists all repository labels (name only). Used to populate label filter UIs.
@@ -90,15 +91,15 @@ public interface IIssueProvider : IAsyncDisposable
     Task ValidateAsync(CancellationToken ct);
 
     /// <summary>
-    /// Performs provider initialization: validates credentials/access and creates required resources.
+    /// Performs provider initialization: validates credentials/access and creates the missing <paramref name="labels"/>.
     /// Idempotent — safe to call multiple times.
     /// Returns <c>true</c> if all initialization steps succeeded, <c>false</c> if label creation partially failed.
     /// Throws on credential or access validation failure.
     /// </summary>
-    async Task<bool> InitializeAsync(CancellationToken ct)
+    async Task<bool> InitializeAsync(IReadOnlySet<string> labels, CancellationToken ct)
     {
         await ValidateAsync(ct);
-        return await EnsureAgentLabelsAsync(ct);
+        return await EnsureAgentLabelsAsync(labels, ct);
     }
 
     /// <summary>

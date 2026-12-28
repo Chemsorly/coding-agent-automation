@@ -102,7 +102,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
             .ReturnsAsync((string?)null);
         _mockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<IssueComment>());
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         _mockRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
@@ -876,7 +876,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
     public async Task StartPipeline_ValidatesAllProvidersBeforeClone()
     {
         var callOrder = new List<string>();
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("IssueProvider.InitializeAsync")).ReturnsAsync(true);
+        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("IssueProvider.InitializeAsync")).ReturnsAsync(true);
         _mockRepoProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("RepoProvider.ValidateAsync")).Returns(Task.CompletedTask);
         _mockAgentProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("AgentProvider.ValidateAsync")).Returns(Task.CompletedTask);
         _mockRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("RepoProvider.CloneAsync")).Returns(Task.CompletedTask);
@@ -897,7 +897,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         switch (providerKind)
         {
             case "Issue":
-                _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+                _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
                     .ThrowsAsync(new InvalidOperationException(failureMessage));
                 break;
             case "Repository": _mockRepoProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException(failureMessage)); break;
@@ -979,7 +979,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         firstIssueProvider.Setup(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>())).ReturnsAsync(new IssueDetail { IsAuthorVerified = true, Identifier = "42", Title = "Test", Description = "Desc", Labels = Array.Empty<string>() });
         firstIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<IssueComment>());
         firstIssueProvider.Setup(p => p.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((string?)null);
-        firstIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        firstIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         firstRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         firstRepoProvider.Setup(p => p.CreateBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), It.IsAny<CancellationToken>())).ReturnsAsync("feature/auto-42-test");
         firstRepoProvider.Setup(p => p.HasCommitsAheadAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
@@ -1300,13 +1300,13 @@ public class PipelineOrchestrationServiceTests : IDisposable
     {
         await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
-        _mockIssueProvider.Verify(p => p.InitializeAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockIssueProvider.Verify(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task StartPipeline_InitializeAsyncLabelFailure_PipelineContinues()
     {
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
@@ -1317,7 +1317,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
     [Fact]
     public async Task StartPipeline_InitializeAsyncCredentialFailure_PipelineFails()
     {
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Authentication failed: installation token was rejected"));
 
         var act = () => _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
@@ -1332,8 +1332,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
     {
         await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
-        // Should add agent:in-progress during the clone step
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:in-progress", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Should add agent:state:in-progress during the clone step
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:in-progress", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         // Other labels should be removed (at least once across all swaps)
         _mockIssueProvider.Verify(p => p.RemoveLabelAsync("42", AgentLabels.Next, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         _mockIssueProvider.Verify(p => p.RemoveLabelAsync("42", AgentLabels.Error, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
@@ -1345,7 +1345,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
         run.CurrentStep.Should().Be(PipelineStep.Completed);
-        // On successful completion, agent:done label should be applied
+        // On successful completion, agent:state:done label should be applied
         _mockIssueProvider.Verify(p => p.AddLabelAsync("42", AgentLabels.Done, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         // All status labels (SwapTargets) should be removed — agent:generated is a provenance label
         // excluded from SwapTargets and must NOT be removed during status swaps.
@@ -1367,7 +1367,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         }
         catch { }
 
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -1396,8 +1396,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         try { await pipelineTask; } catch { }
 
         _service.ActiveRun!.CurrentStep.Should().Be(PipelineStep.Cancelled);
-        // Verify agent:cancelled label is applied
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:cancelled", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:cancelled label is applied
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:cancelled", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         // Verify removal of other labels was attempted
         _mockIssueProvider.Verify(p => p.RemoveLabelAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
@@ -1428,7 +1428,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         }
         catch { }
 
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     // --- Confidence gate tests ---
@@ -1559,7 +1559,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
             .ReturnsAsync((string?)null);
         mockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<IssueComment>());
-        mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         // Main repo provider
@@ -1663,7 +1663,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.FailureReason.Should().Contain("needs refinement");
         run.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
         run.AnalysisBlockingIssues.Should().Contain("No acceptance criteria");
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         _mockIssueProvider.Verify(p => p.PostCommentAsync("42", It.Is<string>(s => s.Contains("<!-- agent:gate-rejection -->")), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -1677,7 +1677,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("won't do");
         run.AnalysisRecommendation.Should().Be(AnalysisGateResult.WontDo);
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:wont-do", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:wont-do", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         _mockIssueProvider.Verify(p => p.PostCommentAsync("42", It.Is<string>(s => s.Contains("<!-- agent:gate-wont-do -->")), It.IsAny<CancellationToken>()), Times.Once);
         // Should NOT proceed to code generation
         _mockAgentProvider.Verify(p => p.ExecuteAsync(
@@ -1736,7 +1736,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("needs refinement");
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -1749,9 +1749,9 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("needs refinement");
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         // Should NOT get wont-do label
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:wont-do", It.IsAny<CancellationToken>()), Times.Never);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:wont-do", It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -1765,7 +1765,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("needs refinement");
         run.AnalysisBlockingIssues.Should().Contain(b => b.Contains("split by project"));
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -2257,10 +2257,10 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.FailureReason.Should().Contain("Branch creation failed");
         run.CompletedAt.Should().NotBeNull();
 
-        // Verify agent:in-progress label was set during CloningRepository (before failure)
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:in-progress", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
-        // Verify agent:error label was set after failure
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:in-progress label was set during CloningRepository (before failure)
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:in-progress", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:error label was set after failure
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
 
         // Verify run added to history with Failed status
         (await _service.GetRunHistoryAsync()).Should().HaveCount(1);
@@ -2295,8 +2295,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.PullRequestUrl.Should().BeNull();
         run.CompletedAt.Should().NotBeNull();
 
-        // Verify agent:error label was set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:error label was set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -2335,7 +2335,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
             It.Is<AgentRequest>(r => r.Prompt.Contains("brain lessons from this run") && r.UseResume),
             It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Once);
 
-        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.Never);
+        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.Never);
         // All status labels (SwapTargets) should be removed during swaps.
         // agent:generated is a provenance label excluded from SwapTargets and must NOT be removed.
         foreach (var label in AgentLabels.SwapTargets)
@@ -2368,7 +2368,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.BrainContextLoaded.Should().BeFalse();
         transitions.Should().NotContain(PipelineStep.Failed);
-        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.Never);
+        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -2412,8 +2412,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         // Verify pipeline did NOT reach RunningQualityGates
         transitions.Should().NotContain(PipelineStep.RunningQualityGates);
 
-        // Verify agent:error label was set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:error label was set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -2460,8 +2460,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.ChatHistory.Where(c => c.Role == ChatRole.System).Select(c => c.Content)
             .Should().Contain(msg => msg.Contains("exited with code 1"));
 
-        // Verify no agent:error label set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.Never);
+        // Verify no agent:state:error label set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -2498,7 +2498,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
             PipelineStep.Completed);
 
         run.CurrentStep.Should().Be(PipelineStep.Completed);
-        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.Never);
+        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -2524,7 +2524,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.BrainUpdatesPushed.Should().BeFalse();
-        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.Never);
+        ctx.MockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // TODO: Add LoadAllTemplatesAsync default mock (returning empty list) to SetupDefaultMocks so other tests don't rely on null fallback via ?.
@@ -2559,8 +2559,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         // (unlike FailRunAsync which sets it). This is the actual production behavior.
         // NOTE: Consider fixing production code to set CompletedAt on all terminal states.
 
-        // Verify agent:error label was set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:error label was set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
 
         // Verify run added to history with Failed status
         (await _service.GetRunHistoryAsync()).Should().HaveCount(1);
@@ -2621,8 +2621,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.CurrentStep.Should().Be(PipelineStep.Failed);
         run.PullRequestUrl.Should().NotBeNull();
 
-        // Verify agent:error label was set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:error label was set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -2673,8 +2673,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         // Verify terminal state
         run.CurrentStep.Should().Be(PipelineStep.Cancelled);
 
-        // Verify labels cleaned up (agent:cancelled set, other labels removed)
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:cancelled", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify labels cleaned up (agent:state:cancelled set, other labels removed)
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:cancelled", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         _mockIssueProvider.Verify(p => p.RemoveLabelAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
 
         // Verify run added to history
@@ -2789,8 +2789,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         // Verify pipeline did NOT reach RunningQualityGates
         transitions.Should().NotContain(PipelineStep.RunningQualityGates);
 
-        // Verify agent:error label was set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:error label was set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -2841,8 +2841,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.ChatHistory.Where(c => c.Role == ChatRole.System).Select(c => c.Content)
             .Should().Contain(msg => msg.Contains("Agent process failed"));
 
-        // Verify no agent:error label set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.Never);
+        // Verify no agent:state:error label set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -2874,8 +2874,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.FailureReason.Should().Contain("PR creation failed");
         run.CompletedAt.Should().NotBeNull();
 
-        // Verify agent:error label was set
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        // Verify agent:state:error label was set
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     // --- PreparingForPullRequest (cleanup step) tests ---
@@ -3282,7 +3282,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         run.CurrentStep.Should().Be(PipelineStep.Failed);
         run.FailureReason.Should().Contain("checkout");
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -3328,7 +3328,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         run.CurrentStep.Should().Be(PipelineStep.Failed);
         run.FailureReason.Should().Contain("rebase");
-        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:state:error", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
     [Fact]

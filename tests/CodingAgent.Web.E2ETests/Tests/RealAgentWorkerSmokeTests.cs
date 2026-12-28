@@ -124,7 +124,7 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
     /// <list type="bullet">
     ///   <item>The WorkItem ends <c>Succeeded</c>.</item>
     ///   <item>A PR was created on <see cref="InMemoryRepositoryProvider"/>.</item>
-    ///   <item>The issue ends with exactly <c>agent:done</c>.</item>
+    ///   <item>The issue ends with exactly <c>agent:state:done</c>.</item>
     ///   <item>The analysis comment was posted through the hub.</item>
     /// </list>
     /// </summary>
@@ -219,7 +219,7 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
             "the pipeline must create a PR after successful quality gates");
         Fixture.RepositoryProvider.MethodCalls.Count(m => m == nameof(IRepositoryProvider.CreatePullRequestAsync)).Should().Be(1);
 
-        // Issue label ends with agent:done
+        // Issue label ends with agent:state:done
         var issue = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);
         issue.Labels.Should().Contain(AgentLabels.Done);
         issue.Labels.Should().NotContain(AgentLabels.Next);
@@ -237,7 +237,7 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
     /// <summary>
     /// A real agent worker runs the decomposition Phase 1 analysis for an <c>agent:epic</c>
     /// issue. The plan comment is posted through the hub, and the label transitions to
-    /// <c>agent:epic-review</c>.
+    /// <c>agent:state:review</c>.
     ///
     /// A second Phase 1 run updates the same comment (uses <see cref="InMemoryIssueProvider.UpdatedComments"/>)
     /// instead of posting a second one. This exercises the <see cref="AgentHubMessagePack"/>
@@ -247,7 +247,7 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
     /// Asserts:
     /// <list type="bullet">
     ///   <item>The plan comment carrying <see cref="CommentMarkers.DecompositionPlan"/> is posted.</item>
-    ///   <item>The label ends at <c>agent:epic-review</c>.</item>
+    ///   <item>The label ends at <c>agent:state:review</c>.</item>
     ///   <item>A second Phase 1 run updates the same comment instead of posting a second one.</item>
     /// </list>
     /// </summary>
@@ -318,15 +318,15 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
             c.Identifier == issueId && c.Body.Contains(CommentMarkers.DecompositionPlan),
             "the decomposition analysis step must post a plan comment with the marker");
 
-        // Assert: label transitioned to agent:epic-review
+        // Assert: label transitioned to agent:state:review
         var issueAfterPhase1 = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);
-        issueAfterPhase1.Labels.Should().Contain(AgentLabels.EpicReview,
-            "the pipeline must set agent:epic-review after a successful Phase 1 run");
+        issueAfterPhase1.Labels.Should().Contain(AgentLabels.Review,
+            "the pipeline must set agent:state:review after a successful Phase 1 run");
 
         // ── Second Phase 1 run (should UPDATE, not create new comment) ─────────────
 
         // Reset label to agent:epic so a second dispatch is valid
-        await Fixture.IssueProvider.RemoveLabelAsync(issueId, AgentLabels.EpicReview, CancellationToken.None);
+        await Fixture.IssueProvider.RemoveLabelAsync(issueId, AgentLabels.Review, CancellationToken.None);
         await Fixture.IssueProvider.AddLabelsAsync(issueId, ["agent:epic"], CancellationToken.None);
 
         // Enqueue scripts for second run
@@ -370,10 +370,10 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
         planCommentCount.Should().Be(1,
             "the second run must reuse the existing plan comment (update), not post a second one");
 
-        // Label ends at agent:epic-review again after second run
+        // Label ends at agent:state:review again after second run
         var issueAfterPhase1Run2 = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);
-        issueAfterPhase1Run2.Labels.Should().Contain(AgentLabels.EpicReview,
-            "the second Phase 1 run must also set agent:epic-review");
+        issueAfterPhase1Run2.Labels.Should().Contain(AgentLabels.Review,
+            "the second Phase 1 run must also set agent:state:review");
     }
 
     // ── Scenario C: analysis not-ready gate rejection ────────────────────────────────
@@ -388,8 +388,8 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
     /// <list type="bullet">
     ///   <item><c>Result</c> is non-null — serialized by <see cref="CodingAgent.Agent.HttpPrimaryCompletionReporter"/>.</item>
     ///   <item><c>FailureReason</c> and <c>ErrorMessage</c> are null on the Succeeded item.</item>
-    ///   <item>The payload carries <c>AnalysisRecommendation = NotReady</c> and the <c>agent:needs-refinement</c> label.</item>
-    ///   <item>The issue label ends at <c>agent:needs-refinement</c>, not <c>agent:error</c>.</item>
+    ///   <item>The payload carries <c>AnalysisRecommendation = NotReady</c> and the <c>agent:state:needs-refinement</c> label.</item>
+    ///   <item>The issue label ends at <c>agent:state:needs-refinement</c>, not <c>agent:state:error</c>.</item>
     ///   <item>No PR was created.</item>
     /// </list>
     /// </summary>
@@ -468,7 +468,7 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
         payload!.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
         payload.FinalLabel.Should().Be(AgentLabels.NeedsRefinement);
 
-        // HandleNotReadyGateAsync sets the label to agent:needs-refinement (not agent:error).
+        // HandleNotReadyGateAsync sets the label to agent:state:needs-refinement (not agent:state:error).
         var issue = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);
         issue.Labels.Should().Contain(AgentLabels.NeedsRefinement);
         issue.Labels.Should().NotContain(AgentLabels.Error);

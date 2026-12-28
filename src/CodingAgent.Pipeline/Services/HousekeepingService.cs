@@ -8,7 +8,7 @@ using Serilog;
 namespace CodingAgent.Pipeline.Services;
 
 /// <summary>
-/// Evaluates agent:done PRs, evicts resolved in-flight entries, triggers
+/// Evaluates agent:state:done PRs, evicts resolved in-flight entries, triggers
 /// server-side branch updates for PRs that are behind base, re-queues
 /// conflicted PRs for rework, and deletes stale agent branches.
 /// Human PRs with auto-merge enabled also get branch updates, at lower priority than pipeline PRs.
@@ -103,7 +103,7 @@ public sealed class HousekeepingService : IHousekeepingService
         (delay, ct) => Task.Delay(delay, ct);
 
     /// <summary>
-    /// Seam for determining whether a PR that left the <c>agent:done</c> list was merged or closed
+    /// Seam for determining whether a PR that left the <c>agent:state:done</c> list was merged or closed
     /// without merging. Used by <see cref="RecordPrOutcomesAsync"/> to distinguish
     /// <c>outcome=merged</c> from <c>outcome=closed_unmerged</c>.
     ///
@@ -172,7 +172,7 @@ public sealed class HousekeepingService : IHousekeepingService
         var mergeabilityMap = await BuildMergeabilityMapAsync(repoProvider, repoProviderId, agentDonePrs, repoTag, ct);
 
         // ── Step 1b: Sweep summary log + metric ──────────────────────────────
-        // Only emitted when there are agent:done PRs; gated to avoid per-tick noise when
+        // Only emitted when there are agent:state:done PRs; gated to avoid per-tick noise when
         // the queue is empty. Debug level — fires every poll cycle (~10 s) when active.
         // The OTel counter (pipeline.housekeeping.pr_evaluated) is the durable signal for
         // Grafana timeline queries; the log line gives per-sweep snapshots in Loki.
@@ -197,7 +197,7 @@ public sealed class HousekeepingService : IHousekeepingService
             }
 
             _logger.Debug(
-                "HousekeepingService: sweep — {Total} agent:done PR(s): Behind={Behind} UpToDate={UpToDate} Conflicted={Conflicted} Blocked={Blocked} Unknown={Unknown} [{RepoProviderId}]{Truncated}",
+                "HousekeepingService: sweep — {Total} agent:state:done PR(s): Behind={Behind} UpToDate={UpToDate} Conflicted={Conflicted} Blocked={Blocked} Unknown={Unknown} [{RepoProviderId}]{Truncated}",
                 mergeabilityMap.Count, behind, upToDate, conflicted, blocked, unknown, repoProviderId,
                 wasInputTruncated ? " (input truncated)" : "");
 

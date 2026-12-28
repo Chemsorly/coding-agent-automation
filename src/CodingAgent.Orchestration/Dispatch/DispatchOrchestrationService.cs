@@ -679,7 +679,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         {
             // Pending enqueue path: the WorkItem is queued, not yet dispatched — no K8s Job running.
             // Per the DistributionResult.Queued contract the issue MUST stay agent:next: swapping to
-            // agent:in-progress here would mark every queued issue in-progress while it only waits in
+            // agent:state:in-progress here would mark every queued issue in-progress while it only waits in
             // the queue. The swap is deferred until an agent actually picks up the run — in K8s
             // dispatch mode that is AgentHub.RegisterAgent (the agent connecting with an ActiveJob).
             // Dedup is unaffected: a Pending WorkItem already counts as active
@@ -691,7 +691,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         }
 
         // Synchronous dispatch path (non-Pending): item is already Dispatched (K8s Job running).
-        // Confirm the label swap to agent:in-progress.
+        // Confirm the label swap to agent:state:in-progress.
         await ConfirmDistributionLabelAsync(request, ct);
 
         return new DispatchOutcome(true, false, null);
@@ -721,7 +721,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         // performs this swap (best-effort) in a concurrent dispatch path, so this call
         // is a safety net / idempotent confirmation.
         _logger.Information(
-            "Orchestration: confirming distribution — swapping label to agent:in-progress for issue {IssueIdentifier}",
+            "Orchestration: confirming distribution — swapping label to agent:state:in-progress for issue {IssueIdentifier}",
             request.IssueIdentifier);
 
         var (providerConfigId, targetKind) = LabelTarget(request);

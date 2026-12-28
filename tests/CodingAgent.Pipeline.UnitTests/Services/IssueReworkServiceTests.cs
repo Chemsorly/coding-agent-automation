@@ -142,7 +142,7 @@ public class IssueReworkServiceTests
             "active-run data unavailable — all rework must be skipped conservatively");
     }
 
-    // ── Conflicted + agent:done → swap to agent:next ──────────────────────────
+    // ── Conflicted + agent:state:done → swap to agent:next ──────────────────────────
 
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_AgentDoneIssue_SwapsToNext()
@@ -166,14 +166,14 @@ public class IssueReworkServiceTests
         issues.Verify(i => i.AddLabelAsync(
             It.Is<IssueIdentifier>(id => id.Value == "42"),
             AgentLabels.Next, It.IsAny<CancellationToken>()), Times.Once,
-            "agent:done issue must be re-queued — open conflicted PR needs rework");
+            "agent:state:done issue must be re-queued — open conflicted PR needs rework");
         issues.Verify(i => i.RemoveLabelAsync(
             It.Is<IssueIdentifier>(id => id.Value == "42"),
             AgentLabels.Done, It.IsAny<CancellationToken>()), Times.Once,
-            "agent:done label must be removed as part of the swap");
+            "agent:state:done label must be removed as part of the swap");
     }
 
-    // ── Conflicted + agent:error → swap to agent:next ─────────────────────────
+    // ── Conflicted + agent:state:error → swap to agent:next ─────────────────────────
 
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_AgentErrorIssue_SwapsToNext()
@@ -197,7 +197,7 @@ public class IssueReworkServiceTests
         issues.Verify(i => i.AddLabelAsync(
             It.Is<IssueIdentifier>(id => id.Value == "42"),
             AgentLabels.Next, It.IsAny<CancellationToken>()), Times.Once,
-            "agent:error is a valid rework target — open conflicted PR always needs another run");
+            "agent:state:error is a valid rework target — open conflicted PR always needs another run");
         issues.Verify(i => i.RemoveLabelAsync(
             It.Is<IssueIdentifier>(id => id.Value == "42"),
             AgentLabels.Error, It.IsAny<CancellationToken>()), Times.Once);
@@ -224,7 +224,7 @@ public class IssueReworkServiceTests
             Times.Never, "agent:next is an active label — must not re-queue");
     }
 
-    // ── Conflicted + agent:in-progress → skip ────────────────────────────────
+    // ── Conflicted + agent:state:in-progress → skip ────────────────────────────────
 
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_AgentInProgressIssue_Skipped()
@@ -242,10 +242,10 @@ public class IssueReworkServiceTests
             MakeMap((1, PrMergeabilityStatus.Conflicted)));
 
         issues.Verify(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never, "agent:in-progress is an active label — must not re-queue");
+            Times.Never, "agent:state:in-progress is an active label — must not re-queue");
     }
 
-    // ── Conflicted + agent:wont-do → skip (terminal rework blocker) ───────────
+    // ── Conflicted + agent:state:wont-do → skip (terminal rework blocker) ───────────
 
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_WontDoIssue_Skipped()
@@ -263,12 +263,12 @@ public class IssueReworkServiceTests
             MakeMap((1, PrMergeabilityStatus.Conflicted)));
 
         issues.Verify(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never, "agent:wont-do is an abandonment label — must not re-queue");
+            Times.Never, "agent:state:wont-do is an abandonment label — must not re-queue");
         issues.Verify(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
-    // ── Conflicted + agent:cancelled → skip (terminal rework blocker) ─────────
+    // ── Conflicted + agent:state:cancelled → skip (terminal rework blocker) ─────────
 
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_CancelledIssue_Skipped()
@@ -286,12 +286,12 @@ public class IssueReworkServiceTests
             MakeMap((1, PrMergeabilityStatus.Conflicted)));
 
         issues.Verify(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never, "agent:cancelled is an abandonment label — must not re-queue");
+            Times.Never, "agent:state:cancelled is an abandonment label — must not re-queue");
         issues.Verify(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
-    // ── Conflicted + agent:epic-review → skip (active label) ─────────────────
+    // ── Conflicted + agent:state:review → skip (active label) ─────────────────
 
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_EpicReviewIssue_Skipped()
@@ -303,16 +303,16 @@ public class IssueReworkServiceTests
 
         var issues = new Mock<IIssueProvider>();
         issues.Setup(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()))
-              .ReturnsAsync(MakeIssue("42", AgentLabels.EpicReview));
+              .ReturnsAsync(MakeIssue("42", AgentLabels.Review));
 
         await InvokeAsync(svc, [MakePr(1)], repo, issues,
             MakeMap((1, PrMergeabilityStatus.Conflicted)));
 
         issues.Verify(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never, "agent:epic-review is an active label — must not re-queue");
+            Times.Never, "agent:state:review is an active label — must not re-queue");
     }
 
-    // ── Conflicted + agent:needs-refinement → swap proceeds ──────────────────
+    // ── Conflicted + agent:state:needs-refinement → swap proceeds ──────────────────
 
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_NeedsRefinementIssue_SwapsToNext()
@@ -336,7 +336,7 @@ public class IssueReworkServiceTests
         issues.Verify(i => i.AddLabelAsync(
             It.Is<IssueIdentifier>(id => id.Value == "42"),
             AgentLabels.Next, It.IsAny<CancellationToken>()), Times.Once,
-            "agent:needs-refinement is an intentional rework target — label swap must proceed");
+            "agent:state:needs-refinement is an intentional rework target — label swap must proceed");
     }
 
     // ── ExtractLinkedIssues fails → no crash ─────────────────────────────────
@@ -387,12 +387,12 @@ public class IssueReworkServiceTests
     [InlineData(null)]
     [InlineData("bug")]
     [InlineData(AgentLabels.Triage)]
-    [InlineData(AgentLabels.TriageReview)]
+    [InlineData(AgentLabels.Review)]
     [InlineData(AgentLabels.Generated)]
     public async Task TriggerConflictReworkAsync_ConflictedPr_IssueWithoutAFinishedRunLabel_NotRequeued(string? label)
     {
         // Anyone can link an issue to a PR (closing keywords, or by mentioning the PR in the issue). Only an issue
-        // a finished run left at agent:done, agent:error or agent:needs-refinement is the pipeline's to re-queue.
+        // a finished run left at agent:state:done, agent:state:error or agent:state:needs-refinement is the pipeline's to re-queue.
         var svc = Create();
         var repo = new Mock<IRepositoryProvider>();
         repo.Setup(p => p.ExtractLinkedIssuesAsync(1, It.IsAny<CancellationToken>()))
@@ -473,7 +473,7 @@ public class IssueReworkServiceTests
     [Fact]
     public async Task TriggerConflictReworkAsync_ConflictedPr_AgentErrorIssue_OnlyRemovesErrorLabel()
     {
-        // Issue has only agent:error. The swap must remove only agent:error, not all agent:* labels.
+        // Issue has only agent:state:error. The swap must remove only agent:state:error, not all agent:* labels.
         var svc = Create();
         var repo = new Mock<IRepositoryProvider>();
         repo.Setup(p => p.ExtractLinkedIssuesAsync(1, It.IsAny<CancellationToken>()))
@@ -490,17 +490,17 @@ public class IssueReworkServiceTests
         await InvokeAsync(svc, [MakePr(1)], repo, issues,
             MakeMap((1, PrMergeabilityStatus.Conflicted)));
 
-        // Exactly one remove: agent:error (the only present label, and not the new label agent:next).
+        // Exactly one remove: agent:state:error (the only present label, and not the new label agent:next).
         issues.Verify(i => i.RemoveLabelAsync(
             It.Is<IssueIdentifier>(id => id.Value == "42"),
             AgentLabels.Error, It.IsAny<CancellationToken>()), Times.Once,
-            "agent:error is the only label present — must be removed exactly once");
+            "agent:state:error is the only label present — must be removed exactly once");
 
         // No other agent:* label should have been removed.
         issues.Verify(i => i.RemoveLabelAsync(
             It.Is<IssueIdentifier>(id => id.Value == "42"),
             It.Is<string>(l => l != AgentLabels.Error), It.IsAny<CancellationToken>()), Times.Never,
-            "no label other than agent:error should be removed");
+            "no label other than agent:state:error should be removed");
     }
 
     // TODO: No span-emission tests exist for Housekeeping.ConflictRework (added in issue #2977).
@@ -510,7 +510,7 @@ public class IssueReworkServiceTests
     // ── Case-insensitivity regression (issue #3366) ───────────────────────────
 
     /// <summary>
-    /// An issue bearing a mixed-case active label (e.g. "Agent:In-Progress" as GitHub may
+    /// An issue bearing a mixed-case active label (e.g. "Agent:State:In-Progress" as GitHub may
     /// preserve it from creation time) must be recognised as active and must not be re-queued.
     /// Before the fix: HousekeepingActiveLabels used StringComparer.Ordinal, so the mixed-case
     /// value was not found and the service incorrectly called AddLabelAsync. After the fix:
@@ -525,10 +525,10 @@ public class IssueReworkServiceTests
             .ReturnsAsync((IReadOnlyList<string>)["42"]);
 
         var issues = new Mock<IIssueProvider>();
-        // "Agent:In-Progress" — same value as AgentLabels.InProgress but with different casing,
+        // "Agent:State:In-Progress" — same value as AgentLabels.InProgress but with different casing,
         // simulating a label name preserved from creation time by the issue tracker.
         issues.Setup(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()))
-              .ReturnsAsync(MakeIssue("42", "Agent:In-Progress"));
+              .ReturnsAsync(MakeIssue("42", "Agent:State:In-Progress"));
         issues.Setup(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
               .Returns(Task.CompletedTask);
         issues.Setup(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -539,18 +539,18 @@ public class IssueReworkServiceTests
 
         issues.Verify(i => i.AddLabelAsync(
             It.IsAny<IssueIdentifier>(), AgentLabels.Next, It.IsAny<CancellationToken>()), Times.Never,
-            "mixed-case Agent:In-Progress must be treated as active — must not re-queue for rework");
+            "mixed-case Agent:State:In-Progress must be treated as active — must not re-queue for rework");
         // TODO: Also verify RemoveLabelAsync is never called (Times.Never) to catch a partial re-queue
         // that removes the existing label without adding agent:next — currently only AddLabelAsync is asserted.
         // TODO: Also verify GetIssueAsync was called exactly once to pin the test to the intended code path;
         // a future guard that short-circuits before the issue fetch would let this test pass vacuously.
-        // TODO: Consider using a label string that differs in a middle character (e.g. "agent:In-Progress")
+        // TODO: Consider using a label string that differs in a middle character (e.g. "agent:state:In-Progress")
         // rather than only the leading "A", so the test cannot pass under a comparator that happens to match
         // on the stored constant's own casing.
     }
 
     /// <summary>
-    /// An issue bearing a mixed-case rework-blocker label (e.g. "Agent:Wont-Do") must be
+    /// An issue bearing a mixed-case rework-blocker label (e.g. "Agent:State:Wont-Do") must be
     /// recognised as an abandonment label and must not be re-queued.
     /// Before the fix: HousekeepingTerminalReworkBlockers used StringComparer.Ordinal, so the
     /// mixed-case value was not found and the service incorrectly called AddLabelAsync.
@@ -565,9 +565,9 @@ public class IssueReworkServiceTests
             .ReturnsAsync((IReadOnlyList<string>)["42"]);
 
         var issues = new Mock<IIssueProvider>();
-        // "Agent:Wont-Do" — same value as AgentLabels.WontDo but with different casing.
+        // "Agent:State:Wont-Do" — same value as AgentLabels.WontDo but with different casing.
         issues.Setup(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()))
-              .ReturnsAsync(MakeIssue("42", "Agent:Wont-Do"));
+              .ReturnsAsync(MakeIssue("42", "Agent:State:Wont-Do"));
         // Explicit setups so any pre-fix assertion failure is clean (not a secondary Moq error).
         issues.Setup(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
               .Returns(Task.CompletedTask);
@@ -579,10 +579,10 @@ public class IssueReworkServiceTests
 
         issues.Verify(i => i.AddLabelAsync(
             It.IsAny<IssueIdentifier>(), AgentLabels.Next, It.IsAny<CancellationToken>()), Times.Never,
-            "mixed-case Agent:Wont-Do must be treated as an abandonment label — must not re-queue for rework");
+            "mixed-case Agent:State:Wont-Do must be treated as an abandonment label — must not re-queue for rework");
         // TODO: Also verify RemoveLabelAsync is never called (Times.Never) to catch a partial re-queue
         // that removes the existing label without adding agent:next — currently only AddLabelAsync is asserted.
-        // TODO: Consider using a label string that differs in a middle character (e.g. "agent:Wont-Do")
+        // TODO: Consider using a label string that differs in a middle character (e.g. "agent:state:Wont-Do")
         // rather than only the leading "A", so the test cannot pass under a comparator that happens to match
         // on the stored constant's own casing.
     }
@@ -668,7 +668,7 @@ public class IssueReworkServiceTests
         VerifySwappedToNext(issues, "42", Times.Once());
     }
 
-    /// <summary>A tracker whose every issue is <c>agent:done</c>, with its URL in acme/issues.</summary>
+    /// <summary>A tracker whose every issue is <c>agent:state:done</c>, with its URL in acme/issues.</summary>
     private static Mock<IIssueProvider> TrackerWithDoneIssues(bool withUrl = true)
     {
         var issues = new Mock<IIssueProvider>();

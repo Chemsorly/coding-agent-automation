@@ -6,7 +6,7 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Posts (or updates) the decomposition plan comment on the epic issue, then swaps
-/// the label to <c>agent:epic-review</c> for human approval.
+/// the label to <c>agent:state:review</c> for human approval.
 ///
 /// On re-run, identifies the existing plan comment by the
 /// <see cref="CommentMarkers.DecompositionPlan"/> marker (most recent match)
@@ -83,21 +83,21 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
         if (postResult == StepResult.Stop)
             return StepResult.Stop;
 
-        // 4. Swap label to agent:epic-review (non-fatal on failure — run will complete without label transition)
-        context.Run.FinalLabel = AgentLabels.EpicReview;
+        // 4. Swap label to agent:state:review (non-fatal on failure — run will complete without label transition)
+        context.Run.FinalLabel = AgentLabels.Review;
         try
         {
-            await context.IssueOps.SwapLabelAsync(context.Run.IssueIdentifier, AgentLabels.EpicReview, ct);
+            await context.IssueOps.SwapLabelAsync(context.Run.IssueIdentifier, AgentLabels.Review, ct);
             context.Logger.Information(
                 "Swapped label to {Label} on issue {IssueId}",
-                AgentLabels.EpicReview, context.Run.IssueIdentifier);
+                AgentLabels.Review, context.Run.IssueIdentifier);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Activity.Current?.RecordError(ex, ct);
             context.Logger.Error(ex,
                 "Failed to swap label to {Label} on issue {IssueId}, run will complete without label transition",
-                AgentLabels.EpicReview, context.Run.IssueIdentifier);
+                AgentLabels.Review, context.Run.IssueIdentifier);
         }
 
         return StepResult.Continue;
@@ -149,12 +149,12 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
         sb.AppendLine();
         sb.AppendLine("To approve this plan and proceed with sub-issue creation:");
         sb.AppendLine("1. Review the proposed sub-issues above");
-        sb.AppendLine("2. Remove the `agent:epic-review` label");
+        sb.AppendLine("2. Remove the `agent:state:review` label");
         sb.AppendLine("3. Add the `agent:epic-approved` label");
         sb.AppendLine();
         sb.AppendLine("To request changes:");
         sb.AppendLine("1. Post a comment with your feedback");
-        sb.AppendLine("2. Remove the `agent:epic-review` label");
+        sb.AppendLine("2. Remove the `agent:state:review` label");
         sb.AppendLine("3. Add the `agent:epic` label to trigger re-analysis");
 
         if (footer is not null)

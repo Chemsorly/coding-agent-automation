@@ -142,7 +142,7 @@ public class QualityGateExecutorExceptionPathTests
         // Act
         await _orchestrator.ProceedToQualityGatesAsync(context, CancellationToken.None);
 
-        // Assert: agent:error label is swapped (not agent:cancelled)
+        // Assert: agent:state:error label is swapped (not agent:state:cancelled)
         _mockIssueOps.Verify(
             o => o.SwapLabelAsync(_run.IssueIdentifier, AgentLabels.Error, It.IsAny<CancellationToken>()),
             Times.Once);
@@ -322,7 +322,7 @@ public class QualityGateExecutorExceptionPathTests
         await _orchestrator.ProceedToQualityGatesAsync(context, CancellationToken.None);
 
         // Assert: IsTerminal() guard fired — FinalizeRunAsync side effects must not have run.
-        // ConflictRestart outcome (agent:next label) must be preserved, not overwritten with agent:error.
+        // ConflictRestart outcome (agent:next label) must be preserved, not overwritten with agent:state:error.
         _mockCallbacks.Verify(c => c.AddRunToHistoryAsync(_run), Times.Never);
         _mockIssueOps.Verify(
             o => o.SwapLabelAsync(_run.IssueIdentifier, AgentLabels.Error, It.IsAny<CancellationToken>()),
@@ -401,7 +401,7 @@ public class QualityGateExecutorExceptionPathTests
         await _orchestrator.ProceedToQualityGatesAsync(context, CancellationToken.None);
 
         // Assert: the terminal helper records the label it swaps to, so the stored finalLabel is no
-        // longer empty even though the resolved issue label was already agent:error.
+        // longer empty even though the resolved issue label was already agent:state:error.
         _run.FinalLabel.Should().Be(AgentLabels.Error);
     }
 

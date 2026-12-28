@@ -197,11 +197,11 @@ public sealed class OrphanedRunCompletionHandlerTests
     [Fact]
     public async Task HandleAsync_CompletedStep_ReviewRun_SwapsLabelToDone_OnPullRequest()
     {
-        // Review run completion: label must be agent:done, target must be PullRequest,
+        // Review run completion: label must be agent:state:done, target must be PullRequest,
         // and the provider config must be RepoProviderConfigId (not IssueProviderConfigId).
         // This aligns the orphan-recovery path with the normal completion path
         // (SwapLabelAndPostCommentAsync in AgentJobLifecycleService), which also applies
-        // agent:done for all task types including Review when FinalStep == Completed.
+        // agent:state:done for all task types including Review when FinalStep == Completed.
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
             {
@@ -219,7 +219,7 @@ public sealed class OrphanedRunCompletionHandlerTests
             "repo-prov", "pr-5",
             AgentLabels.Done, LabelTargetKind.PullRequest,
             It.IsAny<CancellationToken>()), Times.Once,
-            "Review completion must target the pull request via RepoProviderConfigId with agent:done");
+            "Review completion must target the pull request via RepoProviderConfigId with agent:state:done");
 
         // Must NOT have targeted the issue.
         _labelService.Verify(l => l.SwapLabelAsync(
@@ -253,7 +253,7 @@ public sealed class OrphanedRunCompletionHandlerTests
             "issue-prov", "pr-7",
             AgentLabels.Done, LabelTargetKind.PullRequest,
             It.IsAny<CancellationToken>()), Times.Once,
-            "null RepoProviderConfigId must fall back to IssueProviderConfigId, still targeting PullRequest with agent:done");
+            "null RepoProviderConfigId must fall back to IssueProviderConfigId, still targeting PullRequest with agent:state:done");
     }
 
     [Fact]
@@ -282,8 +282,8 @@ public sealed class OrphanedRunCompletionHandlerTests
     [Fact]
     public async Task HandleAsync_CompletedStep_WithKnownFinalLabel_UsesFinalLabelInsteadOfDefault()
     {
-        // When payload.FinalLabel is a known SwapTargets member (e.g. agent:epic-review),
-        // it overrides the step-based default (agent:done for Implementation/Completed).
+        // When payload.FinalLabel is a known SwapTargets member (e.g. agent:state:review),
+        // it overrides the step-based default (agent:state:done for Implementation/Completed).
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
             {
@@ -295,13 +295,13 @@ public sealed class OrphanedRunCompletionHandlerTests
         var sut = CreateHandler();
         await sut.HandleAsync(
             new JobId("job-1"),
-            MakePayload(PipelineStep.Completed, finalLabel: AgentLabels.EpicReview),
+            MakePayload(PipelineStep.Completed, finalLabel: AgentLabels.Review),
             CancellationToken.None);
 
-        // FinalLabel takes precedence — must not apply agent:done.
+        // FinalLabel takes precedence — must not apply agent:state:done.
         _labelService.Verify(l => l.SwapLabelAsync(
             "ipc-1", "issue-42",
-            AgentLabels.EpicReview, LabelTargetKind.Issue,
+            AgentLabels.Review, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once,
             "known FinalLabel must override the step-based default");
 
@@ -309,7 +309,7 @@ public sealed class OrphanedRunCompletionHandlerTests
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),
             AgentLabels.Done, It.IsAny<LabelTargetKind>(),
             It.IsAny<CancellationToken>()), Times.Never,
-            "step-based default (agent:done) must not be applied when FinalLabel is set");
+            "step-based default (agent:state:done) must not be applied when FinalLabel is set");
     }
 
     [Fact]
@@ -330,7 +330,7 @@ public sealed class OrphanedRunCompletionHandlerTests
             MakePayload(PipelineStep.Completed, finalLabel: "agent:unknown-label-xyz"),
             CancellationToken.None);
 
-        // Unknown FinalLabel is ignored; step default (Completed → agent:done for Implementation) applies.
+        // Unknown FinalLabel is ignored; step default (Completed → agent:state:done for Implementation) applies.
         _labelService.Verify(l => l.SwapLabelAsync(
             "ipc-1", "issue-42",
             AgentLabels.Done, LabelTargetKind.Issue,
@@ -347,7 +347,7 @@ public sealed class OrphanedRunCompletionHandlerTests
         // Before the fix: finalLabel = "agent:generated" is accepted (All.Contains returns true),
         //   so agent:generated gets applied as a pipeline status — corrupting the label state machine.
         // After the fix:  finalLabel = null (SwapTargets.Contains returns false),
-        //   so the step default agent:done applies instead.
+        //   so the step default agent:state:done applies instead.
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
             {
@@ -362,12 +362,12 @@ public sealed class OrphanedRunCompletionHandlerTests
             MakePayload(PipelineStep.Completed, finalLabel: AgentLabels.Generated),
             CancellationToken.None);
 
-        // agent:generated must be rejected; step default (Completed → Implementation → agent:done) applies.
+        // agent:generated must be rejected; step default (Completed → Implementation → agent:state:done) applies.
         _labelService.Verify(l => l.SwapLabelAsync(
             "ipc-1", "issue-42",
             AgentLabels.Done, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once,
-            "agent:generated must not be accepted as a swap target; step default (agent:done) must be applied");
+            "agent:generated must not be accepted as a swap target; step default (agent:state:done) must be applied");
 
         _labelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),
@@ -407,8 +407,8 @@ public sealed class OrphanedRunCompletionHandlerTests
     public async Task HandleAsync_CompletedStep_TriageRun_NoFinalLabel_AppliesTriageReview()
     {
         // A completed Triage run waits for a person to review its drafts in the app, so the
-        // orphan handler's task-type switch must apply agent:triage-review instead of the
-        // resolver's Succeeded fallback (agent:done).
+        // orphan handler's task-type switch must apply agent:state:review instead of the
+        // resolver's Succeeded fallback (agent:state:done).
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
             {
@@ -422,21 +422,21 @@ public sealed class OrphanedRunCompletionHandlerTests
 
         _labelService.Verify(l => l.SwapLabelAsync(
             "ipc-1", "issue-42",
-            AgentLabels.TriageReview, LabelTargetKind.Issue,
+            AgentLabels.Review, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once,
-            "a completed Triage run with no FinalLabel must get agent:triage-review");
+            "a completed Triage run with no FinalLabel must get agent:state:review");
 
         _labelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),
             AgentLabels.Done, It.IsAny<LabelTargetKind>(),
             It.IsAny<CancellationToken>()), Times.Never,
-            "agent:done must not replace agent:triage-review for a completed Triage run");
+            "agent:state:done must not replace agent:state:review for a completed Triage run");
     }
 
     [Fact]
     public async Task HandleAsync_CompletedStep_NeedsRefinementFinalLabel_UsesFinalLabel()
     {
-        // A valid SwapTargets override (agent:needs-refinement) must still be honoured instead
+        // A valid SwapTargets override (agent:state:needs-refinement) must still be honoured instead
         // of the task-type default.
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
@@ -462,15 +462,15 @@ public sealed class OrphanedRunCompletionHandlerTests
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),
             AgentLabels.Done, It.IsAny<LabelTargetKind>(),
             It.IsAny<CancellationToken>()), Times.Never,
-            "agent:done must not be applied when FinalLabel is agent:needs-refinement");
+            "agent:state:done must not be applied when FinalLabel is agent:state:needs-refinement");
     }
 
-    // ── AC3: completed Review run must get agent:done, not agent:next ───────────────
+    // ── AC3: completed Review run must get agent:state:done, not agent:next ───────────────
 
     [Fact]
     public async Task HandleAsync_CompletedStep_ReviewRun_AppliesDoneNotNext()
     {
-        // Verifies AC3: a completed Review run recovered via the orphan path must apply agent:done
+        // Verifies AC3: a completed Review run recovered via the orphan path must apply agent:state:done
         // (same as the normal completion path in SwapLabelAndPostCommentAsync), not agent:next.
         // Before the fix: AgentLabels.Next was applied, re-queuing the run for another review cycle.
         // After the fix:  AgentLabels.Done is applied — the correct terminal state.
@@ -490,7 +490,7 @@ public sealed class OrphanedRunCompletionHandlerTests
             "repo-prov", "pr-10",
             AgentLabels.Done, LabelTargetKind.PullRequest,
             It.IsAny<CancellationToken>()), Times.Once,
-            "completed Review run on orphan path must apply agent:done (not agent:next)");
+            "completed Review run on orphan path must apply agent:state:done (not agent:next)");
 
         _labelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),

@@ -126,7 +126,7 @@ public sealed class RunDetailCancelAndRedispatchTests : E2ETestBase
     ///   <item>Assert: Cancel Pipeline button is visible.</item>
     ///   <item>Click Cancel Pipeline, then click "No" — assert run is still active (dismiss path).</item>
     ///   <item>Click Cancel Pipeline, then click "Yes, cancel" — assert run is Cancelled.</item>
-    ///   <item>Assert: WorkItem is Cancelled, label is <c>agent:cancelled</c>, K8s job deleted,
+    ///   <item>Assert: WorkItem is Cancelled, label is <c>agent:state:cancelled</c>, K8s job deleted,
     ///         page shows Cancelled badge and no Cancel button after re-navigation.</item>
     /// </list>
     /// </summary>
@@ -201,7 +201,7 @@ public sealed class RunDetailCancelAndRedispatchTests : E2ETestBase
             Assert.Equal(WorkItemStatus.Cancelled, entity!.Status);
         }
 
-        // Assert: terminal label is agent:cancelled
+        // Assert: terminal label is agent:state:cancelled
         await WaitUntilAsync(
             () => Fixture.IssueProvider.Issues.FirstOrDefault(i => i.Identifier == issueId)?.Labels.Contains(AgentLabels.Cancelled) == true,
             timeout: TimeSpan.FromSeconds(10));

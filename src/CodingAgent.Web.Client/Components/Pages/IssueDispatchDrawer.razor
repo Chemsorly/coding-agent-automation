@@ -75,6 +75,12 @@
                                     case IssueDisplayState.Epic:
                                         <span class="badge-default" style="background: var(--bg-hover); color: var(--text-muted);">Epic</span>
                                         break;
+                                    case IssueDisplayState.WaitingForReview:
+                                        <span class="badge-default" style="background: var(--warning-bg); color: var(--warning);">Waiting for review</span>
+                                        break;
+                                    case IssueDisplayState.Triage:
+                                        <span class="badge-default" style="background: var(--bg-hover); color: var(--text-muted);">Triage</span>
+                                        break;
                                     case IssueDisplayState.Parked:
                                         <span class="badge-default" style="background: var(--bg-hover); color: var(--text-muted);">Parked</span>
                                         break;
@@ -130,7 +136,7 @@
                         </p>
                     }
                     @* Note: the Dispatch button is intentionally enabled for issues with lifecycle labels
-                       (agent:done, agent:error, etc.). Manual dispatch is a force-re-queue workflow that
+                       (agent:state:done, agent:state:error, etc.). Manual dispatch is a force-re-queue workflow that
                        clears the blocking label via AgentLabelOperations.SwapAsync. Do not add disabled
                        conditions for label-only states without reading the API's ManualDispatchService.DispatchIssueAsync. *@
                     @if (CanDispatch)
@@ -158,7 +164,7 @@
     /// </summary>
     private enum IssueDisplayState
     {
-        Running, Queued, InProgress, Done, Error, WontDo, Cancelled, NeedsRefinement, Epic, Parked, Blocked, Ready, Unknown
+        Running, Queued, InProgress, Done, Error, WontDo, Cancelled, NeedsRefinement, WaitingForReview, Epic, Triage, Parked, Blocked, Ready, Unknown
     }
 
     /// <summary>
@@ -186,8 +192,9 @@
         if (labels.Any(l => l.Equals(AgentLabels.Next, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Queued;
         if (labels.Any(l => l.Equals(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)
                          || l.Equals(AgentLabels.EpicApproved, StringComparison.OrdinalIgnoreCase)
-                         || l.Equals(AgentLabels.EpicReview, StringComparison.OrdinalIgnoreCase)
                          || l.Equals(AgentLabels.EpicCheck, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Epic;
+        if (labels.Any(l => l.Equals(AgentLabels.Review, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.WaitingForReview;
+        if (labels.Any(l => l.Equals(AgentLabels.Triage, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Triage;
         if (labels.Any(l => l.Equals("backlog", StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Parked;
 
         // 3. Dependency check

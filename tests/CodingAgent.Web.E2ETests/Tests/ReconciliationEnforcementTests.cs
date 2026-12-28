@@ -33,7 +33,7 @@ public sealed class ReconciliationEnforcementTests : HeadlessE2ETestBase
     // ── Seed helper ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Adds issue <paramref name="issueIdentifier"/> with labels ["agent:in-progress"];
+    /// Adds issue <paramref name="issueIdentifier"/> with labels ["agent:state:in-progress"];
     /// InsertPendingWorkItemAsync(<paramref name="issueIdentifier"/>, agentSelector: "jc-e2e",
     /// <paramref name="timeoutSeconds"/>); transitions to Dispatched with
     /// K8sJobName = JobNameFactory.ForBrain(id); when status is Running transitions on to Running;

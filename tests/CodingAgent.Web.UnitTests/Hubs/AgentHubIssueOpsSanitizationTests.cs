@@ -161,7 +161,7 @@ public sealed class AgentHubIssueOpsSanitizationTests
     public async Task RequestLabelChange_ValidLabel_InformationLogArgumentIsSanitizedForm()
     {
         // Arrange: in-memory run present; valid non-gated label reaches the Information log.
-        // SanitizeForLog("agent:error") == "agent:error" (no CRLF to escape).
+        // SanitizeForLog("agent:state:error") == "agent:state:error" (no CRLF to escape).
         //
         // TODO (WARNING — TestQualityReviewer / SecurityReviewer): This test passes identically
         // on pre-fix code because SanitizeForLog(AgentLabels.Error) == AgentLabels.Error.

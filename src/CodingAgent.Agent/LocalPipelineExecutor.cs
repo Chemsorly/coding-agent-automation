@@ -288,7 +288,7 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
                     // review/decomposition runs if a brain provider is configured, creating an apparent
                     // asymmetry where pre-run brain metrics exist but post-run metrics are absent.
                     // Triage runs end at ReportingRca the same way; a tracker triage's final label is
-                    // agent:triage-review, set by ReportTriageResultStep.
+                    // agent:state:review, set by ReportTriageResultStep.
                     if (run.RunType is PipelineRunType.Review or PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition
                             or PipelineRunType.Triage
                         && run.CurrentStep is not PipelineStep.Failed and not PipelineStep.Cancelled

@@ -255,7 +255,7 @@ public sealed class NeedsRefinementRequeueTests : HeadlessE2ETestBase
 
     /// <summary>
     /// Scenario 5 — Closed-loop skip.
-    /// An issue labelled both agent:next and agent:needs-refinement must NOT be dispatched
+    /// An issue labelled both agent:next and agent:state:needs-refinement must NOT be dispatched
     /// by the closed-loop <see cref="PipelineLoopService"/>. Manual dispatch is NOT under test
     /// here; only the loop-based dispatch path is exercised.
     /// </summary>
@@ -285,18 +285,18 @@ public sealed class NeedsRefinementRequeueTests : HeadlessE2ETestBase
             JobTemplate = E2ERouting.Key("staleness-s5"),
         });
 
-        // Issue has BOTH agent:next and agent:needs-refinement — the loop must skip it.
+        // Issue has BOTH agent:next and agent:state:needs-refinement — the loop must skip it.
         // The issue also carries "staleness-s5" so that the seeded agent profile (MatchLabels=["staleness-s5"])
         // WOULD match it during PrepareDistributionRequestAsync if not for the needs-refinement guard.
         // Without this label, no profile matches the issue regardless, and the test would pass vacuously
-        // even if the agent:needs-refinement skip logic in DispatchScheduler were completely removed.
+        // even if the agent:state:needs-refinement skip logic in DispatchScheduler were completely removed.
         Fixture.IssueProvider.Issues.Add(new IssueDetail
         {
             IsAuthorVerified = true,
             Identifier = "42",
             Title = "Needs refinement skip test",
             Description = "## Requirements\nVague requirements.\n\n## Acceptance Criteria\n- [ ] TBD",
-            Labels = new[] { "agent:next", "agent:needs-refinement", "staleness-s5" }
+            Labels = new[] { "agent:next", "agent:state:needs-refinement", "staleness-s5" }
         });
 
         var loopService = Fixture.SchedulerFactory.Services.GetRequiredService<PipelineLoopService>();
@@ -323,6 +323,6 @@ public sealed class NeedsRefinementRequeueTests : HeadlessE2ETestBase
         // Assert: no WorkItem was created for this issue
         await using var db = Fixture.DbContextFactory.CreateDbContext();
         Assert.False(await db.WorkItems.AsNoTracking().AnyAsync(w => w.IssueIdentifier == "42"),
-            "Issue labelled agent:needs-refinement must be skipped by the closed loop and produce no WorkItem");
+            "Issue labelled agent:state:needs-refinement must be skipped by the closed loop and produce no WorkItem");
     }
 }

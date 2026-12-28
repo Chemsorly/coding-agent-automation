@@ -220,32 +220,42 @@ internal static class UiProviderEndpoints
 
     /// <summary>POST …/initialize — checks access and creates the agent labels; 400 with the reason when access fails.</summary>
     internal static async Task<IResult> Initialize(
-        [FromBody] ProviderConfig draft, IProviderConfigStore store, IProviderFactory providers, CancellationToken ct)
+        [FromBody] ProviderConfig draft, IConfigurationStore store, IProviderFactory providers, CancellationToken ct)
     {
         var (config, error) = await ResolveAsync(draft, store, ct);
         if (config is null)
             return TypedResults.BadRequest(error);
 
+        var labels = await NeededLabelsAsync(config.Id, store, ct);
         return await RunIssueProviderAsync(config, providers, async provider =>
         {
-            var labelsCreated = await provider.InitializeAsync(ct);
+            var labelsCreated = await provider.InitializeAsync(labels, ct);
             return new UiProviderCheck(labelsCreated, labelsCreated
                 ? "Repository initialized successfully."
                 : "Credentials validated but some labels could not be created.");
         });
     }
 
-    /// <summary>GET …/{id}/agent-labels — whether the stored issue provider's repository has the agent labels.</summary>
-    internal static async Task<IResult> HasAgentLabels(string id, IProviderConfigStore store, IProviderFactory providers, CancellationToken ct) =>
+    /// <summary>GET …/{id}/agent-labels — whether the stored issue provider's repository has the agent labels it needs.</summary>
+    internal static async Task<IResult> HasAgentLabels(string id, IConfigurationStore store, IProviderFactory providers, CancellationToken ct) =>
         await store.GetProviderConfigByIdAsync(id, ProviderKind.Issue, ct) is { } config
-            ? await RunIssueProviderAsync(config, providers, async provider => await provider.HasAgentLabelsAsync(ct))
+            ? await RunIssueProviderAsync(config, providers, async provider =>
+                await provider.HasAgentLabelsAsync(await NeededLabelsAsync(id, store, ct), ct))
             : TypedResults.NotFound();
 
-    /// <summary>POST …/{id}/agent-labels — creates the agent labels; true when all of them exist afterwards.</summary>
-    internal static async Task<IResult> EnsureAgentLabels(string id, IProviderConfigStore store, IProviderFactory providers, CancellationToken ct) =>
+    /// <summary>POST …/{id}/agent-labels — creates the agent labels it needs; true when all of them exist afterwards.</summary>
+    internal static async Task<IResult> EnsureAgentLabels(string id, IConfigurationStore store, IProviderFactory providers, CancellationToken ct) =>
         await store.GetProviderConfigByIdAsync(id, ProviderKind.Issue, ct) is { } config
-            ? await RunIssueProviderAsync(config, providers, async provider => await provider.EnsureAgentLabelsAsync(ct))
+            ? await RunIssueProviderAsync(config, providers, async provider =>
+                await provider.EnsureAgentLabelsAsync(await NeededLabelsAsync(id, store, ct), ct))
             : TypedResults.NotFound();
+
+    /// <summary>The labels of the features that use the tracker; a tracker nothing uses yet gets those to implement issues.</summary>
+    private static async Task<IReadOnlySet<string>> NeededLabelsAsync(string trackerId, IConfigurationStore store, CancellationToken ct)
+    {
+        var needed = AgentLabelNeeds.ForTracker(trackerId, await store.LoadAllTemplatesAsync(ct), await store.LoadProjectsAsync(ct));
+        return needed.Count > 0 ? needed : AgentLabelNeeds.ForNewTracker;
+    }
 
     private const string InstallationIdMessage = ConnectionChecker.InstallationIdMessage;
 

@@ -14,22 +14,22 @@ namespace CodingAgent.Scheduler.Services;
 /// <summary>
 /// Background service that periodically detects and repairs two categories of label problems:
 /// <list type="bullet">
-///   <item><b>Orphaned issues</b> — issues still labelled <c>agent:in-progress</c> with no
-///   active WorkItem. These are relabelled to <c>agent:error</c>, unless the latest work item
+///   <item><b>Orphaned issues</b> — issues still labelled <c>agent:state:in-progress</c> with no
+///   active WorkItem. These are relabelled to <c>agent:state:error</c>, unless the latest work item
 ///   is <c>Succeeded</c> (hub completion report was lost), in which case they receive the
-///   run's final label or <c>agent:done</c>; a Cancelled one receives <c>agent:cancelled</c>
+///   run's final label or <c>agent:state:done</c>; a Cancelled one receives <c>agent:state:cancelled</c>
 ///   (or its final label).</item>
 ///   <item><b>Dual-label issues</b> — issues carrying more than one <c>agent:*</c> status label
-///   simultaneously (e.g. <c>agent:in-progress</c> + <c>agent:done</c>), caused by
+///   simultaneously (e.g. <c>agent:state:in-progress</c> + <c>agent:state:done</c>), caused by
 ///   <c>AgentLabelOperations.SwapAsync</c> exhausting retries on the remove step. These are
 ///   resolved to a single label according to <see cref="AgentLabels.DualLabelResolutionPrecedence"/>.</item>
 /// </list>
 /// Each sweep runs four passes:
 /// <list type="number">
-///   <item>Pass 1 — queries <c>agent:in-progress</c> issues (orphan recovery + dual-label detection).</item>
-///   <item>Pass 2 — queries <c>agent:done</c> issues (dual-label detection for terminal combos).</item>
-///   <item>Pass 3 — queries <c>agent:error</c> issues (dual-label detection, e.g. <c>{agent:error, agent:next}</c>).</item>
-///   <item>Pass 4 — queries <c>agent:needs-refinement</c> issues (dual-label detection, e.g. <c>{agent:needs-refinement, agent:next}</c>).</item>
+///   <item>Pass 1 — queries <c>agent:state:in-progress</c> issues (orphan recovery + dual-label detection).</item>
+///   <item>Pass 2 — queries <c>agent:state:done</c> issues (dual-label detection for terminal combos).</item>
+///   <item>Pass 3 — queries <c>agent:state:error</c> issues (dual-label detection, e.g. <c>{agent:state:error, agent:next}</c>).</item>
+///   <item>Pass 4 — queries <c>agent:state:needs-refinement</c> issues (dual-label detection, e.g. <c>{agent:state:needs-refinement, agent:next}</c>).</item>
 /// </list>
 /// Runs an initial sweep after a 60-second grace period, then sweeps at a configurable
 /// interval (default 30 minutes).
@@ -223,8 +223,8 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         {
             // Shared deduplication set for all four passes within this provider's sweep.
             // An issue carrying two agent:* status labels may be returned by multiple pass queries
-            // (e.g. {agent:in-progress, agent:done} surfaces in both Pass 1 and Pass 2;
-            // {agent:done, agent:error} surfaces in both Pass 2 and Pass 3). Each pass records the
+            // (e.g. {agent:state:in-progress, agent:state:done} surfaces in both Pass 1 and Pass 2;
+            // {agent:state:done, agent:state:error} surfaces in both Pass 2 and Pass 3). Each pass records the
             // identifier of every issue it successfully resolves so subsequent passes can skip it
             // and avoid a double-swap (duplicate-add + not-found-remove on the second call).
             // The identifier is added only on success — a failed swap must not block a later pass
@@ -312,9 +312,9 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
     }
 
     /// <summary>
-    /// Pull requests of one repository that still carry agent:in-progress without an active review work item get the
-    /// label of the latest work item's outcome: its final label, else agent:done when it Succeeded or agent:cancelled
-    /// when it was Cancelled; otherwise agent:error.
+    /// Pull requests of one repository that still carry agent:state:in-progress without an active review work item get the
+    /// label of the latest work item's outcome: its final label, else agent:state:done when it Succeeded or agent:state:cancelled
+    /// when it was Cancelled; otherwise agent:state:error.
     /// </summary>
     private async Task<int> ScanRepositoryForOrphanedReviewsAsync(
         string repoProviderId, IReadOnlyList<ProviderConfig> repoConfigs, IPipelineApiWorkItemClient workItemClient, CancellationToken ct)
@@ -404,7 +404,7 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
             ? CompletionOutcomeResolver.ResolveAgentLabel(latest.Status, latest.FinalLabel) ?? AgentLabels.Error
             : AgentLabels.Error;
         _logger.Information(
-            "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:in-progress and no active review — swapping to {Label}",
+            "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:state:in-progress and no active review — swapping to {Label}",
             pr.Identifier, repoProviderId, label);
         return await _labelService.TrySwapLabelAsync(
             repoProviderId, pr.Identifier, label, LabelTargetKind.PullRequest,
@@ -521,7 +521,7 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
             return await TryResolveDualLabelIssueAsync(currentIssue, issue, providerConfigId, ct);
         }
 
-        // Standard orphan check: issue should still have agent:in-progress and no terminal label.
+        // Standard orphan check: issue should still have agent:state:in-progress and no terminal label.
         if (AgentLabels.TerminalLabels.Any(tl => currentIssue.Labels.Contains(tl, StringComparer.OrdinalIgnoreCase)))
         {
             _logger.Debug("Orphaned label recovery: issue {Identifier} already has terminal label, skipping", issue.Identifier);
@@ -530,8 +530,8 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
 
         // Before assuming genuinely orphaned, check the latest work item's outcome.
         // If the run actually Succeeded but the hub completion report was lost, applying
-        // agent:error would be a false positive. Use the final label from the result payload
-        // when present (e.g. agent:next for ConflictRestart), falling back to agent:done.
+        // agent:state:error would be a false positive. Use the final label from the result payload
+        // when present (e.g. agent:next for ConflictRestart), falling back to agent:state:done.
         WorkItemLatestOutcome? latest;
         try
         {
@@ -549,7 +549,7 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         if (latest?.Status == WorkItemStatus.Succeeded)
         {
             // ResolveAgentLabel uses the same swap-target allow-list as every other completion
-            // path (agent:generated is rejected) and falls back to agent:done for Succeeded.
+            // path (agent:generated is rejected) and falls back to agent:state:done for Succeeded.
             var label = CompletionOutcomeResolver.ResolveAgentLabel(
                 WorkItemStatus.Succeeded, latest.FinalLabel) ?? AgentLabels.Done;
             _logger.Warning(
@@ -563,9 +563,9 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         if (latest?.Status == WorkItemStatus.Cancelled)
             return await TrySwapCancelledLabelAsync(issue, providerConfigId, latest, ct);
 
-        // Genuinely orphaned — swap to agent:error.
+        // Genuinely orphaned — swap to agent:state:error.
         _logger.Information(
-            "Orphaned label recovery: issue {Identifier} on provider {ProviderId} is orphaned — swapping to agent:error",
+            "Orphaned label recovery: issue {Identifier} on provider {ProviderId} is orphaned — swapping to agent:state:error",
             issue.Identifier, providerConfigId);
         return await TrySwapToErrorAsync(issue, providerConfigId, ct);
     }
@@ -601,9 +601,9 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
     /// <para>
     /// Used by:
     /// <list type="bullet">
-    ///   <item>Pass 2 — <c>agent:done</c> (terminal issues that won't surface in the orphan pass).</item>
-    ///   <item>Pass 3 — <c>agent:error</c> (e.g. <c>{agent:error, agent:next}</c>).</item>
-    ///   <item>Pass 4 — <c>agent:needs-refinement</c> (e.g. <c>{agent:needs-refinement, agent:next}</c>).</item>
+    ///   <item>Pass 2 — <c>agent:state:done</c> (terminal issues that won't surface in the orphan pass).</item>
+    ///   <item>Pass 3 — <c>agent:state:error</c> (e.g. <c>{agent:state:error, agent:next}</c>).</item>
+    ///   <item>Pass 4 — <c>agent:state:needs-refinement</c> (e.g. <c>{agent:state:needs-refinement, agent:next}</c>).</item>
     /// </list>
     /// </para>
     /// Issues already resolved in the same sweep are skipped via
@@ -642,8 +642,8 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
             {
                 // Skip issues already resolved in this sweep (by any earlier pass).
                 // An issue carrying two agent:* labels may be returned by multiple pass queries —
-                // e.g. {agent:done, agent:error} appears in both the Pass 2 agent:done query and
-                // the Pass 3 agent:error query. The first pass to resolve it records the identifier
+                // e.g. {agent:state:done, agent:state:error} appears in both the Pass 2 agent:state:done query and
+                // the Pass 3 agent:state:error query. The first pass to resolve it records the identifier
                 // here; subsequent passes skip it to prevent a double-swap (duplicate-add +
                 // not-found-remove on the second SwapLabelAsync call) within a single sweep.
                 if (resolvedIdentifiers.Contains(issue.Identifier))
@@ -766,8 +766,8 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
             string.Join(", ", agentLabels), labelToKeep);
 
         // TODO: TrySwapToDualLabelResolutionAsync calls SwapLabelAsync (add-before-remove). When the
-        // winning label (labelToKeep) is already present on the issue (e.g. agent:done in the common
-        // [agent:in-progress, agent:done] case), the add step may be a no-op or may throw a 422 from the
+        // winning label (labelToKeep) is already present on the issue (e.g. agent:state:done in the common
+        // [agent:state:in-progress, agent:state:done] case), the add step may be a no-op or may throw a 422 from the
         // provider API depending on how SwapLabelAsync handles duplicate-add. If the provider throws on
         // duplicate-add, the catch block in TrySwapToDualLabelResolutionAsync logs a warning and returns
         // false, leaving the issue unresolved until the next sweep. Verify that the IIssueProvider

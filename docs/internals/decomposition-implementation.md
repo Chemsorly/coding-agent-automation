@@ -14,8 +14,8 @@ Dispatch chain: `PipelineLoopService` → `DispatchScheduler` → `DispatchOrche
 
 When polling for decomposition candidates:
 
-- **Phase 1 (`agent:epic`)**: Skip issues that also carry `agent:epic-review`, `agent:in-progress`, `agent:error`, or `agent:done`
-- **Phase 2 (`agent:epic-approved`)**: Skip issues that also carry `agent:in-progress`, `agent:error`, or `agent:done`
+- **Phase 1 (`agent:epic`)**: Skip issues that also carry `agent:state:review`, `agent:state:in-progress`, `agent:state:error`, or `agent:state:done`
+- **Phase 2 (`agent:epic-approved`)**: Skip issues that also carry `agent:state:in-progress`, `agent:state:error`, or `agent:state:done`
 - Issues that already have an active WorkItem, or were dispatched earlier in the same cycle, are skipped (`DispatchScheduler.IsIssueAlreadyActive`)
 
 ## Loop Integration
@@ -52,7 +52,7 @@ Adversarial review validates: no overlap with open issues, each sub-issue is rig
 2. Formats comment with `<!-- agent:decomposition-plan -->` marker + approval instructions
 3. Checks for existing plan comment via `ListCommentsAsync` + marker search (most recent match by a verified author)
 4. If existing: updates via `UpdateCommentAsync`; if not: posts new via `PostCommentAsync`
-5. Swaps label to `agent:epic-review`
+5. Swaps label to `agent:state:review`
 
 ## Phase 2 Step Details
 
@@ -80,7 +80,7 @@ Adversarial review validates: no overlap with open issues, each sub-issue is rig
 1. Reads `SubIssueResults` from the pipeline run
 2. Formats summary comment with `<!-- agent:decomposition-summary -->` marker
 3. Posts via `PostCommentAsync`
-4. All succeeded → `agent:done`; all failed → `agent:error`; partial → `agent:done`
+4. All succeeded → `agent:state:done`; all failed → `agent:state:error`; partial → `agent:state:done`
 5. Summary post failure → log error, proceed with label swap
 
 ## Sub-Issue JSON Schema

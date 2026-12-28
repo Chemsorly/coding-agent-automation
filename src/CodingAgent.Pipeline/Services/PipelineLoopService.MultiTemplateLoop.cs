@@ -183,6 +183,9 @@ public sealed partial class PipelineLoopService
         await RunHousekeepingAsync(snapshot, agentDonePrQueues, agentDonePrTruncated, ct);
 
         if (_stopRequested || ct.IsCancellationRequested) return false;
+        await _labelProvisioner.EnsureAsync(snapshot.PollableTemplates, snapshot.EnabledTemplates, snapshot.Projects, ct);
+
+        if (_stopRequested || ct.IsCancellationRequested) return false;
         if (snapshot.Config.QueueSweepEnabled)
             await SweepPendingWorkItemsAsync(issueEligibleByProvider, prEligibleByProvider, sweepEnabled: true, ct);
 
@@ -543,7 +546,7 @@ public sealed partial class PipelineLoopService
     };
 
     /// <summary>
-    /// Housekeeping step: trigger server-side branch updates on eligible agent:done PRs.
+    /// Housekeeping step: trigger server-side branch updates on eligible agent:state:done PRs.
     /// Called even when <paramref name="agentDonePrQueues"/> is empty — eviction pass must run to free slots.
     /// <paramref name="agentDonePrQueues"/> is not counted in <see cref="EmitCyclePollMetrics"/> — not dispatched work items.
     /// Deduplicated by <c>RepoProviderId</c>: if multiple templates share the same repo, only the

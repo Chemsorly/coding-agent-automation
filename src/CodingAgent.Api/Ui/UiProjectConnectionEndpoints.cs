@@ -99,7 +99,7 @@ internal static class UiProjectConnectionEndpoints
 
     /// <summary>POST …/connections/{connectionId}/agent-labels — creates the agent labels on an owned tracker.</summary>
     internal static async Task<IResult> EnsureAgentLabels(
-        string projectId, string connectionId, IUserAccess access, ProjectConnectionService service, IProviderConfigStore store,
+        string projectId, string connectionId, IUserAccess access, ProjectConnectionService service, IConfigurationStore store,
         IProviderFactory providers, CancellationToken ct)
     {
         access.DemandAdminister(projectId);

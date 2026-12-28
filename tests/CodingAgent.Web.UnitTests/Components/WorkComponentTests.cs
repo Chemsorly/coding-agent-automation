@@ -28,8 +28,8 @@ public class WorkComponentTests : BunitContext
 
     // Static label arrays reused across multiple tests. Using static readonly avoids allocating a
     // new array per test invocation (CA1861).
-    private static readonly string[] s_inProgressLabels = ["agent:in-progress"];
-    private static readonly string[] s_doneLabels = ["agent:done"];
+    private static readonly string[] s_inProgressLabels = ["agent:state:in-progress"];
+    private static readonly string[] s_doneLabels = ["agent:state:done"];
 
     /// <summary>
     /// Builds a minimal <see cref="PendingWorkItemDto"/> suitable for queue-table rendering tests.
@@ -869,7 +869,7 @@ public class WorkComponentTests : BunitContext
     private static readonly HashSet<string> s_notReadyLabels = new(StringComparer.OrdinalIgnoreCase)
     {
         AgentLabels.Done, AgentLabels.Error, AgentLabels.NeedsRefinement, AgentLabels.WontDo, AgentLabels.Cancelled,
-        AgentLabels.InProgress, AgentLabels.Next, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.EpicReview, AgentLabels.EpicCheck, "backlog",
+        AgentLabels.InProgress, AgentLabels.Next, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.Review, AgentLabels.EpicCheck, AgentLabels.Triage, "backlog",
     };
 
     /// <summary>
@@ -962,7 +962,7 @@ public class WorkComponentTests : BunitContext
     [Fact]
     public async Task BacklogCard_IssueWithInProgressLabel_ShowsInProgressBadge_NotReady()
     {
-        // An issue with agent:in-progress must NOT show "Ready". The API's BacklogService sets IsReady=false
+        // An issue with agent:state:in-progress must NOT show "Ready". The API's BacklogService sets IsReady=false
         // for it (BacklogServiceTests.GetBacklogAsync_IssueWithInProgressLabel_IsNotReady pins that);
         // SetupBacklogProvider mirrors the rule, so this test covers the rendering given that flag.
         SetupBacklogProvider(new[]
@@ -973,8 +973,8 @@ public class WorkComponentTests : BunitContext
         var cut = Render<Work>();
         await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
 
-        cut.Markup.Should().NotContain(">Ready<", "agent:in-progress issues must never show Ready");
-        cut.Markup.Should().Contain("In progress", "agent:in-progress issue must show 'In progress' badge");
+        cut.Markup.Should().NotContain(">Ready<", "agent:state:in-progress issues must never show Ready");
+        cut.Markup.Should().Contain("In progress", "agent:state:in-progress issue must show 'In progress' badge");
     }
 
     [Fact]
@@ -988,15 +988,15 @@ public class WorkComponentTests : BunitContext
         var cut = Render<Work>();
         await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
 
-        cut.Markup.Should().NotContain(">Ready<", "agent:done issues must never show Ready");
-        cut.Markup.Should().Contain("Done", "agent:done issue must show 'Done' badge");
+        cut.Markup.Should().NotContain(">Ready<", "agent:state:done issues must never show Ready");
+        cut.Markup.Should().Contain("Done", "agent:state:done issue must show 'Done' badge");
     }
 
     [Theory]
     [InlineData(AgentLabels.Cancelled, "Cancelled")]
     [InlineData(AgentLabels.WontDo, "Won't do")]
-    [InlineData("Agent:Cancelled", "Cancelled")]
-    [InlineData("Agent:Wont-Do", "Won't do")]
+    [InlineData("Agent:State:Cancelled", "Cancelled")]
+    [InlineData("Agent:State:Wont-Do", "Won't do")]
     public async Task BacklogCard_CancelledAndWontDoIssues_ShowDifferentChips(string label, string expected)
     {
         SetupBacklogProvider(new[]
@@ -1029,10 +1029,27 @@ public class WorkComponentTests : BunitContext
         FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
     }
 
+    [Theory]
+    [InlineData(AgentLabels.Triage, "Triage", "color: var(--text-muted); background: var(--bg-hover);")]
+    [InlineData(AgentLabels.Review, "Waiting for review", "color: var(--warning); background: var(--warning-bg);")]
+    public async Task BacklogCard_IssueInTriage_ShowsWhereItStands(string label, string expected, string style)
+    {
+        SetupBacklogProvider(new[]
+        {
+            new IssueSummary { Identifier = "42", Title = "Problem report", Labels = [label], Description = "", Url = null },
+        });
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        FindBacklogChip(cut).TextContent.Trim().Should().Be(expected);
+        FindBacklogChip(cut).GetAttribute("style").Should().Be(style);
+    }
+
     [Fact]
     public async Task BacklogCard_HeaderReadyCount_ExcludesLabelledIssues()
     {
-        // 1 ready issue + 1 agent:in-progress issue → header must show "1 ready · 2 open"
+        // 1 ready issue + 1 agent:state:in-progress issue → header must show "1 ready · 2 open"
         SetupBacklogProvider(new[]
         {
             new IssueSummary { Identifier = "10", Title = "Ready issue", Labels = Array.Empty<string>(), Description = "", Url = null },
@@ -1044,7 +1061,7 @@ public class WorkComponentTests : BunitContext
 
         var headerSpan = cut.FindAll(".cockpit-card-header span")[^1];
         headerSpan.TextContent.Should().StartWith("1 ready",
-            "header count must exclude the agent:in-progress issue from the ready count");
+            "header count must exclude the agent:state:in-progress issue from the ready count");
         headerSpan.TextContent.Should().Contain("2 open",
             "header must still count all open issues");
     }
@@ -1197,7 +1214,7 @@ public class WorkComponentTests : BunitContext
         chip.GetAttribute("style").Should().Contain("color: #fff",
             "text in the accent colour on the accent background cannot be read");
         chip.GetAttribute("style").Should().NotContain("var(--error)",
-            "the Running chip must not use the error colour even when the issue has agent:error label");
+            "the Running chip must not use the error colour even when the issue has agent:state:error label");
         // TODO: [WARNING] The absence of var(--success) is not asserted. If a regression caused
         //   effectiveIsReady to be true alongside an active WorkItem, FindBacklogChip would return the
         //   success chip, the Contain("var(--accent)") assertion would fail, but NotContain("var(--error)")

@@ -19,7 +19,7 @@ public sealed record HousekeepingRequest
     /// <summary>Issue provider config ID for label swap routing.</summary>
     public required string IssueProviderId { get; init; }
 
-    /// <summary>Current agent:done PR list for this template. May be empty.</summary>
+    /// <summary>Current agent:state:done PR list for this template. May be empty.</summary>
     public required IReadOnlyList<PullRequestSummary> AgentDonePrs { get; init; }
 
     /// <summary>

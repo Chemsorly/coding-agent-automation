@@ -14,10 +14,12 @@ public class UiFormattersTests
         UiFormatters.Truncate(value, 10).Should().Be(string.Empty);
     }
 
-    [Fact]
-    public void GetLabelClass_EpicCheck_HasItsOwnClass()
+    [Theory]
+    [InlineData(AgentLabels.EpicCheck, "label-agent-epic-check")]
+    [InlineData(AgentLabels.Review, "label-agent-review")]
+    public void GetLabelClass_HasAClassPerLabel(string label, string expected)
     {
-        UiFormatters.GetLabelClass(AgentLabels.EpicCheck).Should().Be("label-agent-epic-check");
+        UiFormatters.GetLabelClass(label).Should().Be(expected);
     }
 
     [Fact]

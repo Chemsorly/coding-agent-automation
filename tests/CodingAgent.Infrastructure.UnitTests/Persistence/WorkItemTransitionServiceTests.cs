@@ -298,7 +298,7 @@ public class WorkItemTransitionServiceTests
     public async Task TryRecoverFromInfrastructureFailure_ToCancelled_ReturnsFalse_FailureStands(FailureReason reason)
     {
         // #3009: the agent's Cancelled report after a JobController timeout must not turn the run into
-        // Cancelled (agent:cancelled reads as an operator's abandon and blocks rework).
+        // Cancelled (agent:state:cancelled reads as an operator's abandon and blocks rework).
         var workItemId = Guid.NewGuid();
         var dbOptions = CreateInMemoryDbOptions();
 

@@ -18,7 +18,6 @@ namespace CodingAgent.Infrastructure.UnitTests;
 /// <item>ListOpenPullRequestsAsync</item>
 /// <item>AddPrLabelAsync</item>
 /// <item>RemovePrLabelAsync</item>
-/// <item>EnsureAgentLabelsForPullRequestsAsync</item>
 /// <item>ExtractLinkedIssuesAsync</item>
 /// <item>ListPullRequestCommentsAsync</item>
 /// </list>
@@ -151,12 +150,12 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
     public async Task ListOpenPullRequestsAsync_WithLabel_ReturnsMatchingItems()
     {
         StubGet(ApiPath($"/repos/{Owner}/{Repo}/issues"),
-            new[] { BuildIssueWithPr(5, "feature/labelled", "agent:done") });
+            new[] { BuildIssueWithPr(5, "feature/labelled", "agent:state:done") });
         StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/5"),
             BuildDetailedPR(5, "feature/labelled", draft: false));
 
         await using var provider = CreateProvider();
-        var result = await provider.ListOpenPullRequestsAsync(1, 10, ["agent:done"], CancellationToken.None);
+        var result = await provider.ListOpenPullRequestsAsync(1, 10, ["agent:state:done"], CancellationToken.None);
 
         result.Items.Should().HaveCount(1);
         result.Items[0].Number.Should().Be(5);
@@ -308,13 +307,13 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
     public async Task AddPrLabelAsync_SendsPostToLabelsEndpoint()
     {
         StubPost(ApiPath($"/repos/{Owner}/{Repo}/issues/15/labels"),
-            new[] { BuildLabelJson("agent:done") });
+            new[] { BuildLabelJson("agent:state:done") });
 
         await using var provider = CreateProvider();
-        await provider.AddPrLabelAsync(15, "agent:done", CancellationToken.None);
+        await provider.AddPrLabelAsync(15, "agent:state:done", CancellationToken.None);
 
         var body = GetRequestBody(ApiPath($"/repos/{Owner}/{Repo}/issues/15/labels"));
-        body.Should().Contain("agent:done");
+        body.Should().Contain("agent:state:done");
     }
 
     // ── RemovePrLabelAsync ────────────────────────────────────────────────────
@@ -322,10 +321,10 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
     [Fact]
     public async Task RemovePrLabelAsync_SendsDeleteRequest()
     {
-        StubDelete(ApiPath($"/repos/{Owner}/{Repo}/issues/20/labels/agent%3Adone"), 200);
+        StubDelete(ApiPath($"/repos/{Owner}/{Repo}/issues/20/labels/agent%3Astate%3Adone"), 200);
 
         await using var provider = CreateProvider();
-        await provider.RemovePrLabelAsync(20, "agent:done", CancellationToken.None);
+        await provider.RemovePrLabelAsync(20, "agent:state:done", CancellationToken.None);
 
         // Verify server received a DELETE (stub would not respond without a match)
         Server.LogEntries.Should().NotBeEmpty("a DELETE request should have been sent");
@@ -341,16 +340,6 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
         await using var provider = CreateProvider();
         var act = () => provider.RemovePrLabelAsync(20, "not-there", CancellationToken.None);
         await act.Should().NotThrowAsync("NotFoundException on label removal must be swallowed");
-    }
-
-    // ── EnsureAgentLabelsForPullRequestsAsync ─────────────────────────────────
-
-    [Fact]
-    public async Task EnsureAgentLabelsForPullRequestsAsync_AlwaysReturnsTrue()
-    {
-        await using var provider = CreateProvider();
-        var result = await provider.EnsureAgentLabelsForPullRequestsAsync(CancellationToken.None);
-        result.Should().BeTrue("GitHub PRs share the issue label namespace — no setup needed");
     }
 
     // ── ExtractLinkedIssuesAsync ──────────────────────────────────────────────

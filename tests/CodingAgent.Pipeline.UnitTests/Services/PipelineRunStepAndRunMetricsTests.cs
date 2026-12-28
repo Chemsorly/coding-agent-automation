@@ -495,7 +495,7 @@ public sealed class PipelineRunStepAndRunMetricsTests
                 FinalStep = PipelineStep.Completed,
                 CompletedAt = DateTimeOffset.UtcNow,
                 BrainUpdatesPushed = true,
-                FinalLabel = "agent:done"
+                FinalLabel = "agent:state:done"
             };
 
             // Need to set up facade.TransitionWorkItemAsync for the race path
@@ -551,7 +551,7 @@ public sealed class PipelineRunStepAndRunMetricsTests
                 FinalStep = PipelineStep.Completed,
                 CompletedAt = DateTimeOffset.UtcNow,
                 BrainUpdatesPushed = false,
-                FinalLabel = "agent:done"
+                FinalLabel = "agent:state:done"
             };
 
             await sut.HandleJobCompletedAsync(jobId, agent: null, payload, CancellationToken.None);

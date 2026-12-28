@@ -10,7 +10,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
 /// Headless E2E tests that cover the scenario where the HTTP completion report arrived but the
-/// SignalR hub completion report was lost, leaving the issue stuck with <c>agent:in-progress</c>
+/// SignalR hub completion report was lost, leaving the issue stuck with <c>agent:state:in-progress</c>
 /// even though the run actually succeeded.
 ///
 /// <para>
@@ -46,7 +46,7 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
             Enabled = true,
         }, ct);
 
-        // Add the issue with agent:in-progress (as it would be after dispatch).
+        // Add the issue with agent:state:in-progress (as it would be after dispatch).
         Fixture.IssueProvider.Issues.Add(new IssueDetail
         {
             IsAuthorVerified = true,
@@ -70,9 +70,9 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
 
     /// <summary>
     /// When the HTTP completion channel reports Succeeded but the hub channel never fires
-    /// (e.g. hub connection was gone), the issue keeps <c>agent:in-progress</c>.
-    /// Once the dedup cooldown has passed, the orphan sweep must apply <c>agent:done</c>
-    /// — NOT <c>agent:error</c>.
+    /// (e.g. hub connection was gone), the issue keeps <c>agent:state:in-progress</c>.
+    /// Once the dedup cooldown has passed, the orphan sweep must apply <c>agent:state:done</c>
+    /// — NOT <c>agent:state:error</c>.
     /// </summary>
     [Fact]
     public async Task WhenHttpSucceededAndHubReportNeverCame_SweepShouldLabelDoneNotError()
@@ -111,7 +111,7 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
 
         await Fixture.SchedulerFactory.OrphanedLabelRecovery.SweepOnceForTestAsync(ct);
 
-        // ── Assert 2: sweep must apply agent:done, not agent:error ─────────
+        // ── Assert 2: sweep must apply agent:state:done, not agent:state:error ─────────
 
         var adds = Fixture.IssueProvider.LabelChanges
             .Where(lc => lc.Identifier == issueId && lc.Added)
@@ -127,7 +127,7 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
         Assert.Contains(AgentLabels.InProgress, removes);
         Assert.DoesNotContain(AgentLabels.Error, adds);
 
-        // Confirm the materialized issue state has exactly agent:done among its agent:* labels.
+        // Confirm the materialized issue state has exactly agent:state:done among its agent:* labels.
         var issue = Fixture.IssueProvider.Issues.First(i => i.Identifier == issueId);
         var agentLabels = issue.Labels.Where(l => l.StartsWith("agent:", StringComparison.OrdinalIgnoreCase)).ToList();
         Assert.Equal([AgentLabels.Done], agentLabels);
@@ -136,7 +136,7 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
     /// <summary>
     /// When the Succeeded HTTP payload carries <c>FinalLabel = agent:next</c> (e.g. a
     /// ConflictRestart completion), the sweep must apply <c>agent:next</c> instead of
-    /// <c>agent:done</c>.
+    /// <c>agent:state:done</c>.
     /// </summary>
     [Fact]
     public async Task WhenSucceededPayloadCarriesFinalLabel_SweepShouldApplyThatLabel()
@@ -181,7 +181,7 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
 
     /// <summary>
     /// When the latest WorkItem ended as Failed (not Succeeded), the sweep must still apply
-    /// <c>agent:error</c> as it did before this fix.
+    /// <c>agent:state:error</c> as it did before this fix.
     /// </summary>
     [Fact]
     public async Task WhenLatestWorkItemFailed_SweepShouldStillLabelError()
@@ -194,7 +194,7 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
             issueId, "lost-hub-template-7103", ct);
 
         // Set the row directly to Failed without going through the HTTP endpoint, so there is no
-        // hub-triggered label swap and the issue keeps agent:in-progress.
+        // hub-triggered label swap and the issue keeps agent:state:in-progress.
         await using (var db = Fixture.DbContextFactory.CreateDbContext())
         {
             var item = await db.WorkItems.FirstAsync(w => w.Id == workItemId, ct);
@@ -206,7 +206,7 @@ public sealed class LostHubCompletionLabelTests : HeadlessE2ETestBase
 
         await Fixture.SchedulerFactory.OrphanedLabelRecovery.SweepOnceForTestAsync(ct);
 
-        // The issue must end up with exactly agent:error among its agent:* labels.
+        // The issue must end up with exactly agent:state:error among its agent:* labels.
         var issue = Fixture.IssueProvider.Issues.First(i => i.Identifier == issueId);
         var agentLabels = issue.Labels.Where(l => l.StartsWith("agent:", StringComparison.OrdinalIgnoreCase)).ToList();
         Assert.Equal([AgentLabels.Error], agentLabels);

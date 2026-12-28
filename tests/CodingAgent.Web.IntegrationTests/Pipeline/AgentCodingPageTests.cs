@@ -103,7 +103,7 @@ public class AgentCodingPageTests
             });
         _mockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<IssueComment>());
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         _mockRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);

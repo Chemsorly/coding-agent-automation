@@ -13,7 +13,7 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// Integration tests for the housekeeping poll cycle additions (spec 040, task 7.5).
 ///
 /// Key design note: the housekeeping fetch uses NO label filter (passes null) because
-/// agent:done is applied to the GitHub *issue*, not the PR. PRs are identified as
+/// agent:state:done is applied to the GitHub *issue*, not the PR. PRs are identified as
 /// agent-created by their branch name prefix (PipelineConstants.BranchPrefix = "feature/auto-").
 /// </summary>
 public class HousekeepingPollCycleIntegrationTests

@@ -8,9 +8,9 @@ The pipeline performs automated code review on pull requests using the same mult
 2. The pipeline picks up the PR on the next poll cycle
 3. The agent clones the repo, checks out the PR branch, and runs multi-agent code review
 4. Review findings are posted as a PR review comment
-5. The label transitions: `agent:next` → `agent:in-progress` → `agent:done` (or `agent:error` on failure)
+5. The label transitions: `agent:next` → `agent:state:in-progress` → `agent:state:done` (or `agent:state:error` on failure)
 
-Draft PRs are included in review dispatch (a warning is shown in the UI). To re-review after changes, remove `agent:done` and re-add `agent:next`.
+Draft PRs are included in review dispatch (a warning is shown in the UI). To re-review after changes, remove `agent:state:done` and re-add `agent:next`.
 
 The pipeline records whether the PR's author is on the repository, by the rule in [Verified authors](github-issue-workflows.md#verified-authors).
 
@@ -27,9 +27,9 @@ Label PR with agent:next → Pipeline picks up PR → Clone → Checkout PR bran
 
 An implementation run reworks only an open, non-draft agent PR. An agent PR's branch is in the repository itself: a PR from a fork is never reworked or closed this way, whatever its branch is called. When the issue is queued again, every open draft agent PR of the issue is closed and the run starts on a fresh branch. To keep the work of a draft PR, mark it ready for review before you add `agent:next`.
 
-### `agent:needs-refinement` on Implementation PRs
+### `agent:state:needs-refinement` on Implementation PRs
 
-If you add `agent:next` for review on a PR whose linked issue carries `agent:needs-refinement`, the review pipeline runs normally. The `agent:needs-refinement` label on the issue does not block PR review dispatch — it only blocks re-dispatching the issue for implementation.
+If you add `agent:next` for review on a PR whose linked issue carries `agent:state:needs-refinement`, the review pipeline runs normally. The `agent:state:needs-refinement` label on the issue does not block PR review dispatch — it only blocks re-dispatching the issue for implementation.
 
 ## Comments From Outside the Repository
 
@@ -153,7 +153,7 @@ Each agent writes findings to a separate file: `.agent/review-findings-{agent-na
 
 ### Failure Isolation
 
-Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with `agent:error` on the pull request. The same happens when the review cannot be posted after its fallbacks (body only, Comment instead of Request changes). An implementation run whose agents all fail logs a warning and continues to its quality gates.
+Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with `agent:state:error` on the pull request. The same happens when the review cannot be posted after its fallbacks (body only, Comment instead of Request changes). An implementation run whose agents all fail logs a warning and continues to its quality gates.
 
 ## Reviewer Configurations
 

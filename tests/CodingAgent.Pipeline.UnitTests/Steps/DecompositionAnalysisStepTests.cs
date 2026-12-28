@@ -715,7 +715,7 @@ public class AgentLabelsDecompositionTests
     [Fact]
     public void EpicReview_LabelConstant_HasCorrectValue()
     {
-        AgentLabels.EpicReview.Should().Be("agent:epic-review");
+        AgentLabels.Review.Should().Be("agent:state:review");
     }
 
     [Fact]
@@ -733,7 +733,7 @@ public class AgentLabelsDecompositionTests
     [Fact]
     public void Definitions_ContainsEpicReviewLabel_WithYellowColor()
     {
-        AgentLabels.Definitions.Should().Contain(d => d.Name == AgentLabels.EpicReview && d.Color == "fbca04");
+        AgentLabels.Definitions.Should().Contain(d => d.Name == AgentLabels.Review && d.Color == "fbca04");
     }
 
     [Fact]
@@ -746,7 +746,7 @@ public class AgentLabelsDecompositionTests
     public void All_ContainsAllEpicLabels()
     {
         AgentLabels.All.Should().Contain(AgentLabels.Epic);
-        AgentLabels.All.Should().Contain(AgentLabels.EpicReview);
+        AgentLabels.All.Should().Contain(AgentLabels.Review);
         AgentLabels.All.Should().Contain(AgentLabels.EpicApproved);
     }
 
@@ -754,7 +754,7 @@ public class AgentLabelsDecompositionTests
     public void Definitions_EpicLabels_HaveDistinctColors()
     {
         var epicColor = AgentLabels.Definitions.First(d => d.Name == AgentLabels.Epic).Color;
-        var reviewColor = AgentLabels.Definitions.First(d => d.Name == AgentLabels.EpicReview).Color;
+        var reviewColor = AgentLabels.Definitions.First(d => d.Name == AgentLabels.Review).Color;
         var approvedColor = AgentLabels.Definitions.First(d => d.Name == AgentLabels.EpicApproved).Color;
 
         // Epic (purple) should be distinct from review (yellow)

@@ -759,7 +759,7 @@ public class DispatchSchedulerTests
     [Fact]
     public async Task FilterAll_AllItemsFilteredByLabel_TerminatesWithZeroProcessed()
     {
-        // Arrange: all issues have agent:error label → will be filtered out
+        // Arrange: all issues have agent:state:error label → will be filtered out
         var template = CreateTemplate("t1");
         var project = CreateProject("p1");
         var (pollable, flattened) = BuildTemplateLists(template, project);

@@ -17,7 +17,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 /// <c>AgentPhaseExecutorProviderOutageTests</c> and <c>AgentPhaseExecutorCodeGenTests</c> cover these outcomes with mocks,
 /// so nothing there reaches the API. Here the worker runs the phase and reports over HTTP and the hub, and the tests read
 /// what the API did with it: the WorkItem, the issue's label, the comments and the history. A provider outage must end as
-/// an infrastructure failure with <c>agent:error</c>, never as <c>agent:needs-refinement</c>, which would ask the issue
+/// an infrastructure failure with <c>agent:state:error</c>, never as <c>agent:state:needs-refinement</c>, which would ask the issue
 /// author to rewrite an issue that is not at fault.
 /// </para>
 ///
@@ -131,7 +131,7 @@ public sealed class RealWorkerProviderFailureTests : HeadlessE2ETestBase
             .Labels.Where(l => l.StartsWith("agent:", StringComparison.Ordinal)).ToList();
 
     /// <summary>
-    /// Waits until the label swap has landed: a terminal label is on the issue and <c>agent:in-progress</c> is gone (a swap
+    /// Waits until the label swap has landed: a terminal label is on the issue and <c>agent:state:in-progress</c> is gone (a swap
     /// adds the new label before it removes the old). It does not wait for a particular label, so a wrong label fails the
     /// caller's assertion with the labels it found, not with a timeout. The Failed label comes from the API's HTTP
     /// handler, which can still be running when the WorkItem already reads Failed.
@@ -210,7 +210,7 @@ public sealed class RealWorkerProviderFailureTests : HeadlessE2ETestBase
     /// <summary>
     /// The analysis agent exits 1 with a provider category that fails every later call too. The phase does not retry the
     /// analysis and does not ask the author to refine the issue: the run ends as an infrastructure failure, the issue ends
-    /// with exactly <c>agent:error</c>, and the WorkItem carries the provider's own reason. Nothing posts a gate
+    /// with exactly <c>agent:state:error</c>, and the WorkItem carries the provider's own reason. Nothing posts a gate
     /// rejection, and no pull request is created.
     ///
     /// <para>
@@ -245,7 +245,7 @@ public sealed class RealWorkerProviderFailureTests : HeadlessE2ETestBase
         var payload = ReadPayload(entity.Result);
         payload.FinalStep.Should().Be(PipelineStep.Failed);
         payload.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
-        payload.FinalLabel.Should().BeNull("the phase does not swap a label; the API applies agent:error");
+        payload.FinalLabel.Should().BeNull("the phase does not swap a label; the API applies agent:state:error");
 
         Fixture.AgentProvider.Calls.Should().HaveCount(1, "the analysis is not retried when the provider is at fault");
 
@@ -262,7 +262,7 @@ public sealed class RealWorkerProviderFailureTests : HeadlessE2ETestBase
     /// <summary>
     /// The analysis and its review succeed, then code generation exits 1 with <c>PermanentAuthFailure</c>. Every fix
     /// attempt would fail the same way, so the run stops before the quality gates: the validator is never called, no pull
-    /// request is created, and the item ends Failed as an infrastructure failure with <c>agent:error</c>.
+    /// request is created, and the item ends Failed as an infrastructure failure with <c>agent:state:error</c>.
     ///
     /// <para>
     /// The baseline check is switched off: it calls the validator during the analysis, and <c>AttemptCount</c> must show
@@ -294,7 +294,7 @@ public sealed class RealWorkerProviderFailureTests : HeadlessE2ETestBase
         var payload = ReadPayload(entity.Result);
         payload.FinalStep.Should().Be(PipelineStep.Failed);
         payload.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
-        payload.FinalLabel.Should().BeNull("the phase does not swap a label; the API applies agent:error");
+        payload.FinalLabel.Should().BeNull("the phase does not swap a label; the API applies agent:state:error");
 
         Fixture.QualityGateValidator.AttemptCount.Should().Be(0, "a permanent provider failure ends the run before the quality gates");
 
@@ -306,7 +306,7 @@ public sealed class RealWorkerProviderFailureTests : HeadlessE2ETestBase
     /// The analysis and its review succeed, and code generation keeps answering with a rate limit. A rate limit is not
     /// permanent: once the agent call's own retries are used up, code generation sees the non-zero exit and goes on to the
     /// quality gates. They run twice (the first pass and the final pass after the cleanup), a pull request is created, and
-    /// the issue ends with <c>agent:done</c>.
+    /// the issue ends with <c>agent:state:done</c>.
     ///
     /// <para>
     /// <c>AgentStallMonitor</c> sends a rate-limited call again after <c>TransientRetryDelay</c> (30 s by default), up to
@@ -357,7 +357,7 @@ public sealed class RealWorkerProviderFailureTests : HeadlessE2ETestBase
     /// <summary>
     /// The agent provider's <c>ValidateAsync</c> throws before the worker runs anything. The worker reports a Failed
     /// payload over HTTP, so the item ends Failed instead of staying stuck, with the exception's message, and the issue
-    /// ends with exactly <c>agent:error</c>. The agent is never called, no pull request is created, and the history keeps
+    /// ends with exactly <c>agent:state:error</c>. The agent is never called, no pull request is created, and the history keeps
     /// a Failed row.
     ///
     /// <para>

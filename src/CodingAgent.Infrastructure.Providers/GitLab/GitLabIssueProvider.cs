@@ -528,43 +528,14 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     }
 
     /// <inheritdoc />
-    public async Task<bool> HasAgentLabelsAsync(CancellationToken ct)
+    public async Task<bool> HasAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct)
     {
         var projectLabels = await ExecuteWithResilienceAsync(
             client => Task.Run(() => client.Labels.ForProject(ProjectId).ToList(), ct),
             "HasAgentLabels", ct);
 
         var labelNames = projectLabels.Select(l => l.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return AgentLabels.All.All(name => labelNames.Contains(name));
-    }
-
-    /// <inheritdoc />
-    public async Task<bool> EnsureAgentLabelsAsync(CancellationToken ct)
-    {
-        var allSucceeded = true;
-
-        foreach (var (name, color) in AgentLabels.Definitions)
-        {
-            try
-            {
-                await ExecuteWriteWithResilienceAsync(
-                    client => Task.Run(
-                        () => client.Labels.CreateProjectLabel(ProjectId, new ProjectLabelCreate { Name = name, Color = $"#{color}" }),
-                        ct),
-                    "EnsureAgentLabels", ct);
-            }
-            catch (GitLabException ex) when (ex.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
-            {
-                // Label already exists — skip (409 Conflict or 400 with "already exists" message)
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                Log.Warning(ex, "Failed to create agent label '{LabelName}' in project {ProjectId}", name, ProjectId);
-                allSucceeded = false;
-            }
-        }
-
-        return allSucceeded;
+        return labels.All(labelNames.Contains);
     }
 
     #region Private Helpers

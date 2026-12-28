@@ -28,7 +28,7 @@ flowchart LR
 0. **Add a repository** — One form connects the repository, its issue tracker and optionally CI and a brain repository
 1. **Pick an issue** — Dispatch an issue from the web UI, or label it `agent:next` and let the pipeline loop pick it up
 2. **Analysis** — The agent reads the issue and its linked issues, explores the codebase and writes an analysis, which a second agent critiques
-3. **Confidence gate** — Unclear issues go back with `agent:needs-refinement`; issues that need no code change get `agent:wont-do`, with the reason as a comment
+3. **Confidence gate** — Unclear issues go back with `agent:state:needs-refinement`; issues that need no code change get `agent:state:wont-do`, with the reason as a comment
 4. **Implementation** — The agent implements the change, guided by the analysis
 5. **Code review** — Review agents (correctness, security, acceptance criteria, plus per-stack reviewers) run in parallel; the agent fixes critical findings
 6. **Quality gates** — Build, tests and optionally external CI; on failure the agent gets the errors and retries (configurable max retries)

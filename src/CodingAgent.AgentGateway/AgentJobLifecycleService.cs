@@ -188,7 +188,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
             _logger.Warning(ex, "Failed to transition WorkItem {JobId} to Failed on JobRejected", jobId.Value);
         }
 
-        _logger.Warning("JobRejected: swapping label to agent:error for issue {IssueIdentifier} (jobId={JobId}, retries exhausted)",
+        _logger.Warning("JobRejected: swapping label to agent:state:error for issue {IssueIdentifier} (jobId={JobId}, retries exhausted)",
             run.IssueIdentifier, jobId.Value);
         // The run-aware overload labels a review's pull request in the repository and every other run's issue
         // in the tracker. This method is reachable for all run types (HandleRejectedRunCleanupAsync does not
@@ -304,8 +304,8 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
             RecordBrainTelemetry(run, payload);
 
             // skipLabelSwap=true when another path (HTTP Failed POST) terminated the run first and the
-            // work item kept that path's status. That path set the label (e.g. agent:needs-refinement,
-            // or agent:error for a JobController timeout, #3009) and we must not overwrite it. When this
+            // work item kept that path's status. That path set the label (e.g. agent:state:needs-refinement,
+            // or agent:state:error for a JobController timeout, #3009) and we must not overwrite it. When this
             // payload's status took effect after all (timeout recovery, a repeated report), the strategy
             // returns true and the label follows it. The outbox enqueue and feedback comment still run.
             await PostCompletionBookkeepingAsync(jobId, run, payload, skipLabelSwap: !runWasAlive, ct);
@@ -405,7 +405,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         // Other steps (ConflictRestart, PrMerged, PrClosed) map to null → no label swap, preserving
         // current behaviour: those completions are handled by the HTTP primary path, not this
         // SignalR path. Using CompletionOutcomeResolver.Resolve() here would change behaviour for
-        // those steps (e.g. ConflictRestart → Succeeded → agent:done), which is out of scope.
+        // those steps (e.g. ConflictRestart → Succeeded → agent:state:done), which is out of scope.
         var stepStatus = payload.FinalStep switch
         {
             PipelineStep.Completed => (WorkItemStatus?)WorkItemStatus.Succeeded,
@@ -444,9 +444,9 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
             {
                 // NOTE: [WARNING] skipLabelSwap=true only suppresses the second swap when the run was
                 // already terminated by another path that caused CompleteRunAsync to return null
-                // (runWasAlive=false in RegularJobCompletionStrategy). The "no intermediate agent:error"
+                // (runWasAlive=false in RegularJobCompletionStrategy). The "no intermediate agent:state:error"
                 // guarantee for the same-replica ordering (hub path wins the race before the HTTP Failed
-                // POST) depends on the hub payload carrying the same FinalLabel (agent:needs-refinement)
+                // POST) depends on the hub payload carrying the same FinalLabel (agent:state:needs-refinement)
                 // as the HTTP path, not on this skip logic. That invariant holds today because
                 // HttpPrimaryCompletionReporter sends the identical JobCompletionPayload over both
                 // channels, but if the two payloads ever diverge the same-replica NR outcome would
@@ -488,7 +488,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         catch (OperationCanceledException)
         {
             // Graceful shutdown or connection abort — bookkeeping aborted cleanly.
-            // OrphanedLabelRecoveryService will correct any stuck agent:in-progress label
+            // OrphanedLabelRecoveryService will correct any stuck agent:state:in-progress label
             // on its next sweep (default interval: ~30 min).
             // FeedbackCommentRelayService will deliver the feedback comment once the row is older than
             // its fast-path reservation — the outbox row was enqueued with CancellationToken.None

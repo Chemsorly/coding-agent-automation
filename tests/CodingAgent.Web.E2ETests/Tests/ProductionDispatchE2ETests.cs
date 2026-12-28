@@ -381,7 +381,7 @@ public sealed class ProductionDispatchE2ETests : HeadlessE2ETestBase
         Assert.NotNull(item.ErrorMessage);
         Assert.Contains("no longer exists", item.ErrorMessage);
 
-        // Label swap fires asynchronously; poll until agent:error appears.
+        // Label swap fires asynchronously; poll until agent:state:error appears.
         await WaitUntilAsync(async () =>
         {
             var issue = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);

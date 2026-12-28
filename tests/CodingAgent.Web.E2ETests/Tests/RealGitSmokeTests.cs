@@ -110,7 +110,7 @@ public sealed class RealGitSmokeTests : HeadlessE2ETestBase
     ///   <item>The WorkItem ends <c>Succeeded</c>.</item>
     ///   <item>The provider holds one open, non-draft pull request from the issue's branch onto <c>main</c>.</item>
     ///   <item>The branch on the bare repository carries the generated file, but neither <c>.agent/analysis.md</c> nor <c>main</c> does.</item>
-    ///   <item>The issue ends <c>agent:done</c>, and the agent's pull request is found, then closed, through the provider.</item>
+    ///   <item>The issue ends <c>agent:state:done</c>, and the agent's pull request is found, then closed, through the provider.</item>
     /// </list>
     /// </summary>
     [Fact]

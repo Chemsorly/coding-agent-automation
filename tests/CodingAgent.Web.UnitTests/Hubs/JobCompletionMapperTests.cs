@@ -165,7 +165,7 @@ public sealed class JobCompletionMapperTests
     public void Apply_PropagatesFinalLabel()
     {
         // FinalLabel must be copied from payload to run so CompleteRunAsync can read it
-        // and produce the correct label (agent:needs-refinement, agent:wont-do, etc.)
+        // and produce the correct label (agent:state:needs-refinement, agent:state:wont-do, etc.)
         // rather than always falling back to a terminalStatus-derived label.
         var run = CreateRun();
         run.FinalLabel = null;

@@ -150,7 +150,7 @@ public class AnalysisConfidenceGateTests
         comment.Should().Contain("- Missing context");
         comment.Should().NotContain("### Concerns");
         comment.Should().NotContain("Might affect perf");
-        comment.Should().Contain("agent:needs-refinement");
+        comment.Should().Contain("agent:state:needs-refinement");
         comment.Should().Contain("<!-- agent:gate-rejection -->");
     }
 
@@ -180,7 +180,7 @@ public class AnalysisConfidenceGateTests
 
         var comment = AgentPhaseExecutor.BuildNotReadyComment(assessment);
 
-        comment.Should().Contain("remove the `agent:needs-refinement` label and add `agent:next`");
+        comment.Should().Contain("remove the `agent:state:needs-refinement` label and add `agent:next`");
     }
 
     // --- BuildWontDoComment ---
@@ -201,7 +201,7 @@ public class AnalysisConfidenceGateTests
         comment.Should().Contain("Already fixed in PR #134");
         comment.Should().NotContain("### Concerns");
         comment.Should().NotContain("Related test coverage is thin");
-        comment.Should().Contain("agent:wont-do");
+        comment.Should().Contain("agent:state:wont-do");
         comment.Should().Contain("<!-- agent:gate-wont-do -->");
     }
 
@@ -290,9 +290,9 @@ public class AnalysisConfidenceGateTests
     [Fact]
     public void AgentLabels_WontDo_IsCorrect()
     {
-        AgentLabels.WontDo.Should().Be("agent:wont-do");
-        AgentLabels.All.Should().Contain("agent:wont-do");
-        AgentLabels.Definitions.Should().Contain(d => d.Name == "agent:wont-do");
+        AgentLabels.WontDo.Should().Be("agent:state:wont-do");
+        AgentLabels.All.Should().Contain("agent:state:wont-do");
+        AgentLabels.Definitions.Should().Contain(d => d.Name == "agent:state:wont-do");
     }
 
     // --- PipelineRun tracking fields ---

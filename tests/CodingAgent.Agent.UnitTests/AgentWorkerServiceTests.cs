@@ -294,12 +294,12 @@ public class AgentWorkerServiceTests : IDisposable
     {
         // Regression test: When the executor throws OperationCanceledException
         // (agent pod SIGTERM during execution), AgentJobRunner must produce a JobCompletionPayload
-        // with FinalLabel = "agent:cancelled" so the orchestrator applies the correct label.
+        // with FinalLabel = "agent:state:cancelled" so the orchestrator applies the correct label.
         //
         // Previously, FinalLabel was not set — only in the inner LocalPipelineExecutor catch.
         // If the executor didn't unwind cleanly within the shutdown timeout, the outer catch
         // produced a payload without FinalLabel, causing the orchestrator to derive
-        // the label from FinalStep → agent:error.
+        // the label from FinalStep → agent:state:error.
         //
         // This test exercises AgentJobRunner.ExecuteAsync directly with a delegate that
         // throws OperationCanceledException, verifying the OCE catch path sets FinalLabel.
@@ -326,7 +326,7 @@ public class AgentWorkerServiceTests : IDisposable
             ct: cts.Token);
 
         // Assert
-        payload.FinalLabel.Should().Be("agent:cancelled",
+        payload.FinalLabel.Should().Be("agent:state:cancelled",
             "AgentJobRunner must set FinalLabel = AgentLabels.Cancelled when OCE is caught");
         payload.FinalStep.Should().Be(PipelineStep.Cancelled,
             "FinalStep must be Cancelled when the job was cancelled via OCE");

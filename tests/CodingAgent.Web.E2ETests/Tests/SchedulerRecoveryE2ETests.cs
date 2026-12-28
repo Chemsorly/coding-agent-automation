@@ -112,7 +112,7 @@ public sealed class SchedulerRecoveryE2ETests : HeadlessE2ETestBase
     // ── S7 — Orphan recovery respects the dedup cooldown window ──────────
 
     /// <summary>
-    /// S7a: an <c>agent:in-progress</c> issue whose WorkItem completed within the 5-minute
+    /// S7a: an <c>agent:state:in-progress</c> issue whose WorkItem completed within the 5-minute
     /// dedup cooldown is NOT recovered (the label stays). Once the WorkItem's
     /// <c>CompletedAt</c> moves outside the window, the next sweep removes the label.
     /// </summary>
@@ -132,7 +132,7 @@ public sealed class SchedulerRecoveryE2ETests : HeadlessE2ETestBase
             Enabled = true,
         }, ct);
 
-        // Issue 9301 has agent:in-progress; we will insert a WorkItem for it
+        // Issue 9301 has agent:state:in-progress; we will insert a WorkItem for it
         Fixture.IssueProvider.Issues.Add(new IssueDetail
         {
             IsAuthorVerified = true,
@@ -170,7 +170,7 @@ public sealed class SchedulerRecoveryE2ETests : HeadlessE2ETestBase
         // Act 2: sweep again — now the cooldown has passed
         await Fixture.SchedulerFactory.OrphanedLabelRecovery.SweepOnceForTestAsync(ct);
 
-        // Assert 2: agent:in-progress removed and agent:error added
+        // Assert 2: agent:state:in-progress removed and agent:state:error added
         var adds9301 = Fixture.IssueProvider.LabelChanges
             .Where(lc => lc.Identifier == "9301" && lc.Added)
             .Select(lc => lc.Label)
@@ -195,7 +195,7 @@ public sealed class SchedulerRecoveryE2ETests : HeadlessE2ETestBase
     [Fact]
     public async Task WhenStartedAsAHostedService_ShouldWaitForTheGracePeriod_ThenSweep()
     {
-        // Arrange: template and an issue with agent:in-progress but no WorkItem
+        // Arrange: template and an issue with agent:state:in-progress but no WorkItem
         await Fixture.ConfigStore.SaveTemplateAsync(WellKnownIds.DefaultProjectId, new PipelineJobTemplate
         {
             Id = "orphan-grace-template",

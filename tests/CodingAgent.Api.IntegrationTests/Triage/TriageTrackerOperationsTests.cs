@@ -195,8 +195,8 @@ public sealed class TriageTrackerOperationsTests
     [Fact]
     public async Task RequestRerun_OldLabelStays_Throws()
     {
-        // The loop skips an issue that still carries agent:triage-review, so no attempt would start
-        _issues.Setup(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), AgentLabels.TriageReview, It.IsAny<CancellationToken>()))
+        // The loop skips an issue that still carries agent:state:review, so no attempt would start
+        _issues.Setup(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), AgentLabels.Review, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("rate limited"));
 
         var act = () => OperationsWithRealLabels().RequestRerunAsync(Tracker(), Feedback("f"), CancellationToken.None);

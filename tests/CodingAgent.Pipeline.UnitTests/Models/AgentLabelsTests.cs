@@ -17,7 +17,7 @@ public class AgentLabelsTests
     [InlineData(AgentLabels.NeedsRefinement)]
     [InlineData(AgentLabels.WontDo)]
     [InlineData(AgentLabels.Cancelled)]
-    [InlineData(AgentLabels.EpicReview)]
+    [InlineData(AgentLabels.Review)]
     public void TerminalLabels_ContainsMember(string label) =>
         AgentLabels.TerminalLabels.Should().Contain(label);
 
@@ -26,8 +26,8 @@ public class AgentLabelsTests
     // An epic awaiting plan approval must not be dispatched (decisions.md, "Epic decomposition:
     // two-phase with human gate"). #2699 added it; #2697's stale rework rebase took it out again.
     [Fact]
-    public void DispatchIneligibleLabels_ContainsEpicReview() =>
-        AgentLabels.DispatchIneligibleLabels.Should().Contain(AgentLabels.EpicReview);
+    public void DispatchIneligibleLabels_ContainsReview() =>
+        AgentLabels.DispatchIneligibleLabels.Should().Contain(AgentLabels.Review);
 
     [Fact]
     public void TerminalLabels_IsSubsetOf_DispatchIneligibleLabels() =>
@@ -67,7 +67,7 @@ public class AgentLabelsTests
     [Fact]
     public void EpicCheck_IsAHousekeepingActiveLabel_AndNotTerminalOrGated()
     {
-        AgentLabels.Definitions.Should().Contain((AgentLabels.EpicCheck, "5319e7"));
+        AgentLabels.Definitions.Should().Contain(d => d.Name == AgentLabels.EpicCheck && d.Color == "5319e7");
         AgentLabels.HousekeepingActiveLabels.Should().Contain(AgentLabels.EpicCheck);
         AgentLabels.TerminalLabels.Should().NotContain(AgentLabels.EpicCheck);
         AgentLabels.DispatchIneligibleLabels.Should().NotContain(AgentLabels.EpicCheck);
@@ -107,8 +107,8 @@ public class AgentLabelsTests
     [Fact]
     public void FilterForIssueCreation_MixedCaseTerminalLabel_IsDropped()
     {
-        var result = AgentLabels.FilterForIssueCreation(["Agent:Done", "feature"]);
-        result.Should().NotContain("Agent:Done",
+        var result = AgentLabels.FilterForIssueCreation(["Agent:State:Done", "feature"]);
+        result.Should().NotContain("Agent:State:Done",
             because: "mixed-case terminal labels must be treated as agent labels and dropped");
         result.Should().Contain("feature");
     }
@@ -142,6 +142,29 @@ public class AgentLabelsTests
         result.Should().Contain("backend");
     }
 
+    // ── agent:state:* ──────────────────────────────────────────────────────
+
+    /// <summary>The prefix tells a person which labels are not theirs to pick: every label a run sets has it, no other.</summary>
+    [Fact]
+    public void StatePrefix_IsOnTheLabelsTheRunSets_AndOnNoOther()
+    {
+        var states = AgentLabels.TerminalLabels.Append(AgentLabels.InProgress);
+
+        AgentLabels.All.Where(l => l.StartsWith("agent:state:", StringComparison.Ordinal)).Should().BeEquivalentTo(states);
+    }
+
+    [Fact]
+    public void Descriptions_SayWhoSetsTheLabel_AndFitGitHubsLimit()
+    {
+        foreach (var (name, _, description) in AgentLabels.Definitions)
+        {
+            var isSetByThePipeline = name == AgentLabels.Generated || name.StartsWith("agent:state:", StringComparison.Ordinal);
+
+            description.Should().StartWith(isSetByThePipeline ? "Set by the pipeline: " : "Add this to ", name);
+            description.Length.Should().BeLessThanOrEqualTo(100, name);
+        }
+    }
+
     // ── agent:rework ───────────────────────────────────────────────────────
 
     [Fact]
@@ -151,7 +174,7 @@ public class AgentLabelsTests
 
         var next = definitions.FindIndex(d => d.Name == AgentLabels.Next);
 
-        definitions[next + 1].Should().Be(("agent:rework", "0e8a16"));
+        (definitions[next + 1].Name, definitions[next + 1].Color).Should().Be(("agent:rework", "0e8a16"));
     }
 
     [Fact]

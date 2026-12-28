@@ -109,7 +109,7 @@ public class HubMessageSerializationTests
             },
             TotalTokens = 125000,
             TotalCost = 2.47m,
-            FinalLabel = "agent:done"
+            FinalLabel = "agent:state:done"
         };
 
         var deserialized = RoundTrip(original);
@@ -130,7 +130,7 @@ public class HubMessageSerializationTests
         deserialized.RunMode.Should().Be(RunMode.Rework);
         deserialized.TotalTokens.Should().Be(125000);
         deserialized.TotalCost.Should().Be(2.47m);
-        deserialized.FinalLabel.Should().Be("agent:done");
+        deserialized.FinalLabel.Should().Be("agent:state:done");
         deserialized.BranchName.Should().Be("feature/test-branch");
 
         // Collection properties

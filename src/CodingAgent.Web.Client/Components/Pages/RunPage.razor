@@ -1049,7 +1049,7 @@
 
     // Queues a new Implementation work item for the same issue (spec 051 D5): the API prepares it the
     // way the dispatch drawers do, and it waits in the queue until the dispatch loop starts it.
-    // Note: this does NOT clear provider labels (e.g. agent:error). The confirmation dialog
+    // Note: this does NOT clear provider labels (e.g. agent:state:error). The confirmation dialog
     // informs the operator to clear them manually if needed.
     private async Task RedispatchAsync()
     {

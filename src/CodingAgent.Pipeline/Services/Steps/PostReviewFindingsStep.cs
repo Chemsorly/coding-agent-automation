@@ -15,7 +15,7 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// Stale handling: dismisses previous reviews (when supported) or collapses them
 /// into a details block (fallback for non-inline providers).
 /// 
-/// Inline comments, retries and stale-review handling are best effort. When the review itself cannot be posted, the run fails (agent:error on the PR) and the step returns <see cref="StepResult.Stop"/>.
+/// Inline comments, retries and stale-review handling are best effort. When the review itself cannot be posted, the run fails (agent:state:error on the PR) and the step returns <see cref="StepResult.Stop"/>.
 /// </summary>
 public sealed class PostReviewFindingsStep : IPipelineStep
 {
@@ -73,7 +73,7 @@ public sealed class PostReviewFindingsStep : IPipelineStep
         {
             Activity.Current?.RecordError(ex, ct);
             // Nothing was posted (the inner fallbacks already ran). A review that was not posted must not end
-            // Completed with agent:done: the PR would read as reviewed (same rule as all reviewers failing, #4106).
+            // Completed with agent:state:done: the PR would read as reviewed (same rule as all reviewers failing, #4106).
             context.Logger.Warning(ex, "Failed to post review findings to PR #{PrNumber}", prNumber);
             await context.FailRunAsync($"The review could not be posted to PR #{prNumber}: {ex.Message}",
                 FailureReason.InfrastructureFailure, ct);

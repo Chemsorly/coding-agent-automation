@@ -49,7 +49,7 @@ epic tracker (`EpicIssueProviderId`), the loop also polls it, and the project's 
 `TriageEnabled` (by name) runs those triages. So bugs can be reported in a repository's own tracker or in the
 project's epic tracker; either way the agent reads every repository of the project.
 
-Issues that also carry `agent:in-progress`, `agent:triage-review`, `agent:error` or `agent:done` are skipped.
+Issues that also carry `agent:state:in-progress`, `agent:state:review`, `agent:state:error` or `agent:state:done` are skipped.
 
 The triage appears in the app as soon as a job claims the issue, with its attempt marked as running; the RCA follows
 when the run reports. When two projects poll the same tracker, a triage belongs to the project that first ran it, and
@@ -119,7 +119,7 @@ servers. The hub validates the reported result again before it stores it.
 
 For a label triage the pipeline posts (or updates) one comment on the issue with the same sections — the
 investigated list and the drafts collapsed, values masked and sanitized, at most 60,000 characters — and sets
-`agent:triage-review` for every verdict.
+`agent:state:review` for every verdict.
 
 ## Reviewing and Creating Issues
 
@@ -142,8 +142,8 @@ re-run is refused, because the tracker may be another team's by now: "This track
 can still dismiss the triage and create its issues in the project's current repositories; the comment and the label in
 the old tracker are left out.
 
-For a label triage the app also updates the issue: creating issues posts a summary comment and sets `agent:done`;
-dismissing posts a short comment and sets `agent:wont-do`; a re-run posts the feedback as a comment and sets
+For a label triage the app also updates the issue: creating issues posts a summary comment and sets `agent:state:done`;
+dismissing posts a short comment and sets `agent:state:wont-do`; a re-run posts the feedback as a comment and sets
 `agent:triage`. These comments never name the app user (usernames are often e-mail addresses, and the tracker may be
 public). A re-run whose comment or label cannot be written is refused, and no attempt is queued. After a re-run request
 succeeds, the page says that the loop starts the next attempt from the label, and shows it once it runs.
@@ -156,11 +156,11 @@ issue write access.
 | Label | Meaning |
 |---|---|
 | `agent:triage` | Queued for a triage run (label triage) |
-| `agent:triage-review` | The RCA is posted; the drafts wait for review in the app |
+| `agent:state:review` | The RCA is posted; the drafts wait for review in the app |
 
-`agent:triage` → `agent:in-progress` → `agent:triage-review` → `agent:done` (issues created) or `agent:wont-do`
-(dismissed), or back to `agent:triage` for another attempt. A failed run sets `agent:error`, a cancelled one
-`agent:cancelled`. A failed dispatch, or a run that ended because its agent credential was paused (quota used up or
+`agent:triage` → `agent:state:in-progress` → `agent:state:review` → `agent:state:done` (issues created) or `agent:state:wont-do`
+(dismissed), or back to `agent:triage` for another attempt. A failed run sets `agent:state:error`, a cancelled one
+`agent:state:cancelled`. A failed dispatch, or a run that ended because its agent credential was paused (quota used up or
 login rejected; see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)), returns the
 issue to `agent:triage`, never to `agent:next`. A run whose fallback is on the same job template (Claude Code, or
 OpenCode with the same Base URL) continues instead.

@@ -88,13 +88,13 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
     // ── Scenario 1 — Conflict rework ──────────────────────────────────────
 
     /// <summary>
-    /// Scenario 1a: a conflicted <c>agent:done</c> PR linked to issue 101 causes the issue to
+    /// Scenario 1a: a conflicted <c>agent:state:done</c> PR linked to issue 101 causes the issue to
     /// be relabelled <c>agent:next</c> (conflict rework swap).
     ///
     /// <para>
     /// Chain: <c>HousekeepingService.ExecuteAsync</c> → <c>IssueReworkService.TriggerConflictReworkAsync</c>
     /// → <c>ExtractLinkedIssuesAsync</c> → <c>IIssueProvider.GetIssueAsync</c>
-    /// → <c>AgentLabelOperations.SwapAsync</c> (remove <c>agent:done</c>, add <c>agent:next</c>).
+    /// → <c>AgentLabelOperations.SwapAsync</c> (remove <c>agent:state:done</c>, add <c>agent:next</c>).
     /// </para>
     /// </summary>
     [Fact]
@@ -135,7 +135,7 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
             .ToList();
         Assert.Contains(AgentLabels.Next, adds);
 
-        // Assert: agent:done was removed from issue 101
+        // Assert: agent:state:done was removed from issue 101
         var removes = Fixture.IssueProvider.LabelChanges
             .Where(lc => lc.Identifier == "101" && !lc.Added)
             .Select(lc => lc.Label)
@@ -144,7 +144,7 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
     }
 
     /// <summary>
-    /// Scenario 1b: when the linked issue has <c>agent:wont-do</c>, the conflict rework swap
+    /// Scenario 1b: when the linked issue has <c>agent:state:wont-do</c>, the conflict rework swap
     /// is blocked — no label changes occur.
     /// </summary>
     [Fact]
@@ -422,7 +422,7 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
     /// Scenario 3: stale branch cleanup.
     /// <list type="bullet">
     ///   <item>Branch 301 — has open PR in <c>agentDonePrs</c> → protected</item>
-    ///   <item>Branch 312 — linked issue has <c>agent:in-progress</c> → protected by active label</item>
+    ///   <item>Branch 312 — linked issue has <c>agent:state:in-progress</c> → protected by active label</item>
     ///   <item>Branch 313 — no PR, no active label → deleted</item>
     ///   <item>Branch 314 — no PR, no active label → deleted</item>
     /// </list>
@@ -448,7 +448,7 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
         Fixture.RepositoryProvider.AgentBranches.AddRange(new[]
         {
             "feature/auto-301-fix",   // protected by open PR in agentDonePrs
-            "feature/auto-312-work",  // protected by agent:in-progress label
+            "feature/auto-312-work",  // protected by agent:state:in-progress label
             "feature/auto-313-stale", // stale
             "feature/auto-314-stale", // stale
         });
@@ -495,9 +495,9 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
     // ── Scenario 4 — Orphaned labels ─────────────────────────────────────
 
     /// <summary>
-    /// Scenario 4a: issue 401 has <c>agent:in-progress</c> with no active run →
-    /// after the sweep it should have <c>agent:error</c>.
-    /// Issue 402 has <c>agent:in-progress</c> with an active WorkItem → untouched.
+    /// Scenario 4a: issue 401 has <c>agent:state:in-progress</c> with no active run →
+    /// after the sweep it should have <c>agent:state:error</c>.
+    /// Issue 402 has <c>agent:state:in-progress</c> with an active WorkItem → untouched.
     ///
     /// <para>
     /// The active-run check uses <c>_workItemClient.IsIssueDistributedAsync</c> (HTTP to the API,
@@ -531,26 +531,26 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
             Enabled = true,
         }, ct);
 
-        // Issue 401: agent:in-progress, no WorkItem in DB
+        // Issue 401: agent:state:in-progress, no WorkItem in DB
         Fixture.IssueProvider.Issues.Add(MakeIssue("401", AgentLabels.InProgress));
 
-        // Issue 402: agent:in-progress + active WorkItem
+        // Issue 402: agent:state:in-progress + active WorkItem
         Fixture.IssueProvider.Issues.Add(MakeIssue("402", AgentLabels.InProgress));
         await InsertPendingWorkItemAsync("402");
 
         // Act
         await Fixture.SchedulerFactory.OrphanedLabelRecovery.SweepOnceForTestAsync(ct);
 
-        // Assert 401: swapped to agent:error
+        // Assert 401: swapped to agent:state:error
         var adds401 = Fixture.IssueProvider.LabelChanges
             .Where(lc => lc.Identifier == "401" && lc.Added)
             .Select(lc => lc.Label)
             .ToList();
         Assert.Contains(AgentLabels.Error, adds401);
-        // TODO: also assert that agent:in-progress was removed from issue 401. TrySwapToErrorAsync
+        // TODO: also assert that agent:state:in-progress was removed from issue 401. TrySwapToErrorAsync
         // calls TrySwapLabelAsync (add-before-remove), so both an add and a remove are recorded.
-        // Missing the remove assertion means a bug that adds agent:error without removing
-        // agent:in-progress (leaving the issue in a dual-label state) would not be caught here.
+        // Missing the remove assertion means a bug that adds agent:state:error without removing
+        // agent:state:in-progress (leaving the issue in a dual-label state) would not be caught here.
 
         // Assert 402: no label changes (active WorkItem protects it)
         var changes402 = Fixture.IssueProvider.LabelChanges
@@ -560,8 +560,8 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
     }
 
     /// <summary>
-    /// Scenario 4b: issue 403 has dual labels <c>agent:in-progress</c> + <c>agent:next</c>.
-    /// The dual-label resolution in Pass 1 resolves to <c>agent:in-progress</c> (higher precedence
+    /// Scenario 4b: issue 403 has dual labels <c>agent:state:in-progress</c> + <c>agent:next</c>.
+    /// The dual-label resolution in Pass 1 resolves to <c>agent:state:in-progress</c> (higher precedence
     /// per <see cref="AgentLabels.DualLabelResolutionPrecedence"/>: InProgress is index 7, Next is
     /// index 9), removing <c>agent:next</c>.
     /// </summary>
@@ -581,25 +581,25 @@ public sealed class HousekeepingE2ETests : HeadlessE2ETestBase
             Enabled = true,
         }, ct);
 
-        // Issue 403: dual-label [agent:in-progress, agent:next], no active WorkItem
+        // Issue 403: dual-label [agent:state:in-progress, agent:next], no active WorkItem
         Fixture.IssueProvider.Issues.Add(MakeIssue("403", AgentLabels.InProgress, AgentLabels.Next));
 
         // Act
         await Fixture.SchedulerFactory.OrphanedLabelRecovery.SweepOnceForTestAsync(ct);
 
-        // Assert: agent:next was removed (lower precedence than agent:in-progress)
+        // Assert: agent:next was removed (lower precedence than agent:state:in-progress)
         var removes403 = Fixture.IssueProvider.LabelChanges
             .Where(lc => lc.Identifier == "403" && !lc.Added)
             .Select(lc => lc.Label)
             .ToList();
         Assert.Contains(AgentLabels.Next, removes403);
 
-        // Assert: agent:in-progress was NOT removed (it is the higher-precedence label to keep)
+        // Assert: agent:state:in-progress was NOT removed (it is the higher-precedence label to keep)
         Assert.DoesNotContain(AgentLabels.InProgress, removes403);
-        // TODO: add a positive assertion that agent:in-progress is still present on issue 403
+        // TODO: add a positive assertion that agent:state:in-progress is still present on issue 403
         // after the sweep (e.g. check Fixture.IssueProvider.Issues or the adds log). The current
         // DoesNotContain only checks the remove log — it would pass even if both labels were
-        // removed and a third was added, or if agent:in-progress was removed and re-added.
+        // removed and a third was added, or if agent:state:in-progress was removed and re-added.
     }
 
     // ── Scenario 5 — HousekeepingEnabled = false ─────────────────────────

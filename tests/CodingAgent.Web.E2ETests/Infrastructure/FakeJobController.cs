@@ -26,7 +26,7 @@ namespace CodingAgent.Web.E2ETests.Infrastructure;
 ///   <item>poll <c>GET /api/work-items/pending</c>;</item>
 ///   <item>pick an idle registered agent whose labels satisfy the item's selector, move the item
 ///         <c>Pending → Dispatched</c> with that agent as <c>AssignedAgentId</c> (the API's own compare-and-swap,
-///         as <c>POST /dispatch</c> does without the Kubernetes Job) and post <c>agent:in-progress</c>;</item>
+///         as <c>POST /dispatch</c> does without the Kubernetes Job) and post <c>agent:state:in-progress</c>;</item>
 ///   <item>bootstrap the agent the way a pod bootstraps: fetch the assignment over HTTP, then
 ///         re-register on the hub declaring its active job.</item>
 /// </list>
@@ -197,7 +197,7 @@ public sealed class FakeJobController : IAsyncDisposable
         // ── Pending items (consolidation and queued runs) ─────────────────────────────────
         // In production the Scheduler's WorkItemDispatchLoop calls POST /dispatch, which takes a
         // Postgres advisory lock, creates the Job, moves the item to Dispatched and posts
-        // agent:in-progress. The harness has neither Postgres nor Kubernetes, so it produces the same
+        // agent:state:in-progress. The harness has neither Postgres nor Kubernetes, so it produces the same
         // outcome in process: the API's own Pending→Dispatched compare-and-swap and label service.
         // Routing writes the row (spec 056), so it runs only when an idle fake agent could take the item; otherwise a test
         // that drives POST /dispatch itself (ProductionDispatchE2ETests) would race this pass on the same rows.
@@ -301,7 +301,7 @@ public sealed class FakeJobController : IAsyncDisposable
     }
 
     /// <summary>
-    /// Swaps the item's issue (a review's pull request) to agent:in-progress, as the dispatch path does.
+    /// Swaps the item's issue (a review's pull request) to agent:state:in-progress, as the dispatch path does.
     /// A review's label goes through its repository provider, which only the payload names.
     /// </summary>
     private async Task PostInProgressLabelAsync(Guid workItemId, CancellationToken ct)

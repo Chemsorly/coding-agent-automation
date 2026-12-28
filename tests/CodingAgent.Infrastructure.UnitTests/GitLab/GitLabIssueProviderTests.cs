@@ -630,14 +630,14 @@ public class GitLabIssueProviderTests
         var provider = new GitLabIssueProvider(client, projectId);
 
         // Act — first call should succeed
-        var result = provider.EnsureAgentLabelsAsync(CancellationToken.None)
+        var result = provider.EnsureAgentLabelsAsync(AgentLabels.All, CancellationToken.None)
             .GetAwaiter().GetResult();
 
         // Assert — first call creates all labels
         result.Should().BeTrue();
 
         // Verify labels exist
-        var hasLabels = provider.HasAgentLabelsAsync(CancellationToken.None)
+        var hasLabels = provider.HasAgentLabelsAsync(AgentLabels.All, CancellationToken.None)
             .GetAwaiter().GetResult();
         hasLabels.Should().BeTrue();
     }
@@ -654,14 +654,14 @@ public class GitLabIssueProviderTests
         var provider = new GitLabIssueProvider(client, projectId);
 
         // Initially should not have agent labels
-        var before = await provider.HasAgentLabelsAsync(CancellationToken.None);
+        var before = await provider.HasAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
         before.Should().BeFalse();
 
         // Act
-        await provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        await provider.EnsureAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
 
         // Assert
-        var after = await provider.HasAgentLabelsAsync(CancellationToken.None);
+        var after = await provider.HasAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
         after.Should().BeTrue();
     }
 
@@ -677,7 +677,7 @@ public class GitLabIssueProviderTests
         var provider = new GitLabIssueProvider(client, projectId);
 
         // Act
-        await provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        await provider.EnsureAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
 
         // Assert — verify all agent labels exist as project labels
         var projectLabels = client.Labels.ForProject(projectId).ToList();
@@ -687,6 +687,28 @@ public class GitLabIssueProviderTests
         {
             labelNames.Should().Contain(expectedLabel);
         }
+    }
+
+    [Fact]
+    public async Task EnsureAgentLabelsAsync_CreatesTheNamedLabels_DescribesABareOne_AndLeavesADescribedOneAlone()
+    {
+        var (provider, _, labels) = CreateMockedProvider();
+        labels.Setup(l => l.ForProject(MockProjectId)).Returns(
+        [
+            new Label { Name = AgentLabels.Epic, Color = "#428BCA" },
+            new Label { Name = AgentLabels.Next, Color = "#ff00ff", Description = "Our own words" },
+        ]);
+
+        var result = await provider.EnsureAgentLabelsAsync(
+            new HashSet<string> { AgentLabels.Epic, AgentLabels.Next, AgentLabels.Done }, CancellationToken.None);
+
+        result.Should().BeTrue();
+        labels.Verify(l => l.CreateProjectLabel(MockProjectId, It.Is<ProjectLabelCreate>(c =>
+            c.Name == AgentLabels.Done && c.Color == "#0075ca" && c.Description.StartsWith("Set by the pipeline"))), Times.Once);
+        labels.Verify(l => l.EditProjectLabel(MockProjectId, It.Is<ProjectLabelEdit>(e =>
+            e.Name == AgentLabels.Epic && e.NewName == null && e.Color == "#7057ff" && e.Description.StartsWith("Add this"))), Times.Once);
+        labels.Verify(l => l.CreateProjectLabel(It.IsAny<long>(), It.IsAny<ProjectLabelCreate>()), Times.Once);
+        labels.Verify(l => l.EditProjectLabel(It.IsAny<long>(), It.IsAny<ProjectLabelEdit>()), Times.Once);
     }
 
     #endregion
@@ -745,12 +767,12 @@ public class GitLabIssueProviderTests
     /// with the remaining labels kept in their original order.
     /// </summary>
     [Theory]
-    [InlineData("agent:in-progress")]
-    [InlineData("AGENT:In-Progress")]
+    [InlineData("agent:state:in-progress")]
+    [InlineData("AGENT:STATE:In-Progress")]
     public async Task RemoveLabelAsync_LabelPresent_EditsIssueWithLabelRemoved(string labelToRemove)
     {
         var (provider, issues, _) = CreateMockedProvider(
-            ExistingIssue("opened", "bug", "agent:in-progress", "enhancement"));
+            ExistingIssue("opened", "bug", "agent:state:in-progress", "enhancement"));
 
         await provider.RemoveLabelAsync(MockIssueIid.ToString(), labelToRemove, CancellationToken.None);
 
@@ -773,7 +795,7 @@ public class GitLabIssueProviderTests
     {
         var (provider, issues, _) = CreateMockedProvider(ExistingIssue("opened", "bug", "enhancement"));
 
-        await provider.RemoveLabelAsync(MockIssueIid.ToString(), "agent:in-progress", CancellationToken.None);
+        await provider.RemoveLabelAsync(MockIssueIid.ToString(), "agent:state:in-progress", CancellationToken.None);
 
         issues.Verify(c => c.GetAsync(MockProjectId, MockIssueIid, It.IsAny<CancellationToken>()), Times.Once);
         issues.Verify(c => c.EditAsync(It.IsAny<IssueEdit>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -788,7 +810,7 @@ public class GitLabIssueProviderTests
     {
         var (provider, issues, _) = CreateMockedProvider(ExistingIssue("opened", labels: null));
 
-        await provider.RemoveLabelAsync(MockIssueIid.ToString(), "agent:in-progress", CancellationToken.None);
+        await provider.RemoveLabelAsync(MockIssueIid.ToString(), "agent:state:in-progress", CancellationToken.None);
 
         issues.Verify(c => c.EditAsync(It.IsAny<IssueEdit>(), It.IsAny<CancellationToken>()), Times.Never);
     }

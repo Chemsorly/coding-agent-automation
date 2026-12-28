@@ -60,7 +60,7 @@ public sealed partial class AgentHub
             // and perform the label swap directly, bypassing the in-memory run requirement.
             // This ensures agent:epic (or the current dispatch label) is removed even when
             // the run is not present on this hub replica, preventing the dual-label loop
-            // (agent:epic + agent:error) that re-queues the issue on every scheduler poll.
+            // (agent:epic + agent:state:error) that re-queues the issue on every scheduler poll.
             _logger.Warning(
                 "RequestLabelChange for unknown run {JobId} — attempting DB fallback for label {Label}",
                 jobId.Value, SanitizeForLog(newLabel));
@@ -184,7 +184,7 @@ public sealed partial class AgentHub
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Label swap failures are non-fatal — log and continue. The issue may retain
-            // a stale label but will not loop: the scheduler will detect agent:error once
+            // a stale label but will not loop: the scheduler will detect agent:state:error once
             // the run completes via the normal completion path.
             // Catches HubException (absent WorkItem / missing config), NotSupportedException
             // (unregistered provider type), HttpRequestException (provider network errors), etc.

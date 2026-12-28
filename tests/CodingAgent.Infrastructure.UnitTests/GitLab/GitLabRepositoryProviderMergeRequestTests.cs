@@ -673,10 +673,10 @@ public class GitLabRepositoryProviderMergeRequestTests
         var mrClient = client.GetMergeRequest(projectId);
         var mr = mrClient.Get(new MergeRequestQuery { State = MergeRequestState.opened }).First();
 
-        await provider.AddPrLabelAsync((int)mr.Iid, "agent:in-progress", CancellationToken.None);
+        await provider.AddPrLabelAsync((int)mr.Iid, "agent:state:in-progress", CancellationToken.None);
 
         var updated = mrClient[(int)mr.Iid];
-        updated.Labels.Should().Contain("agent:in-progress");
+        updated.Labels.Should().Contain("agent:state:in-progress");
     }
 
     [Fact]

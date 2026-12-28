@@ -243,7 +243,7 @@ public class GitLabHttpStatusCodeCatchTests
     {
         var provider = new GitLabIssueProvider(LabelClientThrowingOnCreate(ConflictEx()), 1);
 
-        var result = await provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        var result = await provider.EnsureAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
 
         result.Should().BeTrue(because: "409 Conflict means label already exists — not an error");
     }
@@ -258,7 +258,7 @@ public class GitLabHttpStatusCodeCatchTests
     {
         var provider = new GitLabIssueProvider(LabelClientThrowingOnCreate(BadRequestEx()), 1);
 
-        var result = await provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        var result = await provider.EnsureAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
 
         result.Should().BeTrue(because: "400 BadRequest for duplicate label creation — not an error");
     }

@@ -233,14 +233,14 @@ public sealed class LabelTriageRealWorkerTests : HeadlessE2ETestBase
     }
 
     /// <summary>
-    /// Waits until <paramref name="issueId"/> carries <c>agent:triage-review</c> and no longer <c>agent:in-progress</c>.
+    /// Waits until <paramref name="issueId"/> carries <c>agent:state:review</c> and no longer <c>agent:state:in-progress</c>.
     /// The label is set by the step and again when the API records the completion, so it can land after the work item
     /// is Succeeded. The assertions that follow report the labels that were found.
     /// </summary>
-    private Task WaitForReviewLabelAsync(string issueId) => WaitForFinalLabelAsync(issueId, AgentLabels.TriageReview);
+    private Task WaitForReviewLabelAsync(string issueId) => WaitForFinalLabelAsync(issueId, AgentLabels.Review);
 
     /// <summary>
-    /// Waits until <paramref name="issueId"/> carries <paramref name="finalLabel"/> and no longer <c>agent:in-progress</c>.
+    /// Waits until <paramref name="issueId"/> carries <paramref name="finalLabel"/> and no longer <c>agent:state:in-progress</c>.
     /// A check that a label is absent is only meaningful once the final label has landed. The assertions that follow
     /// report the labels that were found.
     /// </summary>
@@ -273,7 +273,7 @@ public sealed class LabelTriageRealWorkerTests : HeadlessE2ETestBase
     // ── Tests ───────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// A label triage on the real worker: the analysis is posted on the issue, the issue ends <c>agent:triage-review</c>,
+    /// A label triage on the real worker: the analysis is posted on the issue, the issue ends <c>agent:state:review</c>,
     /// and the triage is recorded for review. The project's secret and the MCP server's credential, both in the agent's
     /// result, are masked in the comment and in the stored triage.
     ///
@@ -313,7 +313,7 @@ public sealed class LabelTriageRealWorkerTests : HeadlessE2ETestBase
         // The label
         await WaitForReviewLabelAsync(issueId);
         var labels = await LabelsAsync(issueId);
-        labels.Should().Contain(AgentLabels.TriageReview);
+        labels.Should().Contain(AgentLabels.Review);
         labels.Should().NotContain(AgentLabels.Triage);
         labels.Should().NotContain(AgentLabels.InProgress);
         labels.Should().NotContain(AgentLabels.Done);
@@ -359,7 +359,7 @@ public sealed class LabelTriageRealWorkerTests : HeadlessE2ETestBase
 
         // ── Second run, asked for on the tracker again ──────────────────────────────
 
-        await Fixture.IssueProvider.RemoveLabelAsync(issueId, AgentLabels.TriageReview, CancellationToken.None);
+        await Fixture.IssueProvider.RemoveLabelAsync(issueId, AgentLabels.Review, CancellationToken.None);
         await Fixture.IssueProvider.AddLabelsAsync(issueId, [AgentLabels.Triage], CancellationToken.None);
 
         Fixture.AgentProvider
@@ -385,7 +385,7 @@ public sealed class LabelTriageRealWorkerTests : HeadlessE2ETestBase
         triage.Attempts[0].Result.Should().NotBeNull();
         triage.Attempts[0].Result!.Summary.Should().Be("First analysis");
 
-        (await LabelsAsync(issueId)).Should().Contain(AgentLabels.TriageReview);
+        (await LabelsAsync(issueId)).Should().Contain(AgentLabels.Review);
     }
 
     /// <summary>
@@ -414,6 +414,6 @@ public sealed class LabelTriageRealWorkerTests : HeadlessE2ETestBase
         var labels = await LabelsAsync(issueId);
         labels.Should().Contain(AgentLabels.Error);
         labels.Should().NotContain(AgentLabels.InProgress);
-        labels.Should().NotContain(AgentLabels.TriageReview);
+        labels.Should().NotContain(AgentLabels.Review);
     }
 }

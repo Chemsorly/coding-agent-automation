@@ -67,7 +67,7 @@ public class PipelineRunHashExtensionsPropertyTests
         run.WorkspacePath = "/tmp/ws/test-run";
         run.ProjectId = "proj-abc";
         run.ProjectName = "My Project";
-        run.FinalLabel = "agent:done";
+        run.FinalLabel = "agent:state:done";
 
         var restored = PipelineRunHashExtensions.FromHash(run.ToHashEntries())!;
 

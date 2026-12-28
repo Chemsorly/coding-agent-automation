@@ -12,7 +12,7 @@ namespace CodingAgent.Pipeline.UnitTests.Services.Steps;
 /// <summary>
 /// Tests for <see cref="CreateBranchStep"/> — specifically the PR-state guard added in issue #2954.
 /// A rework or Review run whose PR is already merged or closed at run start must terminate
-/// without attempting a git checkout and without <c>agent:error</c>.
+/// without attempting a git checkout and without <c>agent:state:error</c>.
 /// </summary>
 public class CreateBranchStepTests
 {

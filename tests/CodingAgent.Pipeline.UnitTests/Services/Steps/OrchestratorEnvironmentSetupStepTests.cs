@@ -148,7 +148,7 @@ public class OrchestratorEnvironmentSetupStepTests : IDisposable
 
     /// <summary>
     /// Criterion (b): a setup step result has a non-null Exception.
-    /// FailRunAsync called (observable via SwapAgentLabel to agent:error), StepResult.Stop returned.
+    /// FailRunAsync called (observable via SwapAgentLabel to agent:state:error), StepResult.Stop returned.
     /// Supplying a non-existent working directory causes SetupCommandRunner to catch the
     /// DirectoryNotFoundException from Process.Start and return result.Exception != null.
     /// </summary>
@@ -182,7 +182,7 @@ public class OrchestratorEnvironmentSetupStepTests : IDisposable
         setupActivity!.Status.Should().Be(ActivityStatusCode.Error,
             "RecordMaskedError calls activity.SetStatus(Error) when result.Exception is non-null");
 
-        // FailRunAsync swaps the label to agent:error
+        // FailRunAsync swaps the label to agent:state:error
         result.Should().Be(StepResult.Stop,
             "a non-null Exception on the step result must stop the pipeline");
         _callbacks.Verify(

@@ -11,7 +11,7 @@ namespace CodingAgent.Orchestration.Dispatch;
 public interface ILabelSwapService
 {
     /// <summary>
-    /// Swaps the work item label to agent:in-progress with exponential backoff retry.
+    /// Swaps the work item label to agent:state:in-progress with exponential backoff retry.
     /// Propagates <see cref="OperationCanceledException"/> unconditionally — callers
     /// may observe this if cancellation fires during the swap or during backoff delay.
     /// </summary>

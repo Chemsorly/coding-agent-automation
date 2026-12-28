@@ -86,7 +86,7 @@ public sealed class CreateSubIssuesStep : IPipelineStep
             // chain (e.g., in tests that construct PipelineConfiguration directly, or from a
             // code path that bypasses ResolveAsync). Without this guard, proposals.Count > 0 would
             // be true and proposals.Take(0) would produce an empty list, causing every proposal to
-            // be recorded as SkippedByCap and the run to post agent:error with no actionable reason.
+            // be recorded as SkippedByCap and the run to post agent:state:error with no actionable reason.
             context.Logger.Warning(
                 "MaxDecompositionSubIssues is {Value} at step execution (must be \u2265 1); " +
                 "clamping to 1 for this run. Correct the global configuration.",
@@ -403,7 +403,7 @@ public sealed class CreateSubIssuesStep : IPipelineStep
     {
         // Agent-supplied labels are filtered through AgentLabels.FilterForIssueCreation:
         // non-agent labels and agent:next / agent:generated are kept; all other agent:* labels
-        // (e.g. agent:epic-approved, agent:done) are dropped to prevent bypassing hub validation.
+        // (e.g. agent:epic-approved, agent:state:done) are dropped to prevent bypassing hub validation.
         var labels = new List<string> { AgentLabels.Next, AgentLabels.Generated };
         foreach (var label in proposal.Labels.Where(l => !string.IsNullOrWhiteSpace(l) && !labels.Contains(l, StringComparer.OrdinalIgnoreCase)))
         {

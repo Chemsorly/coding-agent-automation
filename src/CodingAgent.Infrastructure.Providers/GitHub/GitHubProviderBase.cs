@@ -3,6 +3,7 @@ using Octokit;
 using Polly;
 using Serilog;
 using CodingAgent.Infrastructure.Resilience;
+using CodingAgent.Pipeline.Models;
 using PipelineRateLimitExceededException = CodingAgent.Pipeline.Models.RateLimitExceededException;
 
 namespace CodingAgent.Infrastructure.GitHub;
@@ -14,6 +15,7 @@ namespace CodingAgent.Infrastructure.GitHub;
 public abstract class GitHubProviderBase : IAsyncDisposable
 {
     private const string OutcomeTag = "outcome";
+    private const string EnsureAgentLabelsOperation = "EnsureAgentLabels";
 
     private readonly GitHubClientProvider _clientProvider;
     private readonly ResiliencePipeline _resiliencePipeline;
@@ -106,6 +108,45 @@ public abstract class GitHubProviderBase : IAsyncDisposable
     /// <summary>Returns a current token.</summary>
     protected Task<string> GetTokenAsync(CancellationToken ct)
         => _clientProvider.GetTokenAsync(ct);
+
+    /// <summary>
+    /// Creates the missing ones of <paramref name="labels"/>. An existing one without a description gets ours and our
+    /// color: GitHub itself creates a label that is first used on an issue, in gray. A label a person described stays as
+    /// it is. Issues and pull requests share one list.
+    /// </summary>
+    public async Task<bool> EnsureAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(labels);
+        var existing = (await ExecuteWithResilienceAsync(
+                client => client.Issue.Labels.GetAllForRepository(Owner, Repo), EnsureAgentLabelsOperation, ct))
+            .ToDictionary(l => l.Name, StringComparer.OrdinalIgnoreCase);
+
+        var allExist = true;
+        foreach (var (name, color, description) in AgentLabels.Definitions.Where(d => labels.Contains(d.Name)))
+        {
+            var isMissing = !existing.TryGetValue(name, out var label);
+            if (!isMissing && !string.IsNullOrEmpty(label!.Description))
+                continue;
+            try
+            {
+                await ExecuteWithResilienceAsync(
+                    client => isMissing
+                        ? client.Issue.Labels.Create(Owner, Repo, new NewLabel(name, color) { Description = description })
+                        : client.Issue.Labels.Update(Owner, Repo, name, new LabelUpdate(name, color) { Description = description }),
+                    EnsureAgentLabelsOperation, ct);
+            }
+            catch (ApiValidationException)
+            {
+                // Created by someone else in the meantime
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Log.Warning(ex, "Failed to create or describe agent label {LabelName} on {Owner}/{Repo}", name, Owner, Repo);
+                allExist &= !isMissing;
+            }
+        }
+        return allExist;
+    }
 
     /// <summary>
     /// The part of <see cref="IsVerifiedAuthorAsync"/> that needs no request: the association and the account type.

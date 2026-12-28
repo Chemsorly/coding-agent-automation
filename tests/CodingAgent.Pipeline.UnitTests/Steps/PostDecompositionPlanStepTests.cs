@@ -89,7 +89,7 @@ public class PostDecompositionPlanStepTests : IDisposable
             .Returns(Task.CompletedTask);
         _issueOps.Setup(x => x.PostCommentAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string?)null);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         return await new PostDecompositionPlanStep().ExecuteAsync(BuildContext(CreateRun()), CancellationToken.None);
@@ -137,7 +137,7 @@ public class PostDecompositionPlanStepTests : IDisposable
             .ReturnsAsync(new List<IssueComment>());
         _issueOps.Setup(x => x.PostCommentAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string?)null);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         var run = CreateRun();
@@ -177,7 +177,7 @@ public class PostDecompositionPlanStepTests : IDisposable
             .ReturnsAsync(new List<IssueComment> { existingComment });
         _issueOps.Setup(x => x.UpdateCommentAsync("42", 99L, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         var run = CreateRun();
@@ -217,7 +217,7 @@ public class PostDecompositionPlanStepTests : IDisposable
             .ReturnsAsync(new List<IssueComment> { olderComment, newerComment });
         _issueOps.Setup(x => x.UpdateCommentAsync("42", 5L, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         var run = CreateRun();
@@ -283,7 +283,7 @@ public class PostDecompositionPlanStepTests : IDisposable
             .ReturnsAsync(new List<IssueComment>());
         _issueOps.Setup(x => x.PostCommentAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string?)null);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         var run = CreateRun();
@@ -293,8 +293,8 @@ public class PostDecompositionPlanStepTests : IDisposable
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
         result.Should().Be(StepResult.Continue);
-        _issueOps.Verify(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()), Times.Once);
-        context.Run.FinalLabel.Should().Be(AgentLabels.EpicReview);
+        _issueOps.Verify(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()), Times.Once);
+        context.Run.FinalLabel.Should().Be(AgentLabels.Review);
     }
 
     [Fact]
@@ -306,7 +306,7 @@ public class PostDecompositionPlanStepTests : IDisposable
             .ReturnsAsync(new List<IssueComment>());
         _issueOps.Setup(x => x.PostCommentAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string?)null);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("transient API error"));
 
         var run = CreateRun();
@@ -316,7 +316,7 @@ public class PostDecompositionPlanStepTests : IDisposable
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
         result.Should().Be(StepResult.Continue);
-        context.Run.FinalLabel.Should().Be(AgentLabels.EpicReview);
+        context.Run.FinalLabel.Should().Be(AgentLabels.Review);
     }
 
     [Fact]
@@ -328,7 +328,7 @@ public class PostDecompositionPlanStepTests : IDisposable
             .ReturnsAsync(new List<IssueComment>());
         _issueOps.Setup(x => x.PostCommentAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string?)null);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException());
 
         var run = CreateRun();
@@ -338,7 +338,7 @@ public class PostDecompositionPlanStepTests : IDisposable
         await Assert.ThrowsAsync<OperationCanceledException>(
             () => step.ExecuteAsync(context, CancellationToken.None));
 
-        // TODO: also assert context.Run.FinalLabel == AgentLabels.EpicReview here — FinalLabel is set before
+        // TODO: also assert context.Run.FinalLabel == AgentLabels.Review here — FinalLabel is set before
         // the SwapLabelAsync call so it should be set even on the OCE path. Without this assertion, a regression
         // that moves FinalLabel assignment to after the call would go undetected on this path.
     }
@@ -357,7 +357,7 @@ public class PostDecompositionPlanStepTests : IDisposable
         var comment = PostDecompositionPlanStep.FormatPlanComment("Test plan content here");
 
         comment.Should().Contain("agent:epic-approved");
-        comment.Should().Contain("agent:epic-review");
+        comment.Should().Contain("agent:state:review");
     }
 
     [Fact]
@@ -589,7 +589,7 @@ public class PostDecompositionPlanStepTests : IDisposable
         _issueOps.Setup(x => x.PostCommentAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback<IssueIdentifier, string, CancellationToken>((_, body, _) => capturedBody = body)
             .ReturnsAsync((string?)null);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         var run = CreateRun();
@@ -617,7 +617,7 @@ public class PostDecompositionPlanStepTests : IDisposable
         _issueOps.Setup(x => x.PostCommentAsync("42", It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback<IssueIdentifier, string, CancellationToken>((_, body, _) => capturedBody = body)
             .ReturnsAsync((string?)null);
-        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.EpicReview, It.IsAny<CancellationToken>()))
+        _issueOps.Setup(x => x.SwapLabelAsync("42", AgentLabels.Review, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         var run = CreateRun();

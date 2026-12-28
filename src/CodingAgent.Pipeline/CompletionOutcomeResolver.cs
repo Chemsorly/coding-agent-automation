@@ -121,7 +121,7 @@ public static class CompletionOutcomeResolver
     /// </remarks>
     /// <param name="terminalStatus">The terminal <see cref="WorkItemStatus"/> for the run.</param>
     /// <param name="finalLabel">
-    /// An optional label override set by the agent or pipeline (e.g. <c>agent:needs-refinement</c>).
+    /// An optional label override set by the agent or pipeline (e.g. <c>agent:state:needs-refinement</c>).
     /// Honoured only when <see cref="IsApplicableFinalLabel"/> accepts it (it is a member of
     /// <see cref="AgentLabels.SwapTargets"/> and not of <see cref="AgentLabels.DispatchGatedLabels"/>);
     /// <c>agent:generated</c>, <c>agent:epic-approved</c> and <c>agent:rework</c> are rejected.
