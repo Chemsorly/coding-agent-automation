@@ -515,7 +515,7 @@ public sealed class AgentHubRegistrationTests
         // The desired behavior: while queued (Pending) the issue stays agent:next. Only when an
         // agent actually picks up the dispatched run — which in K8s mode is signalled by the agent
         // registering with an ActiveJob that orphan recovery accepts and records it on — does the
-        // issue move to agent:in-progress.
+        // issue move to agent:state:in-progress.
         var ctx = BuildContext("conn-1", agentIdQueryParam: "agent-1", user: null);
         var hub = CreateHub(ctx);
 
@@ -548,7 +548,7 @@ public sealed class AgentHubRegistrationTests
         await hub.RegisterAgent(message);
 
         _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.InProgress), Times.Once,
-            "when the agent actually picks up a dispatched run, the issue must move agent:next → agent:in-progress");
+            "when the agent actually picks up a dispatched run, the issue must move agent:next → agent:state:in-progress");
     }
 
     [Fact]
@@ -584,7 +584,7 @@ public sealed class AgentHubRegistrationTests
     public async Task RegisterAgent_NoFirstPickupReported_DoesNotSwapLabel()
     {
         // Same-agent reconnect or pod replacement: recovery links the agent to its run but reports
-        // no first pickup, so the label — moved to agent:in-progress on the first pickup — is not
+        // no first pickup, so the label — moved to agent:state:in-progress on the first pickup — is not
         // swapped again. (How recovery records the agent on the run is covered by
         // AgentOrphanRecoveryServiceTests.)
         var ctx = BuildContext("conn-1", agentIdQueryParam: "agent-1", user: null);

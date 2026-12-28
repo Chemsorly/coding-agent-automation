@@ -282,7 +282,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
     /// <summary>
     /// Phase 2 on the real worker: the approved plan is found, the agent's sub-issue files are parsed, the sub-issues
     /// are created in file order (the second names the first as its dependency), the summary is posted and the epic
-    /// ends <c>agent:done</c>.
+    /// ends <c>agent:state:done</c>.
     /// </summary>
     [Fact]
     public async Task WhenPhase2Runs_ShouldCreateIssuesInOrderAndPostSummaryAndSetDone()
@@ -388,7 +388,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
 
     /// <summary>
     /// One of two sub-issues cannot be created. The step does not retry the error, the other sub-issue is created,
-    /// the summary reports both counts, and a partial result is still <c>agent:done</c>.
+    /// the summary reports both counts, and a partial result is still <c>agent:state:done</c>.
     /// </summary>
     [Fact]
     public async Task WhenOneSubIssueCreateFails_ShouldReportPartialAndSetDone()
@@ -414,7 +414,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
     }
 
     /// <summary>
-    /// Both sub-issues fail: the summary reports 0 of 2 and the epic ends <c>agent:error</c>. The work item status is not
+    /// Both sub-issues fail: the summary reports 0 of 2 and the epic ends <c>agent:state:error</c>. The work item status is not
     /// asserted: the step sets the label and continues, so the executor completes the run (see
     /// <c>PostDecompositionSummaryStep</c> and <c>LocalPipelineExecutor</c>), and whether that is intended is not settled.
     /// </summary>

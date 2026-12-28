@@ -420,7 +420,7 @@ public sealed class DbModeUnhappyPathTests : HeadlessE2ETestBase
             FinalStep = PipelineStep.Cancelled,
             CompletedAt = DateTimeOffset.UtcNow,
             RetryCount = 0,
-            FinalLabel = "agent:cancelled",
+            FinalLabel = "agent:state:cancelled",
             AnalysisRecommendation = AnalysisGateResult.Ready,
             AnalysisConcerns = Array.Empty<string>(),
             AnalysisBlockingIssues = Array.Empty<string>(),

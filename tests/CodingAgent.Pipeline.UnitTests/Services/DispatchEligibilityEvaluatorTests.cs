@@ -109,9 +109,9 @@ public sealed class DispatchEligibilityEvaluatorTests
     [Fact]
     public void EvaluateLabelFilter_IsCaseInsensitive()
     {
-        var filterSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "agent:error" };
+        var filterSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "agent:state:error" };
 
-        var result = _sut.EvaluateLabelFilter(new[] { "AGENT:ERROR" }, filterSet);
+        var result = _sut.EvaluateLabelFilter(new[] { "AGENT:STATE:ERROR" }, filterSet);
 
         result.Verdict.Should().Be(EligibilityVerdict.FilteredByLabel);
     }

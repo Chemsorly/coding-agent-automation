@@ -16,7 +16,7 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// </summary>
 public class WriteOpenIssueContextLogicTests : IDisposable
 {
-    private static readonly string[] s_AgentDoneLabel = new[] { "agent:done" };
+    private static readonly string[] s_AgentDoneLabel = new[] { "agent:state:done" };
 
     private readonly Mock<IAgentIssueOperations> _issueOps = new();
     private readonly Serilog.ILogger _logger = new Serilog.LoggerConfiguration().CreateLogger();
@@ -552,7 +552,7 @@ public class WriteOpenIssueContextLogicTests : IDisposable
             Identifier = "99",
             Title = "Completed task",
             Description = "This was done",
-            Labels = new[] { "agent:done" }
+            Labels = new[] { "agent:state:done" }
         };
 
         var markdown = OpenIssueContextWriter.FormatIssueMarkdown(detail, isClosed: true);

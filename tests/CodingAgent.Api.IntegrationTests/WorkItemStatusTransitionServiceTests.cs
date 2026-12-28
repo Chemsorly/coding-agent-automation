@@ -302,7 +302,7 @@ public sealed class WorkItemStatusTransitionServiceTests
 
         // Assert
         outcome.Should().Be(StatusTransitionOutcome.Transitioned);
-        // No request.Result → resolvedFinalLabel is null → falls back to agent:error inside RunLifecycleManager
+        // No request.Result → resolvedFinalLabel is null → falls back to agent:state:error inside RunLifecycleManager
         lifecycleManager.Verify(
             m => m.FailRunWithLabelAsync(
                 It.Is<RunId>(r => r.Value == item.Id.ToString()),
@@ -734,7 +734,7 @@ public sealed class WorkItemStatusTransitionServiceTests
     [Fact]
     public async Task TransitionAsync_Failed_WithNeedsRefinementResult_PassesNeedsRefinementLabel()
     {
-        // Arrange: request.Result carries FinalLabel = "agent:needs-refinement"
+        // Arrange: request.Result carries FinalLabel = "agent:state:needs-refinement"
         var payload = new CodingAgent.Pipeline.Models.JobCompletionPayload
         {
             FinalLabel = AgentLabels.NeedsRefinement,
@@ -747,21 +747,21 @@ public sealed class WorkItemStatusTransitionServiceTests
 
         outcome.Should().Be(StatusTransitionOutcome.Transitioned);
         capturedLabel.Should().Be(AgentLabels.NeedsRefinement,
-            "agent:needs-refinement is the only allowed label from the Failed HTTP path");
+            "agent:state:needs-refinement is the only allowed label from the Failed HTTP path");
     }
 
     [Theory]
-    [InlineData("agent:done")]
+    [InlineData("agent:state:done")]
     [InlineData("agent:next")]
-    [InlineData("agent:epic-review")]
-    [InlineData("agent:wont-do")]
-    [InlineData("agent:cancelled")]
-    [InlineData("agent:in-progress")]
-    [InlineData("agent:error")]
+    [InlineData("agent:state:review")]
+    [InlineData("agent:state:wont-do")]
+    [InlineData("agent:state:cancelled")]
+    [InlineData("agent:state:in-progress")]
+    [InlineData("agent:state:error")]
     [InlineData("unknown-label")]
     public async Task TransitionAsync_Failed_WithNonNeedsRefinementLabel_FallsBackToNull(string disallowedLabel)
     {
-        // Arrange: any label other than agent:needs-refinement must resolve to null (agent:error fallback)
+        // Arrange: any label other than agent:state:needs-refinement must resolve to null (agent:state:error fallback)
         var payload = new CodingAgent.Pipeline.Models.JobCompletionPayload
         {
             FinalLabel = disallowedLabel,
@@ -774,7 +774,7 @@ public sealed class WorkItemStatusTransitionServiceTests
 
         outcome.Should().Be(StatusTransitionOutcome.Transitioned);
         capturedLabel.Should().BeNull(
-            $"label '{disallowedLabel}' must not be accepted on the Failed HTTP path; resolvedFinalLabel must be null (agent:error fallback)");
+            $"label '{disallowedLabel}' must not be accepted on the Failed HTTP path; resolvedFinalLabel must be null (agent:state:error fallback)");
     }
 
     [Fact]
@@ -784,7 +784,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         var (outcome, capturedLabel) = await RunFailedTransitionWithResultAsync(resultJson: null);
 
         outcome.Should().Be(StatusTransitionOutcome.Transitioned);
-        capturedLabel.Should().BeNull("null result → no FinalLabel → agent:error fallback");
+        capturedLabel.Should().BeNull("null result → no FinalLabel → agent:state:error fallback");
     }
 
     [Fact]
@@ -794,7 +794,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         var (outcome, capturedLabel) = await RunFailedTransitionWithResultAsync(resultJson: "not-valid-json{{");
 
         outcome.Should().Be(StatusTransitionOutcome.Transitioned);
-        capturedLabel.Should().BeNull("malformed JSON → deserialization fails → agent:error fallback");
+        capturedLabel.Should().BeNull("malformed JSON → deserialization fails → agent:state:error fallback");
     }
 
     // TODO: [WARNING] There is no counterpart test verifying that a *valid* JobCompletionPayload JSON
@@ -904,7 +904,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         var (outcome, capturedLabel) = await RunFailedTransitionWithResultAsync(resultJson: "");
 
         outcome.Should().Be(StatusTransitionOutcome.Transitioned);
-        capturedLabel.Should().BeNull("empty result string → no FinalLabel → agent:error fallback");
+        capturedLabel.Should().BeNull("empty result string → no FinalLabel → agent:state:error fallback");
     }
 
     // ── Ignored FinalLabel diagnostics (Issue #3009, log-forging fix #3121) ───
@@ -956,16 +956,16 @@ public sealed class WorkItemStatusTransitionServiceTests
         var mockLogger = new Mock<ILogger<WorkItemStatusTransitionService>>();
         mockLogger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
-        var workItemId = await RunFailedTransitionWithFinalLabelAsync("agent:done", mockLogger.Object);
+        var workItemId = await RunFailedTransitionWithFinalLabelAsync("agent:state:done", mockLogger.Object);
 
         // The dropped value must be visible to operators, otherwise a Failed completion that
-        // ends at agent:error is indistinguishable from one that carried no FinalLabel at all.
+        // ends at agent:state:error is indistinguishable from one that carried no FinalLabel at all.
         mockLogger.Verify(
             l => l.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
                 It.Is<It.IsAnyType>((v, _) =>
-                    v.ToString()!.Contains("agent:done") && v.ToString()!.Contains(workItemId.ToString())),
+                    v.ToString()!.Contains("agent:state:done") && v.ToString()!.Contains(workItemId.ToString())),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once,
@@ -991,17 +991,17 @@ public sealed class WorkItemStatusTransitionServiceTests
                 renderedMessages.Add(invocation.Arguments[2].ToString()!)));
 
         await RunFailedTransitionWithFinalLabelAsync(
-            "agent:done\r\n[ERR] forged entry", mockLogger.Object);
+            "agent:state:done\r\n[ERR] forged entry", mockLogger.Object);
 
         renderedMessages.Should().ContainSingle()
-            .Which.Should().Contain("agent:done\\r\\n[ERR] forged entry",
+            .Which.Should().Contain("agent:state:done\\r\\n[ERR] forged entry",
                 "CR/LF in the agent-supplied FinalLabel must be escaped before logging")
             .And.NotContain("\r").And.NotContain("\n");
     }
 
     [Theory]
     [InlineData(null)]
-    [InlineData("agent:needs-refinement")]
+    [InlineData("agent:state:needs-refinement")]
     public async Task TransitionAsync_Failed_WithAllowedOrAbsentFinalLabel_DoesNotLogInformation(string? finalLabel)
     {
         // TODO [WARNING] tests/CodingAgent.Api.IntegrationTests/WorkItemStatusTransitionServiceTests.cs:753 —

@@ -269,13 +269,13 @@ public sealed class InMemoryIssueProvider : IIssueProvider
     public Task CloseIssueAsync(IssueIdentifier identifier, CancellationToken ct) => Task.CompletedTask;
     public Task<bool> IsIssueClosedAsync(IssueIdentifier identifier, CancellationToken ct)
         => Task.FromResult(ClosedIssueIdentifiers.Contains(identifier.Value));
-    public Task<bool> HasAgentLabelsAsync(CancellationToken ct) => Task.FromResult(true);
+    public Task<bool> HasAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct) => Task.FromResult(true);
 
     /// <summary>
     /// Increments <see cref="EnsureAgentLabelsCallCount"/> so tests can assert the method was called.
     /// Always returns <c>true</c> (no live label creation in tests).
     /// </summary>
-    public Task<bool> EnsureAgentLabelsAsync(CancellationToken ct)
+    public Task<bool> EnsureAgentLabelsAsync(IReadOnlySet<string> labels, CancellationToken ct)
     {
         // TODO [WARNING]: EnsureAgentLabelsCallCount++ is a non-atomic read-modify-write. Current E2E tests
         // drive a single UI click so there is no concurrency in practice and the ==1/==0 assertions are sound.

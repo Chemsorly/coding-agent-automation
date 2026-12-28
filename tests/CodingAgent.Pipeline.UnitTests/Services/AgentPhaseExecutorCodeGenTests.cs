@@ -99,7 +99,7 @@ public class AgentPhaseExecutorCodeGenTests
         result.Should().BeFalse("every fix attempt would fail the same way");
         _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
         _run.FailureReason.Should().Contain("Mode 'default' not found");
-        _run.FinalLabel.Should().BeNull("the API applies agent:error; the phase swaps no label");
+        _run.FinalLabel.Should().BeNull("the API applies agent:state:error; the phase swaps no label");
         _mockIssueOps.Verify(
             o => o.SwapLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);

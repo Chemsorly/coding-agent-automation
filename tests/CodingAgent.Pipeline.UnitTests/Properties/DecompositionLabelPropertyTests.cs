@@ -17,80 +17,80 @@ public class DecompositionLabelPropertyTests
     /// Feature: 027-epic-decomposition-pipeline, Property 4: Label State Machine Transitions
     ///
     /// For any decomposition phase execution, the label transitions follow exactly one of:
-    /// (a) Phase 1 success: agent:epic → agent:in-progress → agent:epic-review
-    /// (b) Phase 2 success: agent:epic-approved → agent:in-progress → agent:done
-    /// (c) Phase 1 failure: agent:epic → agent:in-progress → agent:error
-    /// (d) Phase 2 failure: agent:epic-approved → agent:in-progress → agent:error
+    /// (a) Phase 1 success: agent:epic → agent:state:in-progress → agent:state:review
+    /// (b) Phase 2 success: agent:epic-approved → agent:state:in-progress → agent:state:done
+    /// (c) Phase 1 failure: agent:epic → agent:state:in-progress → agent:state:error
+    /// (d) Phase 2 failure: agent:epic-approved → agent:state:in-progress → agent:state:error
     ///
     /// **Validates: Requirements 2.2, 2.3, 2.4, 12.5**
     /// </summary>
     [Property(MaxTest = 20)]
     public void LabelStateMachine_Phase1Success_ProducesCorrectSequence(int seed)
     {
-        // Phase 1 success path: agent:epic → agent:in-progress → agent:epic-review
+        // Phase 1 success path: agent:epic → agent:state:in-progress → agent:state:review
         var transitions = SimulatePhase1Success();
 
         transitions.Should().HaveCount(3);
         transitions[0].Should().Be(AgentLabels.Epic, "Phase 1 starts with agent:epic");
-        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:in-progress");
-        transitions[2].Should().Be(AgentLabels.EpicReview, "Phase 1 success swaps to agent:epic-review");
+        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:state:in-progress");
+        transitions[2].Should().Be(AgentLabels.Review, "Phase 1 success swaps to agent:state:review");
     }
 
     /// <summary>
     /// Feature: 027-epic-decomposition-pipeline, Property 4: Label State Machine Transitions
     ///
-    /// Phase 2 success produces: agent:epic-approved → agent:in-progress → agent:done
+    /// Phase 2 success produces: agent:epic-approved → agent:state:in-progress → agent:state:done
     ///
     /// **Validates: Requirements 2.2, 2.3, 2.4, 12.5**
     /// </summary>
     [Property(MaxTest = 20)]
     public void LabelStateMachine_Phase2Success_ProducesCorrectSequence(int seed)
     {
-        // Phase 2 success path: agent:epic-approved → agent:in-progress → agent:done
+        // Phase 2 success path: agent:epic-approved → agent:state:in-progress → agent:state:done
         var transitions = SimulatePhase2Success();
 
         transitions.Should().HaveCount(3);
         transitions[0].Should().Be(AgentLabels.EpicApproved, "Phase 2 starts with agent:epic-approved");
-        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:in-progress");
-        transitions[2].Should().Be(AgentLabels.Done, "Phase 2 success swaps to agent:done");
+        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:state:in-progress");
+        transitions[2].Should().Be(AgentLabels.Done, "Phase 2 success swaps to agent:state:done");
     }
 
     /// <summary>
     /// Feature: 027-epic-decomposition-pipeline, Property 4: Label State Machine Transitions
     ///
-    /// Phase 1 failure produces: agent:epic → agent:in-progress → agent:error
+    /// Phase 1 failure produces: agent:epic → agent:state:in-progress → agent:state:error
     ///
     /// **Validates: Requirements 2.2, 2.3, 2.4, 12.5**
     /// </summary>
     [Property(MaxTest = 20)]
     public void LabelStateMachine_Phase1Failure_ProducesCorrectSequence(int seed)
     {
-        // Phase 1 failure path: agent:epic → agent:in-progress → agent:error
+        // Phase 1 failure path: agent:epic → agent:state:in-progress → agent:state:error
         var transitions = SimulatePhase1Failure();
 
         transitions.Should().HaveCount(3);
         transitions[0].Should().Be(AgentLabels.Epic, "Phase 1 starts with agent:epic");
-        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:in-progress");
-        transitions[2].Should().Be(AgentLabels.Error, "Phase 1 failure swaps to agent:error");
+        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:state:in-progress");
+        transitions[2].Should().Be(AgentLabels.Error, "Phase 1 failure swaps to agent:state:error");
     }
 
     /// <summary>
     /// Feature: 027-epic-decomposition-pipeline, Property 4: Label State Machine Transitions
     ///
-    /// Phase 2 failure produces: agent:epic-approved → agent:in-progress → agent:error
+    /// Phase 2 failure produces: agent:epic-approved → agent:state:in-progress → agent:state:error
     ///
     /// **Validates: Requirements 2.2, 2.3, 2.4, 12.5**
     /// </summary>
     [Property(MaxTest = 20)]
     public void LabelStateMachine_Phase2Failure_ProducesCorrectSequence(int seed)
     {
-        // Phase 2 failure path: agent:epic-approved → agent:in-progress → agent:error
+        // Phase 2 failure path: agent:epic-approved → agent:state:in-progress → agent:state:error
         var transitions = SimulatePhase2Failure();
 
         transitions.Should().HaveCount(3);
         transitions[0].Should().Be(AgentLabels.EpicApproved, "Phase 2 starts with agent:epic-approved");
-        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:in-progress");
-        transitions[2].Should().Be(AgentLabels.Error, "Phase 2 failure swaps to agent:error");
+        transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:state:in-progress");
+        transitions[2].Should().Be(AgentLabels.Error, "Phase 2 failure swaps to agent:state:error");
     }
 
     /// <summary>
@@ -119,13 +119,13 @@ public class DecompositionLabelPropertyTests
         var expectedStart = isPhase1 ? AgentLabels.Epic : AgentLabels.EpicApproved;
         transitions[0].Should().Be(expectedStart);
 
-        // Second label is always agent:in-progress (dispatch)
+        // Second label is always agent:state:in-progress (dispatch)
         transitions[1].Should().Be(AgentLabels.InProgress);
 
         // Third label depends on outcome
         if (isSuccess)
         {
-            var expectedEnd = isPhase1 ? AgentLabels.EpicReview : AgentLabels.Done;
+            var expectedEnd = isPhase1 ? AgentLabels.Review : AgentLabels.Done;
             transitions[2].Should().Be(expectedEnd);
         }
         else
@@ -137,7 +137,7 @@ public class DecompositionLabelPropertyTests
     /// <summary>
     /// Feature: 027-epic-decomposition-pipeline, Property 4: Label State Machine Transitions
     ///
-    /// Phase 2 all-failed (zero successes) produces agent:error, not agent:done.
+    /// Phase 2 all-failed (zero successes) produces agent:state:error, not agent:state:done.
     ///
     /// **Validates: Requirements 2.4, 10.2**
     /// </summary>
@@ -160,13 +160,13 @@ public class DecompositionLabelPropertyTests
         var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.Done;
 
         targetLabel.Should().Be(AgentLabels.Error,
-            "when all sub-issue creations fail, the label should be agent:error");
+            "when all sub-issue creations fail, the label should be agent:state:error");
     }
 
     /// <summary>
     /// Feature: 027-epic-decomposition-pipeline, Property 4: Label State Machine Transitions
     ///
-    /// Phase 2 partial success (at least one success) produces agent:done, not agent:error.
+    /// Phase 2 partial success (at least one success) produces agent:state:done, not agent:state:error.
     ///
     /// **Validates: Requirements 2.3**
     /// </summary>
@@ -204,7 +204,7 @@ public class DecompositionLabelPropertyTests
         var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.Done;
 
         targetLabel.Should().Be(AgentLabels.Done,
-            "when at least one sub-issue creation succeeds, the label should be agent:done");
+            "when at least one sub-issue creation succeeds, the label should be agent:state:done");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
@@ -215,8 +215,8 @@ public class DecompositionLabelPropertyTests
     /// </summary>
     private static List<string> SimulatePhase1Success()
     {
-        // State machine: agent:epic → agent:in-progress (dispatch) → agent:epic-review (success)
-        return [AgentLabels.Epic, AgentLabels.InProgress, AgentLabels.EpicReview];
+        // State machine: agent:epic → agent:state:in-progress (dispatch) → agent:state:review (success)
+        return [AgentLabels.Epic, AgentLabels.InProgress, AgentLabels.Review];
     }
 
     /// <summary>
@@ -225,7 +225,7 @@ public class DecompositionLabelPropertyTests
     /// </summary>
     private static List<string> SimulatePhase1Failure()
     {
-        // State machine: agent:epic → agent:in-progress (dispatch) → agent:error (failure)
+        // State machine: agent:epic → agent:state:in-progress (dispatch) → agent:state:error (failure)
         return [AgentLabels.Epic, AgentLabels.InProgress, AgentLabels.Error];
     }
 
@@ -235,7 +235,7 @@ public class DecompositionLabelPropertyTests
     /// </summary>
     private static List<string> SimulatePhase2Success()
     {
-        // State machine: agent:epic-approved → agent:in-progress (dispatch) → agent:done (success)
+        // State machine: agent:epic-approved → agent:state:in-progress (dispatch) → agent:state:done (success)
         return [AgentLabels.EpicApproved, AgentLabels.InProgress, AgentLabels.Done];
     }
 
@@ -245,7 +245,7 @@ public class DecompositionLabelPropertyTests
     /// </summary>
     private static List<string> SimulatePhase2Failure()
     {
-        // State machine: agent:epic-approved → agent:in-progress (dispatch) → agent:error (failure)
+        // State machine: agent:epic-approved → agent:state:in-progress (dispatch) → agent:state:error (failure)
         return [AgentLabels.EpicApproved, AgentLabels.InProgress, AgentLabels.Error];
     }
 }

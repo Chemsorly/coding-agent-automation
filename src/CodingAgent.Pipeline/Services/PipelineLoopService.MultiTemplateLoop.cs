@@ -126,7 +126,7 @@ public sealed partial class PipelineLoopService
             NotifyChange,
             ct);
 
-        if (_stopRequested || ct.IsCancellationRequested) return false;
+        if (ShouldStop(ct)) return false;
 
         // Project epics join their executor template's decomposition queue (one round-robin for all epics)
         await _poller.AddProjectEpicsAsync(
@@ -136,7 +136,7 @@ public sealed partial class PipelineLoopService
         await _poller.AddProjectTriagesAsync(
             snapshot.Projects, snapshot.TemplateLookup, snapshot.Config.ClosedLoopMaxPagesToFetch, triageQueues, ct);
 
-        if (_stopRequested || ct.IsCancellationRequested) return false;
+        if (ShouldStop(ct)) return false;
 
         EmitCyclePollMetrics(snapshot, failuresBefore, issueQueues, prQueues, decompositionQueues);
 
@@ -179,14 +179,17 @@ public sealed partial class PipelineLoopService
         FailedCount += dispatchResult.FailedCount;
         CurrentIssueIdentifier = null;
 
-        if (_stopRequested || ct.IsCancellationRequested) return false;
+        if (ShouldStop(ct)) return false;
         await RunHousekeepingAsync(snapshot, agentDonePrQueues, agentDonePrTruncated, ct);
 
-        if (_stopRequested || ct.IsCancellationRequested) return false;
+        if (ShouldStop(ct)) return false;
+        await _labelProvisioner.EnsureAsync(snapshot.PollableTemplates, snapshot.EnabledTemplates, snapshot.Projects, ct);
+
+        if (ShouldStop(ct)) return false;
         if (snapshot.Config.QueueSweepEnabled)
             await SweepPendingWorkItemsAsync(issueEligibleByProvider, prEligibleByProvider, sweepEnabled: true, ct);
 
-        if (_stopRequested || ct.IsCancellationRequested) return false;
+        if (ShouldStop(ct)) return false;
 
         lock (_lock) { StatusMessage = $"🔄 Cycle complete. Polling {snapshot.EnabledTemplates.Count} {(snapshot.EnabledTemplates.Count == 1 ? "template" : "templates")} every {(int)snapshot.Config.ClosedLoopPollInterval.TotalSeconds}s."; }
         // Increment CycleCount before NotifyChange and DelayOrStop: OnChange handlers that read it
@@ -198,6 +201,8 @@ public sealed partial class PipelineLoopService
         await DelayOrStop(snapshot.Config.ClosedLoopPollInterval, ct);
         return true;
     }
+
+    private bool ShouldStop(CancellationToken ct) => _stopRequested || ct.IsCancellationRequested;
 
     private Dictionary<string, int> BuildTemplateFailureBaseline(IReadOnlyList<PipelineJobTemplate> templates)
     {
@@ -543,7 +548,7 @@ public sealed partial class PipelineLoopService
     };
 
     /// <summary>
-    /// Housekeeping step: trigger server-side branch updates on eligible agent:done PRs.
+    /// Housekeeping step: trigger server-side branch updates on eligible agent:state:done PRs.
     /// Called even when <paramref name="agentDonePrQueues"/> is empty — eviction pass must run to free slots.
     /// <paramref name="agentDonePrQueues"/> is not counted in <see cref="EmitCyclePollMetrics"/> — not dispatched work items.
     /// Deduplicated by <c>RepoProviderId</c>: if multiple templates share the same repo, only the

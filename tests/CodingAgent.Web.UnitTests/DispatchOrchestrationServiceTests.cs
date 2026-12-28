@@ -2639,7 +2639,7 @@ public class DispatchOrchestrationService_DistributeAndFinalizeTests
         outcome.Queued.Should().BeFalse();
         outcome.ErrorMessage.Should().BeNull();
 
-        // Confirm label was swapped to agent:in-progress
+        // Confirm label was swapped to agent:state:in-progress
         _mockLabelService.Verify(
             s => s.SwapLabelAsync("ipc-1", "owner/repo#42", AgentLabels.InProgress,
                 LabelTargetKind.Issue, It.IsAny<CancellationToken>()),
@@ -2686,7 +2686,7 @@ public class DispatchOrchestrationService_DistributeAndFinalizeTests
     {
         // When the distributor returns Queued=true (item enqueued as Pending), the issue is only
         // waiting in the queue — no pod is running. Per the DistributionResult.Queued contract the
-        // label MUST stay agent:next; the swap to agent:in-progress is deferred until an agent
+        // label MUST stay agent:next; the swap to agent:state:in-progress is deferred until an agent
         // actually picks up the run (AgentHub.RegisterAgent in K8s dispatch mode). The outcome still
         // reports Queued=true so callers know no pod is running yet.
         _mockWorkDistributor.Setup(w => w.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
@@ -2698,7 +2698,7 @@ public class DispatchOrchestrationService_DistributeAndFinalizeTests
         outcome.Queued.Should().BeTrue("when enqueued as Pending, outcome must report Queued=true");
         outcome.ErrorMessage.Should().BeNull();
 
-        // Label MUST NOT be swapped to agent:in-progress while the item only sits Pending in the queue.
+        // Label MUST NOT be swapped to agent:state:in-progress while the item only sits Pending in the queue.
         _mockLabelService.Verify(
             s => s.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.InProgress,
                 It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()),

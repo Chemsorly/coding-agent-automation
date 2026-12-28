@@ -178,7 +178,7 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
 
     /// <summary>
     /// The analysis agent and the adversarial reviewer both say <c>not_ready</c>. The run ends Completed, so the WorkItem
-    /// is Succeeded, the issue ends with exactly <c>agent:needs-refinement</c>, and two comments are posted: the analysis,
+    /// is Succeeded, the issue ends with exactly <c>agent:state:needs-refinement</c>, and two comments are posted: the analysis,
     /// then the gate rejection that carries the reason.
     /// </summary>
     [Fact]
@@ -223,7 +223,7 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
 
     /// <summary>
     /// The analysis agent and the adversarial reviewer both say <c>wont_do</c>. The run ends Completed, so the WorkItem
-    /// is Succeeded, the issue ends with exactly <c>agent:wont-do</c>, and no pull request is created.
+    /// is Succeeded, the issue ends with exactly <c>agent:state:wont-do</c>, and no pull request is created.
     ///
     /// <para>
     /// <c>FailureReason</c> is not asserted: <c>ApplyStatusMutation</c> writes it only for a Failed item, so a won't-do
@@ -268,7 +268,7 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
 
     /// <summary>
     /// The agent exits 0 and writes nothing. The pipeline retries the analysis until the attempts are used up
-    /// (<c>MaxAnalysisRetries</c> defaults to 2, so 3 attempts) and ends with <c>agent:error</c>.
+    /// (<c>MaxAnalysisRetries</c> defaults to 2, so 3 attempts) and ends with <c>agent:state:error</c>.
     ///
     /// <para>
     /// <c>FailureReason</c> is not asserted: this path sets no failure category, so the persisted value is the resolver's

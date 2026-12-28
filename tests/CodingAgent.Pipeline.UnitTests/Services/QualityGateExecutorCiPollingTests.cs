@@ -1931,7 +1931,7 @@ public class QualityGateExecutorFinalizeDraftPrCategoryTests
             "CI-never-started exhaustion is an infrastructure failure, not an agent failure — " +
             "FinalizeDraftPrAsync must not overwrite it with QualityGateExhausted");
 
-        // The run still finalizes as a draft PR with agent:error (issue #4111 requirement)
+        // The run still finalizes as a draft PR with agent:state:error (issue #4111 requirement)
         _mockCallbacks.Verify(
             c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()),
             Times.Once,

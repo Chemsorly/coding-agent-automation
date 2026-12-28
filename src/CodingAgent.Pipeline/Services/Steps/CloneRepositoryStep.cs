@@ -26,9 +26,9 @@ public sealed class CloneRepositoryStep : IPipelineStep
         context.Callbacks.TransitionTo(PipelineStep.CloningRepository);
         context.Callbacks.EmitOutputLine($"📋 Cloning repository {context.Run.RepositoryName}...");
 
-        // Skip label swap for agent-dispatched runs — the dispatcher already set agent:in-progress
+        // Skip label swap for agent-dispatched runs — the dispatcher already set agent:state:in-progress
         // before sending the job assignment. Swapping again would produce a redundant GitHub API call
-        // that shows up as a confusing "added agent:in-progress and removed agent:in-progress" event.
+        // that shows up as a confusing "added agent:state:in-progress and removed agent:state:in-progress" event.
         if (string.IsNullOrEmpty(context.Run.AgentId))
             await context.Callbacks.SwapAgentLabel(context.Run.IssueIdentifier, AgentLabels.InProgress, ct);
 

@@ -15,7 +15,7 @@ namespace CodingAgent.Web.E2ETests.Infrastructure;
 internal static class JobReconciliationTestData
 {
     /// <summary>
-    /// Adds an issue with labels ["agent:in-progress"], inserts a WorkItem row (selector "jc-e2e",
+    /// Adds an issue with labels ["agent:state:in-progress"], inserts a WorkItem row (selector "jc-e2e",
     /// TimeoutSeconds 3600, Default project), transitions it to Dispatched with DispatchedAt = UtcNow and
     /// K8sJobName = JobNameFactory.ForBrain(id), then to Running; adds the PipelineRun to Fixture.RunService;
     /// adds a V1Job to CreatedJobs with labels app.kubernetes.io/managed-by=caa-orchestrator,
@@ -32,7 +32,7 @@ internal static class JobReconciliationTestData
             Identifier = issueIdentifier,
             Title = "Test issue",
             Description = "## Requirements\nTest\n\n## Acceptance Criteria\n- [ ] Done",
-            Labels = ["agent:in-progress"]
+            Labels = ["agent:state:in-progress"]
         });
 
         // Step 2: insert WorkItem row directly, mirroring InsertPendingWorkItemAsync.

@@ -63,8 +63,8 @@ public sealed class QueueLabelGuardTests
     [InlineData(PipelineRunType.Triage, WorkItemTaskType.Triage)]
     public async Task WhenTheIssueIsStillInProgress_ShouldStartTheItem(PipelineRunType runType, WorkItemTaskType taskType)
     {
-        // A provider failure queues the work again before it swaps agent:in-progress back, and that swap is best effort.
-        _queue.Issue(Tracker, "42", "agent:in-progress");
+        // A provider failure queues the work again before it swaps agent:state:in-progress back, and that swap is best effort.
+        _queue.Issue(Tracker, "42", "agent:state:in-progress");
         var id = await _queue.AddAsync("42", runType: runType, taskType: taskType);
 
         (await _queue.DispatchAsync(id)).Dispatched.Should().BeTrue();
@@ -154,7 +154,7 @@ public sealed class QueueLabelGuardTests
     [Fact]
     public async Task CheckAsync_EpicCheckWithItsLabel_Starts()
     {
-        // Only the label itself: agent:in-progress would start the item anyway
+        // Only the label itself: agent:state:in-progress would start the item anyway
         _queue.Issue(Tracker, "42", "agent:epic-check");
         var id = await _queue.AddAsync("42", runType: PipelineRunType.Triage, taskType: WorkItemTaskType.Triage, isEpicCheck: true);
 

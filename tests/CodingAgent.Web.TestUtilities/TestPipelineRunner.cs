@@ -147,7 +147,7 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
 
             try
             {
-                var labelsOk = await issueProvider.InitializeAsync(linkedCt);
+                var labelsOk = await issueProvider.InitializeAsync(AgentLabels.All, linkedCt);
                 if (!labelsOk)
                     _logger.Warning("Pipeline {RunId} issue provider label creation partially failed", run.RunId);
             }
@@ -180,7 +180,7 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
     /// <summary>Cancels the active run.</summary>
     public async Task CancelPipelineAsync()
     {
-        // Match production: swap label to agent:cancelled BEFORE lifecycle cancellation
+        // Match production: swap label to agent:state:cancelled BEFORE lifecycle cancellation
         var run = ActiveRun;
         if (run != null && _activeProviderManager?.ActiveIssueProvider != null)
         {

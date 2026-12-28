@@ -12,7 +12,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 ///
 /// <para>
 /// A reviewer crashes when it exits non-zero without writing its findings file; <c>EnqueueCodeGen(exitCode: 4)</c> is
-/// that shape. When every reviewer crashed, nothing was reviewed: the run must end Failed with <c>agent:error</c> on the
+/// that shape. When every reviewer crashed, nothing was reviewed: the run must end Failed with <c>agent:state:error</c> on the
 /// pull request and post no review, because a posted "No issues found" reads as a clean review. When at least one
 /// reviewer succeeded, the run behaves as before.
 /// </para>
@@ -33,8 +33,8 @@ public sealed class RealWorkerReviewFailureTests : HeadlessE2ETestBase
     public RealWorkerReviewFailureTests(E2EFixture fixture) : base(fixture) { }
 
     /// <summary>
-    /// Both reviewers exit 4 without a findings file. The run fails with <c>agent:error</c> on the pull request, posts no
-    /// review, never sets <c>agent:done</c>, and makes no review summary call after the two reviewers.
+    /// Both reviewers exit 4 without a findings file. The run fails with <c>agent:state:error</c> on the pull request, posts no
+    /// review, never sets <c>agent:state:done</c>, and makes no review summary call after the two reviewers.
     /// </summary>
     [Fact]
     public async Task WhenEveryReviewerCrashes_ReviewRunShouldFailWithErrorLabelAndPostNoReview()
@@ -68,7 +68,7 @@ public sealed class RealWorkerReviewFailureTests : HeadlessE2ETestBase
 
     /// <summary>
     /// The first reviewer exits 4 without a findings file and the second writes a WARNING. Only an all-crash run fails:
-    /// this one still completes, sets <c>agent:done</c> and posts the review with the second reviewer's finding.
+    /// this one still completes, sets <c>agent:state:done</c> and posts the review with the second reviewer's finding.
     /// </summary>
     [Fact]
     public async Task WhenOneReviewerCrashes_ReviewRunShouldStillCompleteAndPostReview()
@@ -178,7 +178,7 @@ public sealed class RealWorkerReviewFailureTests : HeadlessE2ETestBase
 
     /// <summary>
     /// Waits until the label swap has landed: a terminal label is on the pull request and neither <c>agent:next</c> nor
-    /// <c>agent:in-progress</c> is left (a swap adds the new label before it removes the old). It does not wait for a
+    /// <c>agent:state:in-progress</c> is left (a swap adds the new label before it removes the old). It does not wait for a
     /// particular label, so a wrong label fails the caller's assertion with the labels found, not with a timeout. The
     /// label lags the work item's status on both outcomes: the API's HTTP handler writes the Failed label, and the hub
     /// writes the Done label after the agent's status POST.

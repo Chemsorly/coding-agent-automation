@@ -120,7 +120,7 @@ public class GitHubIssueProviderTests
     [Fact]
     public async Task AddLabelsAsync_CallsOctokitAddToIssue()
     {
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
         var labels = new List<string> { "bug", "priority-high" }.AsReadOnly();
@@ -185,18 +185,18 @@ public class GitHubIssueProviderTests
     [Fact]
     public async Task RemoveLabelAsync_CallsOctokitRemoveFromIssue()
     {
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        await _provider.RemoveLabelAsync("42", "agent:in-progress", CancellationToken.None);
+        await _provider.RemoveLabelAsync("42", "agent:state:in-progress", CancellationToken.None);
 
-        mockLabels.Verify(l => l.RemoveFromIssue("owner", "repo", 42, "agent:in-progress"), Times.Once);
+        mockLabels.Verify(l => l.RemoveFromIssue("owner", "repo", 42, "agent:state:in-progress"), Times.Once);
     }
 
     [Fact]
     public async Task RemoveLabelAsync_LabelNotPresent_DoesNotThrow()
     {
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         mockLabels.Setup(l => l.RemoveFromIssue("owner", "repo", 42, "agent:next"))
             .ThrowsAsync(new NotFoundException("Not found", System.Net.HttpStatusCode.NotFound));
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
@@ -221,73 +221,87 @@ public class GitHubIssueProviderTests
             .Which.ParamName.Should().Be("identifier");
     }
 
-    [Fact]
-    public async Task EnsureAgentLabelsAsync_CreatesAllSevenLabels()
+    /// <summary>A label client whose repository has <paramref name="existing"/>.</summary>
+    private static Mock<IIssuesLabelsClient> LabelsClient(params Label[] existing)
     {
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var labels = new Mock<IIssuesLabelsClient>();
+        labels.Setup(l => l.GetAllForRepository("owner", "repo")).ReturnsAsync(existing);
+        return labels;
+    }
+
+    private static Label ExistingLabel(string name, string color, string? description) => new(0, string.Empty, name, color, string.Empty, description, false);
+
+    [Fact]
+    public async Task EnsureAgentLabelsAsync_CreatesTheNamedLabels_AndNoOthers()
+    {
+        var mockLabels = LabelsClient();
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        var result = await _provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        var result = await _provider.EnsureAgentLabelsAsync(
+            new HashSet<string> { AgentLabels.Next, AgentLabels.Done, "not-an-agent-label" }, CancellationToken.None);
 
         result.Should().BeTrue();
-        mockLabels.Verify(l => l.Create("owner", "repo",
-            It.Is<NewLabel>(nl => nl.Name == "agent:next" && nl.Color == "0e8a16")), Times.Once);
-        mockLabels.Verify(l => l.Create("owner", "repo",
-            It.Is<NewLabel>(nl => nl.Name == "agent:in-progress" && nl.Color == "1d76db")), Times.Once);
-        mockLabels.Verify(l => l.Create("owner", "repo",
-            It.Is<NewLabel>(nl => nl.Name == "agent:error" && nl.Color == "d73a4a")), Times.Once);
-        mockLabels.Verify(l => l.Create("owner", "repo",
-            It.Is<NewLabel>(nl => nl.Name == "agent:needs-refinement" && nl.Color == "fbca04")), Times.Once);
-        mockLabels.Verify(l => l.Create("owner", "repo",
-            It.Is<NewLabel>(nl => nl.Name == "agent:wont-do" && nl.Color == "cfd3d7")), Times.Once);
-        mockLabels.Verify(l => l.Create("owner", "repo",
-            It.Is<NewLabel>(nl => nl.Name == "agent:cancelled" && nl.Color == "c5def5")), Times.Once);
-        mockLabels.Verify(l => l.Create("owner", "repo",
-            It.Is<NewLabel>(nl => nl.Name == "agent:done" && nl.Color == "0075ca")), Times.Once);
+        mockLabels.Verify(l => l.Create("owner", "repo", It.Is<NewLabel>(nl =>
+            nl.Name == "agent:next" && nl.Color == "0e8a16" && nl.Description.StartsWith("Add this to start"))), Times.Once);
+        mockLabels.Verify(l => l.Create("owner", "repo", It.Is<NewLabel>(nl =>
+            nl.Name == "agent:state:done" && nl.Color == "0075ca" && nl.Description.StartsWith("Set by the pipeline"))), Times.Once);
+        mockLabels.Verify(l => l.Create("owner", "repo", It.IsAny<NewLabel>()), Times.Exactly(2));
     }
 
     [Fact]
-    public async Task EnsureAgentLabelsAsync_SkipsExistingLabels()
+    public async Task EnsureAgentLabelsAsync_WhenALabelIsCreatedMeanwhile_ReturnsTrue()
     {
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         mockLabels.Setup(l => l.Create("owner", "repo", It.IsAny<NewLabel>()))
             .ThrowsAsync(new ApiValidationException());
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        var result = await _provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        var result = await _provider.EnsureAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
 
         result.Should().BeTrue();
     }
 
     [Fact]
-    public async Task EnsureAgentLabelsAsync_CreatesOnlyMissingLabels()
+    public async Task EnsureAgentLabelsAsync_DescribesALabelGitHubCreatedItself_AndLeavesADescribedOneAlone()
     {
-        var mockLabels = new Mock<IIssuesLabelsClient>();
-        // First two labels already exist, rest are new
-        mockLabels.Setup(l => l.Create("owner", "repo", It.Is<NewLabel>(nl => nl.Name == "agent:next")))
-            .ThrowsAsync(new ApiValidationException());
-        mockLabels.Setup(l => l.Create("owner", "repo", It.Is<NewLabel>(nl => nl.Name == "agent:in-progress")))
-            .ThrowsAsync(new ApiValidationException());
+        var mockLabels = LabelsClient(
+            ExistingLabel(AgentLabels.Epic, "ededed", null),
+            ExistingLabel(AgentLabels.Next, "ff00ff", "Our own words"));
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        var result = await _provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        var result = await _provider.EnsureAgentLabelsAsync(
+            new HashSet<string> { AgentLabels.Epic, AgentLabels.Next }, CancellationToken.None);
 
         result.Should().BeTrue();
-        // All fifteen should be attempted (8 agent labels + 1 consolidation label + 4 epic labels
-        // + 2 triage labels)
-        mockLabels.Verify(l => l.Create("owner", "repo", It.IsAny<NewLabel>()), Times.Exactly(15));
+        mockLabels.Verify(l => l.Update("owner", "repo", AgentLabels.Epic, It.Is<LabelUpdate>(u =>
+            u.Name == AgentLabels.Epic && u.Color == "7057ff" && u.Description.Length > 0)), Times.Once);
+        mockLabels.Verify(l => l.Update("owner", "repo", AgentLabels.Next, It.IsAny<LabelUpdate>()), Times.Never);
+        mockLabels.Verify(l => l.Create("owner", "repo", It.IsAny<NewLabel>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task EnsureAgentLabelsAsync_WhenAnExistingLabelCannotBeDescribed_ReturnsTrue()
+    {
+        var mockLabels = LabelsClient(ExistingLabel(AgentLabels.Epic, "ededed", ""));
+        mockLabels.Setup(l => l.Update("owner", "repo", AgentLabels.Epic, It.IsAny<LabelUpdate>()))
+            .ThrowsAsync(new NotFoundException("Not found", System.Net.HttpStatusCode.NotFound));
+        _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
+
+        var result = await _provider.EnsureAgentLabelsAsync(new HashSet<string> { AgentLabels.Epic }, CancellationToken.None);
+
+        result.Should().BeTrue("the label exists, which is what the pipeline needs");
     }
 
     [Fact]
     public async Task EnsureAgentLabelsAsync_ReturnsFalse_WhenLabelCreationFails()
     {
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         // Use NotFoundException (not retried by resilience pipeline) to avoid exponential backoff delays.
         mockLabels.Setup(l => l.Create("owner", "repo", It.Is<NewLabel>(nl => nl.Name == "agent:next")))
             .ThrowsAsync(new NotFoundException("Not found", System.Net.HttpStatusCode.NotFound));
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        var result = await _provider.EnsureAgentLabelsAsync(CancellationToken.None);
+        var result = await _provider.EnsureAgentLabelsAsync(AgentLabels.All, CancellationToken.None);
 
         result.Should().BeFalse();
     }
@@ -360,10 +374,10 @@ public class GitHubIssueProviderTests
         var mockRepos = new Mock<IRepositoriesClient>();
         mockRepos.Setup(r => r.Get("owner", "repo")).ReturnsAsync(CreateMockRepository());
         _mockClient.Setup(c => c.Repository).Returns(mockRepos.Object);
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        var result = await provider.InitializeAsync(CancellationToken.None);
+        var result = await provider.InitializeAsync(AgentLabels.All, CancellationToken.None);
 
         result.Should().BeTrue();
     }
@@ -375,14 +389,14 @@ public class GitHubIssueProviderTests
         var mockRepos = new Mock<IRepositoriesClient>();
         mockRepos.Setup(r => r.Get("owner", "repo")).ReturnsAsync(CreateMockRepository());
         _mockClient.Setup(c => c.Repository).Returns(mockRepos.Object);
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         // Use NotFoundException (not retried by resilience pipeline) to avoid exponential backoff delays.
         // The test verifies graceful handling of label creation failure, not retry behavior.
         mockLabels.Setup(l => l.Create("owner", "repo", It.IsAny<NewLabel>()))
             .ThrowsAsync(new NotFoundException("Label endpoint not found", System.Net.HttpStatusCode.NotFound));
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        var result = await provider.InitializeAsync(CancellationToken.None);
+        var result = await provider.InitializeAsync(AgentLabels.All, CancellationToken.None);
 
         result.Should().BeFalse();
     }
@@ -395,7 +409,7 @@ public class GitHubIssueProviderTests
         mockRepos.Setup(r => r.Get("owner", "repo")).ThrowsAsync(new AuthorizationException());
         _mockClient.Setup(c => c.Repository).Returns(mockRepos.Object);
 
-        Func<Task> act = async () => await provider.InitializeAsync(CancellationToken.None);
+        Func<Task> act = async () => await provider.InitializeAsync(AgentLabels.All, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*Authentication failed*");
@@ -408,14 +422,14 @@ public class GitHubIssueProviderTests
         var mockRepos = new Mock<IRepositoriesClient>();
         mockRepos.Setup(r => r.Get("owner", "repo")).ReturnsAsync(CreateMockRepository());
         _mockClient.Setup(c => c.Repository).Returns(mockRepos.Object);
-        var mockLabels = new Mock<IIssuesLabelsClient>();
+        var mockLabels = LabelsClient();
         _mockIssues.Setup(i => i.Labels).Returns(mockLabels.Object);
 
-        var result1 = await provider.InitializeAsync(CancellationToken.None);
+        var result1 = await provider.InitializeAsync(AgentLabels.All, CancellationToken.None);
         // Second call — labels already exist (ApiValidationException)
         mockLabels.Setup(l => l.Create("owner", "repo", It.IsAny<NewLabel>()))
             .ThrowsAsync(new ApiValidationException());
-        var result2 = await provider.InitializeAsync(CancellationToken.None);
+        var result2 = await provider.InitializeAsync(AgentLabels.All, CancellationToken.None);
 
         result1.Should().BeTrue();
         result2.Should().BeTrue();

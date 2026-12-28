@@ -87,6 +87,8 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 
 ### Install
 
+> **Upgrading to the release with `agent:state:*` labels:** the labels the pipeline sets have new names, and the former names are not recognized any more. Before the upgrade, pause the loop and wait until no run is queued or active. Then rename the labels in every issue tracker and code repository, so that issues and pull requests keep them: `agent:in-progress`, `agent:done`, `agent:error`, `agent:needs-refinement`, `agent:wont-do` and `agent:cancelled` get the prefix `agent:state:`, and `agent:epic-review` becomes `agent:state:review`. Where `agent:triage-review` exists, set `agent:state:review` on its open issues and delete it. Upgrade, then resume the loop. It creates the labels that are missing. A rollback needs the former names back.
+
 > **Upgrading to the release with epic checks:** a stored epic check has a verdict that earlier releases cannot read. After a rollback, the Triage page and the triage runs of that project fail until the epic check is deleted or expires (`TriageRetentionDays`).
 
 > **Upgrading to the release with project connections (Spec 062):** every connection stays global, and the pipeline works as before. Check four things:
@@ -390,7 +392,7 @@ Two independent leases are used — one per relevant process (the Pipeline API a
 | Service | Behavior When Leader | Behavior When Non-Leader |
 |---------|---------------------|--------------------------|
 | `PipelineLoopService` | Polls the trackers and queues eligible issues, PRs, epics and triages as Pending work items (`POST /api/work-items`) | Pauses (leader gate blocks loop entry) |
-| `OrphanedLabelRecoveryService` | Sweeps for issues with stale `agent:in-progress` labels | Waits |
+| `OrphanedLabelRecoveryService` | Sweeps for issues with stale `agent:state:in-progress` labels | Waits |
 | `HousekeepingService` | Manages open agent PRs (branch updates, conflict rework) and stale branch cleanup | Waits |
 | `WorkItemCountsService` | Emits work-item count metrics and the agent capacity gauges to `CodingAgent.WorkDistribution` | Waits |
 | `WorkItemDispatchLoop` | Dispatches Pending work items through `POST /api/work-items/{id}/dispatch`, in the order of the `dispatchOrder` setting (see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)) | Waits |

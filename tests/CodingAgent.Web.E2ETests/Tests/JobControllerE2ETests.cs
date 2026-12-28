@@ -418,7 +418,7 @@ public sealed class JobControllerE2ETests : HeadlessE2ETestBase
         // ── Assert: exactly one terminal label swap on the issue ──────────────────────
         // PostStatusAsync triggers WorkItemStatusTransitionService which calls
         // IIssueProvider.SwapLabelsAsync → InMemoryIssueProvider.LabelChanges records it.
-        // The terminal label (agent:error) must be added exactly once — no double-post.
+        // The terminal label (agent:state:error) must be added exactly once — no double-post.
         var labelChanges = Fixture.IssueProvider.LabelChanges
             .Where(lc => lc.Identifier == issueIdentifier && lc.Added)
             .ToList();

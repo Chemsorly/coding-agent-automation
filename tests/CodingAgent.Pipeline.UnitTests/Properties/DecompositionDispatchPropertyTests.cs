@@ -259,7 +259,7 @@ public class DecompositionDispatchPropertyTests
     /// Given K successful and (N-K) failed sub-issue creations:
     /// - All K successes are preserved in the results list
     /// - The summary comment lists ALL N results (both successes and failures)
-    /// - The target label is agent:done when K > 0, agent:error when K == 0
+    /// - The target label is agent:state:done when K > 0, agent:state:error when K == 0
     ///
     /// **Validates: Requirements 10.2, 10.5**
     /// </summary>

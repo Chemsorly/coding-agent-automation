@@ -533,7 +533,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
     public async Task Orphaned_completed_step_calls_LabelService_SwapLabel_with_Done_when_run_record_available()
     {
         // AC: When the orphan-recovery path has a WorkItemRunRecord, the label swap uses the
-        // task-type-derived default (agent:done for Implementation) instead of a hard-coded value.
+        // task-type-derived default (agent:state:done for Implementation) instead of a hard-coded value.
         _facade.Setup(f => f.GetRun("job-1")).Returns((PipelineRun?)null);
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
@@ -559,7 +559,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
     [Fact]
     public async Task HandleOrphanedRun_DecompositionAnalysis_Completed_SetsEpicReviewLabel()
     {
-        // AC: A recovered successful DecompositionAnalysis completion sets agent:epic-review
+        // AC: A recovered successful DecompositionAnalysis completion sets agent:state:review
         // (FinalLabel from payload takes precedence over the task-type default).
         // TODO: [WARNING] This test uses TaskType = WorkItemTaskType.Decomposition to represent a
         // DecompositionAnalysis (Phase 1) run. Both Phase 1 and Phase 2 decomposition runs share the
@@ -567,7 +567,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         // distinguish them — it relies on FinalLabel being present for Phase 1. Because FinalLabel is
         // explicitly set here, the task-type default branch is never exercised. Consider adding a
         // complementary test where FinalLabel is absent for a Decomposition TaskType to document what
-        // the fallback produces (agent:done). See review findings (TestQualityReviewer, line 563).
+        // the fallback produces (agent:state:done). See review findings (TestQualityReviewer, line 563).
         _facade.Setup(f => f.GetRun("job-1")).Returns((PipelineRun?)null);
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
@@ -583,7 +583,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         var payload = new JobCompletionPayload
         {
             FinalStep = PipelineStep.Completed,
-            FinalLabel = AgentLabels.EpicReview,
+            FinalLabel = AgentLabels.Review,
             CompletedAt = DateTimeOffset.UtcNow
         };
 
@@ -592,7 +592,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _labelService.Verify(l => l.SwapLabelAsync(
             "ipc-1", "issue-42",
-            AgentLabels.EpicReview, LabelTargetKind.Issue,
+            AgentLabels.Review, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -630,7 +630,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         var svc = CreateService();
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
-        // Review completion applies agent:done (same as the normal completion path).
+        // Review completion applies agent:state:done (same as the normal completion path).
         _labelService.Verify(l => l.SwapLabelAsync(
             "rpc-1", "pr-5",
             AgentLabels.Done, LabelTargetKind.PullRequest,
@@ -645,7 +645,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
     public async Task HandleOrphanedRun_NoFinalLabel_UsesStepDefault_Done_ForImplementation()
     {
         // AC: When FinalLabel is null and the run is Implementation, the step-based default
-        // (Completed → agent:done) is applied.
+        // (Completed → agent:state:done) is applied.
         _facade.Setup(f => f.GetRun("job-1")).Returns((PipelineRun?)null);
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
@@ -808,7 +808,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
     }
 
     /// <summary>
-    /// #2146: the JobController's timeout Failed removed the run and set agent:error, but the agent
+    /// #2146: the JobController's timeout Failed removed the run and set agent:state:error, but the agent
     /// succeeded and its fallback transition recovered the work item to Succeeded. The label must
     /// follow the recovered status.
     /// </summary>
@@ -937,7 +937,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         var svc = CreateService();
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
-        // Fallback uses IssueProviderConfigId but still targets PullRequest with agent:done.
+        // Fallback uses IssueProviderConfigId but still targets PullRequest with agent:state:done.
         _labelService.Verify(l => l.SwapLabelAsync(
             "issue-prov", "pr-7",
             AgentLabels.Done, LabelTargetKind.PullRequest,

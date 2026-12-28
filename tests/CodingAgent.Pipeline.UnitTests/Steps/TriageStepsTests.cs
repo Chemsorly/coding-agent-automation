@@ -705,8 +705,8 @@ public sealed class TriageStepsTests : IDisposable
 
         result.Should().Be(StepResult.Continue);
         posted.Should().StartWith(TriageConstants.CommentMarker).And.NotContain("hunter2-secret").And.Contain("***");
-        _issueOps.Verify(o => o.SwapLabelAsync(context.Run.IssueIdentifier, AgentLabels.TriageReview, It.IsAny<CancellationToken>()), Times.Once);
-        context.Run.FinalLabel.Should().Be(AgentLabels.TriageReview);
+        _issueOps.Verify(o => o.SwapLabelAsync(context.Run.IssueIdentifier, AgentLabels.Review, It.IsAny<CancellationToken>()), Times.Once);
+        context.Run.FinalLabel.Should().Be(AgentLabels.Review);
     }
 
     [Fact]

@@ -33,7 +33,7 @@ public sealed class ConflictRestartIntegrationTests : HeadlessE2ETestBase
             Identifier = issueId,
             Title = title,
             Description = "## Requirements\nDo the thing\n\n## Acceptance Criteria\n- [ ] Done",
-            Labels = new[] { "enhancement", "agent:in-progress" }
+            Labels = new[] { "enhancement", "agent:state:in-progress" }
         });
 
         var templates = await Fixture.ConfigStore.LoadAllTemplatesAsync(CancellationToken.None);
@@ -74,7 +74,7 @@ public sealed class ConflictRestartIntegrationTests : HeadlessE2ETestBase
     ///   <item>History records <c>FinalStep = ConflictRestart</c>, <c>FailureReason</c> identifies the conflict</item>
     ///   <item><c>WorkItem</c> transitions to <c>Succeeded</c> (clean termination, not a crash)</item>
     ///   <item><c>InMemoryIssueProvider.LabelChanges</c> records the <c>agent:next</c> swap
-    ///         (agent:in-progress removed, agent:next added)</item>
+    ///         (agent:state:in-progress removed, agent:next added)</item>
     /// </list>
     /// This test validates the orchestration chain that unit tests cannot reach:
     /// <c>JobCompletionMapper</c> → <c>AgentJobLifecycleService.PostCompletionBookkeepingAsync</c>
@@ -83,7 +83,7 @@ public sealed class ConflictRestartIntegrationTests : HeadlessE2ETestBase
     [Fact]
     public async Task ConflictRestart_FullChain_HistoryRecordsConflictRestartStep_IssueRelabelledAgentNext()
     {
-        // Arrange: seed issue with agent:in-progress label (the label the pipeline swaps away from)
+        // Arrange: seed issue with agent:state:in-progress label (the label the pipeline swaps away from)
         await SeedIssueAndProfileAsync("2359", "PR conflict restart test");
         await using var agent = new FakeAgentClient("conflict-agent-1", "conflict-e2e");
         await agent.ConnectAsync(AgentHubUrl, Fixture.ApiKey);
@@ -146,7 +146,7 @@ public sealed class ConflictRestartIntegrationTests : HeadlessE2ETestBase
 
         // Assert 3: PostCompletionBookkeepingAsync swapped the issue label to agent:next.
         // FinalLabel = agent:next in the payload takes precedence over the FinalStep-derived label
-        // (which for ConflictRestart would default to agent:error). This is the critical re-queue
+        // (which for ConflictRestart would default to agent:state:error). This is the critical re-queue
         // mechanic: the closed-loop poll will pick up agent:next and re-dispatch the run into
         // RunMode.Rework, where it rebases before re-entering CI.
         //
@@ -159,9 +159,9 @@ public sealed class ConflictRestartIntegrationTests : HeadlessE2ETestBase
             $"agent:next must have been added to issue #2359. Actual label changes: " +
             $"{string.Join(", ", Fixture.IssueProvider.LabelChanges.Select(lc => $"{(lc.Added ? "+" : "-")}{lc.Label}"))}");
 
-        // agent:error must NOT have been added — ConflictRestart is not an error condition
+        // agent:state:error must NOT have been added — ConflictRestart is not an error condition
         Assert.False(labelAdds.Contains(AgentLabels.Error),
-            "agent:error must NOT be applied for ConflictRestart (it is not an error condition)");
+            "agent:state:error must NOT be applied for ConflictRestart (it is not an error condition)");
     }
 
     // ═══════════════════════════════════════════════════════════════════════

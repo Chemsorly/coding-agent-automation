@@ -82,7 +82,7 @@ public sealed class ProjectConnectionRouteTests(ConnectionsApiFactory api)
     private void TrackersTakeLabels()
     {
         var tracker = new Mock<IIssueProvider>();
-        tracker.Setup(t => t.EnsureAgentLabelsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        tracker.Setup(t => t.EnsureAgentLabelsAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         api.Providers.Setup(p => p.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(tracker.Object);
     }
 

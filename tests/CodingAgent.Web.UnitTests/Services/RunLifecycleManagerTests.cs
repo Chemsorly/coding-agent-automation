@@ -258,7 +258,7 @@ public sealed class RunLifecycleManagerTests
     [Fact]
     public async Task FailRunAsync_WithFinalLabel_UsesRunFinalLabelInsteadOfError()
     {
-        // FinalLabel on the run takes precedence over the hardcoded agent:error.
+        // FinalLabel on the run takes precedence over the hardcoded agent:state:error.
         // In production, run.FinalLabel is set by the analysis gate (AgentPhaseExecutor.FailPhaseAsync)
         // before FailRunAsync is called by the timeout/reconciliation path.
         // TODO: run.AgentId is intentionally not set here (omits RegisterAgent call), so ClearAgentStateAsync
@@ -282,7 +282,7 @@ public sealed class RunLifecycleManagerTests
             "ip-1", "org/repo#1", AgentLabels.NeedsRefinement, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once);
 
-        // agent:error must NOT be applied
+        // agent:state:error must NOT be applied
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Error,
             It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -292,7 +292,7 @@ public sealed class RunLifecycleManagerTests
     public async Task FailRunAsync_WithInvalidFinalLabel_FallsBackToAgentError()
     {
         // Characterization test (issue #3261): a run.FinalLabel that is not in AgentLabels.All
-        // must not be used as the target label — the outcome-based fallback (agent:error) applies.
+        // must not be used as the target label — the outcome-based fallback (agent:state:error) applies.
         // Before extraction this was an inline ternary; after extraction it is handled by
         // CompletionOutcomeResolver.ResolveAgentLabel.
         var run = CreateRun("run-invalid-finallabel-fail", PipelineRunType.Implementation);
@@ -301,7 +301,7 @@ public sealed class RunLifecycleManagerTests
 
         await _sut.FailRunAsync("run-invalid-finallabel-fail", "Something went wrong");
 
-        // Must fall back to agent:error, NOT the invalid label
+        // Must fall back to agent:state:error, NOT the invalid label
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Error, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once);
@@ -313,7 +313,7 @@ public sealed class RunLifecycleManagerTests
     // TODO: [WARNING] Missing characterization test: FailRunAsync_WithValidFinalLabel_HonorsFinalLabel
     // (issue #3261, TestQualityReviewer). The symmetric counterpart to the invalid-label test above is
     // missing: a test where run.FinalLabel = AgentLabels.NeedsRefinement and the swap target is
-    // agent:needs-refinement (not agent:error). The CompleteRunAsync path has
+    // agent:state:needs-refinement (not agent:state:error). The CompleteRunAsync path has
     // CompleteRunAsync_WithFinalLabel_UsesRunFinalLabel covering this case; FailRunAsync does not.
     // A regression dropping the FinalLabel check in ResolveAgentLabel(WorkItemStatus.Failed, …) would
     // not be caught. Add this test to close the coverage gap.
@@ -417,7 +417,7 @@ public sealed class RunLifecycleManagerTests
             It.Is<PipelineRun>(r => r.RunId == "run-nonterminal-fail" && r.CurrentStep == PipelineStep.Failed),
             It.IsAny<CancellationToken>()), Times.Once);
 
-        // Label swapped to agent:error (derived from WorkItemStatus.Failed when no FinalLabel set)
+        // Label swapped to agent:state:error (derived from WorkItemStatus.Failed when no FinalLabel set)
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Error, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once);
@@ -443,7 +443,7 @@ public sealed class RunLifecycleManagerTests
             It.Is<PipelineRun>(r => r.RunId == "run-nonterminal-success" && r.CurrentStep == PipelineStep.Completed),
             It.IsAny<CancellationToken>()), Times.Once);
 
-        // Label swapped to agent:done (derived from WorkItemStatus.Succeeded when no FinalLabel set)
+        // Label swapped to agent:state:done (derived from WorkItemStatus.Succeeded when no FinalLabel set)
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Done, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once);
@@ -464,7 +464,7 @@ public sealed class RunLifecycleManagerTests
         result.Should().NotBeNull();
         result!.CurrentStep.Should().Be(PipelineStep.Completed);
 
-        // Label swapped to agent:done
+        // Label swapped to agent:state:done
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Done, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once);
@@ -487,7 +487,7 @@ public sealed class RunLifecycleManagerTests
         // Act: call CompleteRunAsync without calling PostCompletionBookkeepingAsync or any hub method
         var result = await _sut.CompleteRunAsync("run-hub-crash", WorkItemStatus.Succeeded);
 
-        // Assert: label was swapped by CompleteRunAsync — issue is not stuck at agent:in-progress
+        // Assert: label was swapped by CompleteRunAsync — issue is not stuck at agent:state:in-progress
         result.Should().NotBeNull();
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Done, LabelTargetKind.Issue,
@@ -602,7 +602,7 @@ public sealed class RunLifecycleManagerTests
     {
         // agent:generated is a provenance label, not a pipeline status. A hub completion payload
         // with that FinalLabel reaches run.FinalLabel via JobCompletionMapper.Apply unchecked; the
-        // label swap must apply agent:done instead of stripping every status label and writing the
+        // label swap must apply agent:state:done instead of stripping every status label and writing the
         // provenance label.
         var run = CreateRun("run-generated-label", PipelineRunType.Implementation);
         run.CurrentStep = PipelineStep.Completed;
@@ -820,7 +820,7 @@ public sealed class RunLifecycleManagerTests
     [Fact]
     public async Task FailRunWithLabelAsync_WithNeedsRefinementLabel_SwapsLabelToNeedsRefinement()
     {
-        // Arrange: the HTTP path resolved agent:needs-refinement from request.Result
+        // Arrange: the HTTP path resolved agent:state:needs-refinement from request.Result
         var run = CreateRun("run-needs-refinement", PipelineRunType.Implementation);
         _runService.AddRun(run);
 
@@ -836,23 +836,23 @@ public sealed class RunLifecycleManagerTests
             "FailRunWithLabelAsync must set run.FinalLabel from resolvedFinalLabel before terminal cleanup");
         result.CurrentStep.Should().Be(PipelineStep.Failed);
 
-        // Label swap must use agent:needs-refinement, NOT agent:error
+        // Label swap must use agent:state:needs-refinement, NOT agent:state:error
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.NeedsRefinement, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once,
-            "FailRunWithLabelAsync must swap to agent:needs-refinement when resolvedFinalLabel is provided");
+            "FailRunWithLabelAsync must swap to agent:state:needs-refinement when resolvedFinalLabel is provided");
 
-        // agent:error must NOT be applied
+        // agent:state:error must NOT be applied
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Error,
             It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never,
-            "agent:error must never be applied when resolvedFinalLabel is agent:needs-refinement");
+            "agent:state:error must never be applied when resolvedFinalLabel is agent:state:needs-refinement");
     }
 
     [Fact]
     public async Task FailRunWithLabelAsync_WithNullResolvedLabel_SwapsLabelToError()
     {
-        // Arrange: caller passes null (no override) → falls back to agent:error
+        // Arrange: caller passes null (no override) → falls back to agent:state:error
         var run = CreateRun("run-nulllabel-fail", PipelineRunType.Implementation);
         _runService.AddRun(run);
 
@@ -865,13 +865,13 @@ public sealed class RunLifecycleManagerTests
         // Assert
         result.Should().NotBeNull();
 
-        // Label swap must be agent:error (standard fallback)
+        // Label swap must be agent:state:error (standard fallback)
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Error, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once,
-            "null resolvedFinalLabel must fall back to agent:error");
+            "null resolvedFinalLabel must fall back to agent:state:error");
 
-        // agent:needs-refinement must NOT be applied
+        // agent:state:needs-refinement must NOT be applied
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.NeedsRefinement,
             It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -881,7 +881,7 @@ public sealed class RunLifecycleManagerTests
     public async Task FailRunWithLabelAsync_WithGeneratedResolvedLabel_IgnoresItAndSwapsToAgentError()
     {
         // agent:generated is a provenance label and must not be recorded as the run's FinalLabel
-        // or applied as a status label. The swap result is agent:error either way (the resolver
+        // or applied as a status label. The swap result is agent:state:error either way (the resolver
         // rejects generated), so the assertion on run.FinalLabel is what proves the L104 guard
         // was narrowed from AgentLabels.All to AgentLabels.SwapTargets.
         var run = CreateRun("run-generated-fail", PipelineRunType.Implementation);
@@ -901,7 +901,7 @@ public sealed class RunLifecycleManagerTests
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Error, LabelTargetKind.Issue,
             It.IsAny<CancellationToken>()), Times.Once,
-            "a rejected resolvedFinalLabel must fall back to agent:error");
+            "a rejected resolvedFinalLabel must fall back to agent:state:error");
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Generated,
@@ -1525,7 +1525,7 @@ public sealed class RunLifecycleManagerErrorPathTests
     [Fact]
     public async Task FailRunAsync_WithInvalidFinalLabel_FallsBackToAgentError()
     {
-        // A FinalLabel value not in AgentLabels.All must be treated as unset — falls back to agent:error.
+        // A FinalLabel value not in AgentLabels.All must be treated as unset — falls back to agent:state:error.
         var runId = Guid.NewGuid().ToString();
         var run = CreateRun(runId, PipelineRunType.Implementation);
         run.FinalLabel = "some-unknown-label"; // not in AgentLabels.All
@@ -1533,7 +1533,7 @@ public sealed class RunLifecycleManagerErrorPathTests
 
         await _sut.FailRunAsync(runId, "reason");
 
-        // Must swap to agent:error (fallback), NOT the unknown label
+        // Must swap to agent:state:error (fallback), NOT the unknown label
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Error,
             It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -1827,7 +1827,7 @@ public sealed class RunLifecycleManagerTerminalCleanupCharacterizationTests
     //
     //   b) CancelRunAsync label: verify that CancelRunAsync always swaps to AgentLabels.Cancelled regardless
     //      of run.FinalLabel (CancelRunAsync does not consult FinalLabel — unlike Fail). A test that sets
-    //      run.FinalLabel = "agent:done" and asserts AgentLabels.Cancelled is still used closes this gap.
+    //      run.FinalLabel = "agent:state:done" and asserts AgentLabels.Cancelled is still used closes this gap.
     //
     //   c) CompleteRunAsync consolidation-run path: verify that when
     //      run.IssueProviderConfigId == ConsolidationConstants.ProviderConfigId, TrySwapLabelAsync is

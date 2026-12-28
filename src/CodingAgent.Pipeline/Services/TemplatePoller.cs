@@ -25,7 +25,7 @@ internal sealed class TemplatePoller
     }
 
     /// <summary>
-    /// Polls once per pollable template for issues, PRs, decomposition and triage candidates, and agent:done PRs.
+    /// Polls once per pollable template for issues, PRs, decomposition and triage candidates, and agent:state:done PRs.
     /// </summary>
     internal async Task<(Dictionary<string, List<IssueSummary>> IssueQueues,
                           Dictionary<string, List<PullRequestSummary>> PrQueues,
@@ -105,7 +105,7 @@ internal sealed class TemplatePoller
     }
 
     /// <summary>
-    /// Polls issues, PRs, decomposition candidates, and agent:done PRs for a single template,
+    /// Polls issues, PRs, decomposition candidates, and agent:state:done PRs for a single template,
     /// then updates the success status.
     /// </summary>
     private async Task PollSingleTemplateAsync(
@@ -215,7 +215,7 @@ internal sealed class TemplatePoller
     }
 
     /// <summary>
-    /// Polls the PR queue for agent:done PRs (only when HousekeepingEnabled).
+    /// Polls the PR queue for agent:state:done PRs (only when HousekeepingEnabled).
     /// Used by the housekeeping service (spec 040). Gated on HousekeepingEnabled only —
     /// NOT on ReviewEnabled, as housekeeping is an independent capability.
     /// Wrapped in its own try-catch to not affect issue/PR/decomposition queues on failure.
@@ -235,7 +235,7 @@ internal sealed class TemplatePoller
         {
             if (!_cacheManager.RepoProviders.TryGetValue(template.RepoProviderId, out var repoProvider))
             {
-                _logger.Warning("Template '{TemplateName}': repo provider not found, skipping agent:done PR polling",
+                _logger.Warning("Template '{TemplateName}': repo provider not found, skipping agent:state:done PR polling",
                     template.Name);
                 return;
             }
@@ -255,7 +255,7 @@ internal sealed class TemplatePoller
             // branch whose issue has a terminal label. This matches the safety behaviour of the
             // old FetchAllOpenAgentPrBranchesAsync throw path, which skipped cleanup on failure.
             agentDonePrTruncated[template.Id] = true;
-            _logger.Warning(ex, "Template '{TemplateName}' agent:done PR polling failed: {Error}",
+            _logger.Warning(ex, "Template '{TemplateName}' agent:state:done PR polling failed: {Error}",
                 template.Name, ex.Message);
         }
     }
@@ -263,7 +263,7 @@ internal sealed class TemplatePoller
     /// <summary>
     /// Fetches open agent-created PRs from a repository provider by matching the agent branch prefix.
     /// Uses branch name prefix (<c>feature/auto-</c>) rather than label filtering because the agent
-    /// applies <c>agent:done</c> to the <em>issue</em>, not the PR — PRs have no agent status labels.
+    /// applies <c>agent:state:done</c> to the <em>issue</em>, not the PR — PRs have no agent status labels.
     /// A PR from a fork is never an agent PR: its author chose the branch name. One that carries the
     /// prefix is dropped altogether, because the housekeeping loop splits the list by the prefix alone.
     /// On providers where <see cref="IPullRequestHousekeepingProvider.BranchUpdatePreservesHistory"/> is true,
@@ -275,7 +275,7 @@ internal sealed class TemplatePoller
     private static async Task<(List<PullRequestSummary> Prs, bool WasTruncated)> FetchAgentDonePullRequestsAsync(
         IRepositoryProvider repoProvider, int maxPages, CancellationToken ct)
     {
-        // Fetch all open PRs (no label filter — agent:done is on the issue, not the PR).
+        // Fetch all open PRs (no label filter — agent:state:done is on the issue, not the PR).
         var (all, wasTruncated) = await FetchAllPagesWithTruncationAsync<PullRequestSummary>(
             (page, pageSize, token) =>
                 repoProvider.ListOpenPullRequestsAsync(page, pageSize, null, token),
@@ -464,7 +464,7 @@ internal sealed class TemplatePoller
 
     /// <summary>
     /// Fetches <c>agent:triage</c> issues, oldest first, skipping issues that also carry
-    /// <c>agent:in-progress</c>, <c>agent:triage-review</c>, <c>agent:error</c> or <c>agent:done</c>.
+    /// <c>agent:state:in-progress</c>, <c>agent:state:review</c>, <c>agent:state:error</c> or <c>agent:state:done</c>.
     /// </summary>
     private static async Task<List<IssueSummary>> FetchTriageIssuesAsync(IIssueProvider provider, int maxPages, CancellationToken ct)
     {
@@ -474,7 +474,7 @@ internal sealed class TemplatePoller
 
         result.RemoveAll(issue =>
             issue.Labels.Contains(AgentLabels.InProgress) ||
-            issue.Labels.Contains(AgentLabels.TriageReview) ||
+            issue.Labels.Contains(AgentLabels.Review) ||
             issue.Labels.Contains(AgentLabels.Error) ||
             issue.Labels.Contains(AgentLabels.Done));
 
@@ -699,16 +699,16 @@ internal sealed class TemplatePoller
         // Apply eligibility filters based on the label type:
         if (label == AgentLabels.Epic)
         {
-            // Phase 1: skip if also has agent:epic-review, agent:in-progress, agent:error, or agent:done
+            // Phase 1: skip if also has agent:state:review, agent:state:in-progress, agent:state:error, or agent:state:done
             result.RemoveAll(issue =>
-                issue.Labels.Contains(AgentLabels.EpicReview) ||
+                issue.Labels.Contains(AgentLabels.Review) ||
                 issue.Labels.Contains(AgentLabels.InProgress) ||
                 issue.Labels.Contains(AgentLabels.Error) ||
                 issue.Labels.Contains(AgentLabels.Done));
         }
         else if (label == AgentLabels.EpicApproved)
         {
-            // Phase 2: skip if also has agent:in-progress, agent:error, or agent:done
+            // Phase 2: skip if also has agent:state:in-progress, agent:state:error, or agent:state:done
             result.RemoveAll(issue =>
                 issue.Labels.Contains(AgentLabels.InProgress) ||
                 issue.Labels.Contains(AgentLabels.Error) ||

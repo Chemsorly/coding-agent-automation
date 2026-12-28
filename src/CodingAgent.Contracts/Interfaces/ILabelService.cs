@@ -37,13 +37,4 @@ public interface ILabelService
     /// </summary>
     Task SwapLabelStrictAsync(ProviderConfigId providerConfigId, IssueIdentifier identifier,
         string newLabel, LabelTargetKind targetKind, CancellationToken ct);
-
-    /// <summary>
-    /// Ensures agent status labels exist for the given target kind.
-    /// Routes to IIssueProvider.EnsureAgentLabelsAsync for Issues,
-    /// or IRepositoryProvider.EnsureAgentLabelsForPullRequestsAsync for PRs.
-    /// Idempotent — safe to call multiple times.
-    /// </summary>
-    Task<bool> EnsureAgentLabelsAsync(ProviderConfigId providerConfigId,
-        LabelTargetKind targetKind, CancellationToken ct);
 }

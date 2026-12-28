@@ -237,14 +237,14 @@ public sealed class UiDispatchEndpointTests
     public async Task Dispatch_ARefusal_ReachesThePageAsItsReason()
     {
         await SeedTemplatesAsync();
-        HasIssue("9", AgentLabels.EpicReview);
+        HasIssue("9", AgentLabels.Review);
         _repository.Setup(r => r.GetOpenPullRequestAsync(5, It.IsAny<CancellationToken>())).ReturnsAsync((PullRequestSummary?)null);
         var client = Dispatch(TestUserTokens.Scoped(ProjectT, AccessRole.Operator));
 
         var issue = () => client.DispatchIssueAsync(TemplateT, "9");
         var pr = () => client.DispatchPullRequestAsync(TemplateT, 5);
 
-        (await issue.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("requires human approval");
+        (await issue.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("waits for a person");
         (await pr.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("PR #5 is not open.");
         _factory.Orchestration.VerifyNoOtherCalls();
     }

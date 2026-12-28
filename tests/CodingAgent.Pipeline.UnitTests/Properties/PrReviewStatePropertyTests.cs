@@ -211,12 +211,12 @@ public class PrReviewStatePropertyTests
     // ─── P8: Step Failure Transitions to Failed ─────────────────────────────────
     // For any PR review run where a step throws an unrecoverable exception, the run
     // SHALL transition to Failed state, the FailureReason SHALL be non-null, and the
-    // label SHALL be swapped to agent:error.
+    // label SHALL be swapped to agent:state:error.
     // **Validates: Requirements 4.6, 6.3**
 
     /// <summary>
     /// P8(a): When FailRunAsync is called with any non-empty reason, the run transitions
-    /// to Failed state with a non-null FailureReason and the label is swapped to agent:error.
+    /// to Failed state with a non-null FailureReason and the label is swapped to agent:state:error.
     /// </summary>
     [Property(MaxTest = 20)]
     public async Task P8_StepFailure_TransitionsToFailed_WithNonNullReason(NonEmptyString failureReason)
@@ -272,13 +272,13 @@ public class PrReviewStatePropertyTests
         run.FailureReason.Should().NotBeNull();
         run.FailureReason.Should().Be(reason);
 
-        // Verify: label swapped to agent:error
+        // Verify: label swapped to agent:state:error
         callbacks.Verify(c => c.SwapAgentLabel(
             run.IssueIdentifier,
             AgentLabels.Error,
             It.IsAny<CancellationToken>()), Times.Once);
 
-        // Verify: FinalLabel set to agent:error
+        // Verify: FinalLabel set to agent:state:error
         run.FinalLabel.Should().Be(AgentLabels.Error);
 
         context.Cts.Dispose();

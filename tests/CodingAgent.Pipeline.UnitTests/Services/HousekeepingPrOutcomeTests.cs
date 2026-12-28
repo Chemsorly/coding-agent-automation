@@ -17,7 +17,7 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// <see cref="HousekeepingService"/>.
 ///
 /// Verifies:
-/// 1. Counter fires with correct <c>outcome</c> tag when a PR leaves the <c>agent:done</c> list.
+/// 1. Counter fires with correct <c>outcome</c> tag when a PR leaves the <c>agent:state:done</c> list.
 /// 2. Deduplication: the counter fires at most once per PR across multiple poll cycles.
 /// 3. Histogram fires for <c>merged</c> PRs with a positive seconds value.
 /// 4. Histogram is NOT emitted for <c>closed_unmerged</c> PRs.

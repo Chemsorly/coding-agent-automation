@@ -276,7 +276,7 @@ public sealed class PipelineStepContext
     public async Task FailRunAsync(string reason, CancellationToken ct = default)
     {
         Logger.Information(
-            "Pipeline {RunId} FailRunAsync swapping label to agent:error for issue {IssueIdentifier} (reason={Reason}, step={CurrentStep})",
+            "Pipeline {RunId} FailRunAsync swapping label to agent:state:error for issue {IssueIdentifier} (reason={Reason}, step={CurrentStep})",
             Run.RunId, Run.IssueIdentifier, reason, Run.CurrentStep);
         await RunFailure.FailAsync(new FailPhaseRequest(
             Run, reason, PipelineStep.Failed, Callbacks, ct)

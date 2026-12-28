@@ -242,7 +242,7 @@ public sealed partial class AgentHub
     /// Filters agent-supplied labels for issue creation. Keeps <c>agent:next</c>,
     /// <c>agent:generated</c>, and non-agent labels. Drops all other <c>agent:*</c> labels
     /// (including <c>agent:epic-approved</c>, <c>agent:epic</c>, and status labels such as
-    /// <c>agent:done</c> and <c>agent:in-progress</c>) and logs a warning for each dropped label.
+    /// <c>agent:state:done</c> and <c>agent:state:in-progress</c>) and logs a warning for each dropped label.
     /// </summary>
     private IReadOnlyList<string> FilterLabelsForIssueCreation(IReadOnlyList<string> labels, string jobId)
     {

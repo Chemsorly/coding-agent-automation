@@ -150,7 +150,7 @@ internal sealed class QueueLabelGuard(
         if (labels is null)
             return "The pull request was closed before the run started";
 
-        // agent:in-progress starts too: a provider failure queues the work again before it swaps that label back, and the
+        // agent:state:in-progress starts too: a provider failure queues the work again before it swaps that label back, and the
         // swap is best effort. An issue has one live item at most, so this item is the reason for the label.
         return labels.Contains(label, StringComparer.OrdinalIgnoreCase)
             || labels.Contains(AgentLabels.InProgress, StringComparer.OrdinalIgnoreCase)

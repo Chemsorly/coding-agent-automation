@@ -189,7 +189,7 @@ public sealed class AgentHubCreateIssueLabelFilteringTests
         // TODO: No test currently covers the case where the agent supplies only disallowed agent labels
         // and no agent:next through RequestCreateIssue (as opposed to CreateSubIssuesStep). The hub
         // should forward an empty list without injecting any labels. Consider adding a test case such as:
-        // input [agent:epic-approved, agent:done] → output [] to explicitly cover this boundary.
+        // input [agent:epic-approved, agent:state:done] → output [] to explicitly cover this boundary.
     }
 
     // ── RequestCreateIssueForProvider ─────────────────────────────────────

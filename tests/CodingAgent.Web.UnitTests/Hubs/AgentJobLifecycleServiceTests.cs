@@ -631,7 +631,7 @@ public sealed class AgentJobLifecycleServiceTests
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
-        // FinalLabel = agent:needs-refinement overrides the Failed-step default (agent:error)
+        // FinalLabel = agent:state:needs-refinement overrides the Failed-step default (agent:state:error)
         var payload = MakePayload(PipelineStep.Failed, finalLabel: AgentLabels.NeedsRefinement);
 
         await _sut.HandleJobCompletedAsync(jobId, agent, payload, CancellationToken.None);
@@ -661,7 +661,7 @@ public sealed class AgentJobLifecycleServiceTests
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
-        // FinalLabel = agent:needs-refinement overrides the Cancelled-step default (agent:cancelled)
+        // FinalLabel = agent:state:needs-refinement overrides the Cancelled-step default (agent:state:cancelled)
         var payload = MakePayload(PipelineStep.Cancelled, finalLabel: AgentLabels.NeedsRefinement);
 
         await _sut.HandleJobCompletedAsync(jobId, agent, payload, CancellationToken.None);
@@ -680,7 +680,7 @@ public sealed class AgentJobLifecycleServiceTests
     public async Task HandleJobCompletedAsync_Failed_WithUnknownFinalLabel_FallsBackToAgentError()
     {
         // Characterization test (issue #3261): an unknown FinalLabel must not be used —
-        // the outcome-based fallback (agent:error for Failed) applies.
+        // the outcome-based fallback (agent:state:error for Failed) applies.
         var agent = MakeAgent();
         var jobId = new JobId("job-1");
         var run = MakeRun("job-1");
@@ -788,7 +788,7 @@ public sealed class AgentJobLifecycleServiceTests
         {
             FinalStep = PipelineStep.Completed,
             CompletedAt = DateTimeOffset.UtcNow,
-            FinalLabel = AgentLabels.EpicReview  // override for decomposition
+            FinalLabel = AgentLabels.Review  // override for decomposition
         };
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
@@ -800,7 +800,7 @@ public sealed class AgentJobLifecycleServiceTests
         await _sut.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
         // FinalLabel takes precedence over step-derived AgentLabels.Done
-        _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.EpicReview, It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.Review, It.IsAny<CancellationToken>()), Times.Once);
         _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.Done, It.IsAny<CancellationToken>()), Times.Never);
     }
 

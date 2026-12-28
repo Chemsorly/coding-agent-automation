@@ -2603,7 +2603,7 @@ public class LocalPipelineExecutorTests : IDisposable
 
         var result = await router.ExecuteAsync(job, () => current, batcher, null, CancellationToken.None);
 
-        result.FinalLabel.Should().Be(AgentLabels.TriageReview);
+        result.FinalLabel.Should().Be(AgentLabels.Review);
         oldConnection.Invocations.Should().NotBeEmpty("the run started on the first connection");
         oldConnection.Invocations.Should().OnlyContain(i => i.MethodName == HubMethodNames.ReportStepTransition);
         oldConnection.Invocations.Select(i => (PipelineStep)i.Args[1]!).Should().NotContain(PipelineStep.ReportingRca);
@@ -2618,14 +2618,14 @@ public class LocalPipelineExecutorTests : IDisposable
     /// <para>
     /// <b>Note on FinalLabel:</b> The acceptance criterion states "FinalLabel==AgentLabels.Done
     /// in each case". For DecompositionAnalysis this is not achievable: PostDecompositionPlanStep
-    /// always sets <c>run.FinalLabel = AgentLabels.EpicReview</c> in its success path, which is
+    /// always sets <c>run.FinalLabel = AgentLabels.Review</c> in its success path, which is
     /// evaluated before the CompletedOutcome handler's <c>??=</c> can apply Done. There is no code
     /// path in the current production code where DecompositionAnalysis produces both
     /// FinalStep=Completed and FinalLabel=Done simultaneously — the only paths that bypass
     /// PostDecompositionPlanStep either call FailRunAsync (setting CurrentStep=Failed so the guard
-    /// fails) or throw (producing FailedOutcome). Asserting EpicReview is therefore the correct
+    /// fails) or throw (producing FailedOutcome). Asserting agent:state:review is therefore the correct
     /// assertion for the actual production behavior. The acceptance criterion is incorrect for
-    /// this run type and should be corrected to EpicReview.
+    /// this run type and should be corrected to agent:state:review.
     /// </para>
     /// </summary>
     [Fact]
@@ -2682,10 +2682,10 @@ public class LocalPipelineExecutorTests : IDisposable
             // Assert
             result.FinalStep.Should().Be(PipelineStep.Completed,
                 "CompletedOutcome handler must set run.CurrentStep = Completed for DecompositionAnalysis runs");
-            // PostDecompositionPlanStep always sets FinalLabel = EpicReview before returning;
+            // PostDecompositionPlanStep always sets FinalLabel = agent:state:review before returning;
             // the CompletedOutcome ??= does not override a non-null value.
-            result.FinalLabel.Should().Be(AgentLabels.EpicReview,
-                "PostDecompositionPlanStep explicitly sets FinalLabel = EpicReview; ??= in CompletedOutcome does not override it");
+            result.FinalLabel.Should().Be(AgentLabels.Review,
+                "PostDecompositionPlanStep explicitly sets FinalLabel = agent:state:review; ??= in CompletedOutcome does not override it");
         }
         finally
         {

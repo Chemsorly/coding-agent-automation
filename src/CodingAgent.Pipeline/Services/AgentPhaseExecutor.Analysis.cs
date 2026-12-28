@@ -306,8 +306,8 @@ public partial class AgentPhaseExecutor
     /// Ends a run whose model provider is unavailable (rate limit, overload, rejected credentials, a CLI
     /// that refused its configuration) as an infrastructure failure. A rate limit or overload reaches this
     /// point only after the agent call's own retries (AgentStallMonitor.MaxProviderRetries) are used up.
-    /// The run ends with <c>agent:error</c> like other infrastructure failures, not
-    /// <c>agent:needs-refinement</c>, which would ask the author to rewrite an issue that is not at fault.
+    /// The run ends with <c>agent:state:error</c> like other infrastructure failures, not
+    /// <c>agent:state:needs-refinement</c>, which would ask the author to rewrite an issue that is not at fault.
     /// </summary>
     private async Task FailForUnavailableProviderAsync(AgentPhaseContext context, ProviderUnavailableException ex)
     {
@@ -456,7 +456,7 @@ public partial class AgentPhaseExecutor
         return true;
     }
 
-    /// <summary>Handles the not-ready gate path: posts comments and ends the run with agent:needs-refinement.</summary>
+    /// <summary>Handles the not-ready gate path: posts comments and ends the run with agent:state:needs-refinement.</summary>
     private async Task<bool> HandleNotReadyGateAsync(
         AgentPhaseContext context,
         IReadOnlyList<IssueComment> issueComments,
@@ -475,7 +475,7 @@ public partial class AgentPhaseExecutor
 
         // GateRejected marks the run as stopped by the gate, as on the won't-do path. The run ends
         // Completed: the agent reports Succeeded and the label comes from FinalLabel
-        // (agent:needs-refinement) on every completion path.
+        // (agent:state:needs-refinement) on every completion path.
         run.FailureCategory = FailureReason.GateRejected;
         return await RunFailure.FailAsync(new FailPhaseRequest(
             run,
@@ -620,7 +620,7 @@ public partial class AgentPhaseExecutor
             "## ⚠️ Analysis Gate: Needs Refinement",
             assessment.Reason,
             assessment.BlockingIssues,
-            "*The issue has been labeled `agent:needs-refinement`. Refine the issue description addressing the blocking issues above, then remove the `agent:needs-refinement` label and add `agent:next` to retry. An issue that still carries `agent:needs-refinement` is not picked up.*",
+            "*The issue has been labeled `agent:state:needs-refinement`. Refine the issue description addressing the blocking issues above, then remove the `agent:state:needs-refinement` label and add `agent:next` to retry. An issue that still carries `agent:state:needs-refinement` is not picked up.*",
             CommentMarkers.GateRejection,
             footer);
 
@@ -629,7 +629,7 @@ public partial class AgentPhaseExecutor
             "## 🚫 Analysis Gate: Won't Do",
             assessment.Reason,
             null,
-            "*The agent analyzed the codebase and determined no code changes are needed. The issue has been labeled `agent:wont-do`. If you disagree with this assessment, remove the label and re-apply `agent:next` to retry with a fresh analysis.*",
+            "*The agent analyzed the codebase and determined no code changes are needed. The issue has been labeled `agent:state:wont-do`. If you disagree with this assessment, remove the label and re-apply `agent:next` to retry with a fresh analysis.*",
             CommentMarkers.GateWontDo,
             footer);
 

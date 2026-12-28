@@ -48,7 +48,7 @@ internal sealed class ProjectRepositoryService(
         if (outcome.Stored is null)
             return outcome.Refused!;
         var tracker = parts.Single(p => p.Part == UiRepositoryPart.IssueTracker).Connection;
-        return TypedResults.Ok(new UiAddedRepository(template.Id, request.CreateLabels ? await CreateLabelsAsync(tracker, ct) : null));
+        return TypedResults.Ok(new UiAddedRepository(template.Id, request.CreateLabels ? await CreateLabelsAsync(tracker, template, ct) : null));
     }
 
     private async Task<Outcome> SaveAsync(
@@ -98,13 +98,13 @@ internal sealed class ProjectRepositoryService(
     }
 
     /// <summary>The labels can be created again from the Pipelines tab, so a failure does not undo the repository.</summary>
-    private async Task<string?> CreateLabelsAsync(ProviderConfig tracker, CancellationToken ct)
+    private async Task<string?> CreateLabelsAsync(ProviderConfig tracker, PipelineJobTemplate template, CancellationToken ct)
     {
         var reason = "the tracker did not accept all of them.";
         try
         {
             await using var provider = providers.CreateIssueProvider(tracker);
-            if (await provider.EnsureAgentLabelsAsync(ct))
+            if (await provider.EnsureAgentLabelsAsync(AgentLabelNeeds.ForTracker(tracker.Id, [template], []), ct))
                 return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

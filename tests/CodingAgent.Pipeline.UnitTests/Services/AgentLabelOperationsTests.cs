@@ -95,7 +95,7 @@ public class AgentLabelOperationsTests
     [Fact]
     public async Task SwapAsync_GeneratedIssue_KeepsGeneratedLabel()
     {
-        // AC (issue #3157): Swapping a generated issue to agent:in-progress must NOT remove
+        // AC (issue #3157): Swapping a generated issue to agent:state:in-progress must NOT remove
         // agent:generated. The provenance label must survive all status swaps.
         // TODO: [WARNING] currentLabels only contains agent:generated and agent:next, so the
         // inner loop only attempts removal for agent:next. The assertion verifies that agent:next
@@ -215,7 +215,7 @@ public class AgentLabelOperationsTests
             (label, ct) =>
             {
                 attempted.Add(label);
-                // Throw on every attempt for agent:error (second distinct label in the loop
+                // Throw on every attempt for agent:state:error (second distinct label in the loop
                 // when newLabel=InProgress) so all 3 retries exhaust before the loop continues.
                 if (label == AgentLabels.Error) throw new InvalidOperationException("transient error");
                 return Task.CompletedTask;

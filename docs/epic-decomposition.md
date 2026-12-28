@@ -6,7 +6,7 @@ The pipeline can decompose high-level epics into implementation-ready sub-issues
 
 1. **Label an epic** — Add the `agent:epic` label to a GitHub issue describing a high-level feature or goal
 2. **Phase 1 (Analysis)** — The pipeline picks up the epic, explores the codebase, and posts a decomposition plan as a comment on the epic
-3. **Review the plan** — The epic transitions to `agent:epic-review`. Review the proposed sub-issues on GitHub
+3. **Review the plan** — The epic transitions to `agent:state:review`. Review the proposed sub-issues on GitHub
 4. **Approve or reject** — To approve, swap the label to `agent:epic-approved`. To request changes, post a comment with feedback and swap back to `agent:epic`
 5. **Phase 2 (Creation)** — After approval, the pipeline creates implementation-ready sub-issues with dependencies resolved. Each sub-issue is also linked to the epic (best-effort): as a native sub-issue on GitHub, as a linked issue on GitLab.
 
@@ -15,11 +15,11 @@ The pipeline can decompose high-level epics into implementation-ready sub-issues
 ```
 Label epic with agent:epic → Phase 1: Clone → Brain sync → Download open issues
   → Agent explores codebase → Adversarial review → Post plan comment
-  → Label: agent:epic-review (awaiting human approval)
+  → Label: agent:state:review (awaiting human approval)
 
 Approve: swap to agent:epic-approved → Phase 2: Clone → Brain sync → Download open issues
   → Agent generates sub-issue JSON → Parse & validate → Create issues sequentially
-  → Post summary comment → Label: agent:done
+  → Post summary comment → Label: agent:state:done
 ```
 
 > **Agent:** Both phases (the `DecompositionAnalysis` and the `Decomposition` run) run on the Decomposition route of the template they run with: its repository's Decomposition row, else the global Decomposition row, else the default route (see [Agent Routing](agent-routing.md)). Each phase is routed when it is queued, so a routing change between the phases applies to phase 2.
@@ -60,25 +60,25 @@ The parts come from the links in the tracker: native sub-issues on GitHub; on Gi
 
 | Current Label | Trigger | Next Label |
 |---------------|---------|------------|
-| `agent:epic` | Phase 1 dispatched | `agent:in-progress` |
-| `agent:in-progress` | Phase 1 success | `agent:epic-review` |
-| `agent:in-progress` | Phase 1/2 failure | `agent:error` |
-| `agent:in-progress` | User cancels the run | `agent:cancelled` |
-| `agent:in-progress` | Phase 1 ended by a paused credential (no same-image fallback) | `agent:epic` (queued again) |
-| `agent:in-progress` | Phase 2 ended by a paused credential (no same-image fallback) | `agent:epic-approved` (queued again) |
-| `agent:epic-review` | User approves | `agent:epic-approved` |
-| `agent:epic-review` | User requests re-analysis | `agent:epic` |
-| `agent:epic-approved` | Phase 2 dispatched | `agent:in-progress` |
-| `agent:in-progress` | Phase 2 success | `agent:done` |
-| `agent:error` | User retries Phase 1 | `agent:epic` |
-| `agent:error` | User retries Phase 2 | `agent:epic-approved` |
+| `agent:epic` | Phase 1 dispatched | `agent:state:in-progress` |
+| `agent:state:in-progress` | Phase 1 success | `agent:state:review` |
+| `agent:state:in-progress` | Phase 1/2 failure | `agent:state:error` |
+| `agent:state:in-progress` | User cancels the run | `agent:state:cancelled` |
+| `agent:state:in-progress` | Phase 1 ended by a paused credential (no same-image fallback) | `agent:epic` (queued again) |
+| `agent:state:in-progress` | Phase 2 ended by a paused credential (no same-image fallback) | `agent:epic-approved` (queued again) |
+| `agent:state:review` | User approves | `agent:epic-approved` |
+| `agent:state:review` | User requests re-analysis | `agent:epic` |
+| `agent:epic-approved` | Phase 2 dispatched | `agent:state:in-progress` |
+| `agent:state:in-progress` | Phase 2 success | `agent:state:done` |
+| `agent:state:error` | User retries Phase 1 | `agent:epic` |
+| `agent:state:error` | User retries Phase 2 | `agent:epic-approved` |
 
 ## Approval Process
 
 After Phase 1 posts the decomposition plan:
 
-- **Approve**: Remove `agent:epic-review`, add `agent:epic-approved` → Phase 2 runs automatically
-- **Request changes**: Post a comment on the epic with feedback, then remove `agent:epic-review` and add `agent:epic` → Phase 1 re-runs with your feedback as context. Only comments by [verified authors](github-issue-workflows.md#verified-authors) count as feedback. Other comments are in the context file under "Unverified input".
+- **Approve**: Remove `agent:state:review`, add `agent:epic-approved` → Phase 2 runs automatically
+- **Request changes**: Post a comment on the epic with feedback, then remove `agent:state:review` and add `agent:epic` → Phase 1 re-runs with your feedback as context. Only comments by [verified authors](github-issue-workflows.md#verified-authors) count as feedback. Other comments are in the context file under "Unverified input".
 - **The plan comment is updated** (not duplicated) on re-runs, identified by the `<!-- agent:decomposition-plan -->` marker. The marker counts only on a comment by a verified author (see [Verified authors](github-issue-workflows.md#verified-authors))
 
 An epic written by someone outside the repository can be decomposed, since a maintainer's label accepts it. Its text is marked in the agent's context. The sub-issues it creates are written by the pipeline, so they count as verified: review the plan before approving it, and the sub-issues before queueing them.

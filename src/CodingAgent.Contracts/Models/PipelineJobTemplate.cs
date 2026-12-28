@@ -61,7 +61,7 @@ public sealed record PipelineJobTemplate
 
     /// <summary>
     /// When true, the poll cycle automatically triggers server-side branch updates on
-    /// agent:done PRs that are behind the base branch. Default: false.
+    /// agent:state:done PRs that are behind the base branch. Default: false.
     /// Does not carry [ProjectOverridable] — this is tied to a specific repo provider
     /// on the template; project-level override has no meaningful semantics here.
     /// </summary>

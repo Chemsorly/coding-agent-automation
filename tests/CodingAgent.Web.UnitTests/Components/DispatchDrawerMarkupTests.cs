@@ -226,8 +226,8 @@ public class DispatchDrawerMarkupTests : BunitContext
     [Theory]
     [InlineData(AgentLabels.Cancelled, "Cancelled")]
     [InlineData(AgentLabels.WontDo, "Won't do")]
-    [InlineData("Agent:Cancelled", "Cancelled")]
-    [InlineData("Agent:Wont-Do", "Won't do")]
+    [InlineData("Agent:State:Cancelled", "Cancelled")]
+    [InlineData("Agent:State:Wont-Do", "Won't do")]
     public void IssueDispatchDrawer_CancelledAndWontDoIssues_ShowDifferentBadges(string label, string expected)
     {
         var issue = new IssueSummary { Identifier = "1", Title = "Issue 1", Labels = [label], Description = "" };
@@ -250,9 +250,11 @@ public class DispatchDrawerMarkupTests : BunitContext
     }
 
     [Theory]
-    [InlineData(AgentLabels.EpicCheck)]
-    [InlineData("Agent:Epic-Check")]
-    public void IssueDispatchDrawer_EpicCheckIssue_IsShownAsEpic_NotAsReady(string label)
+    [InlineData(AgentLabels.EpicCheck, "Epic", "background: var(--bg-hover); color: var(--text-muted);")]
+    [InlineData("Agent:Epic-Check", "Epic", "background: var(--bg-hover); color: var(--text-muted);")]
+    [InlineData(AgentLabels.Triage, "Triage", "background: var(--bg-hover); color: var(--text-muted);")]
+    [InlineData(AgentLabels.Review, "Waiting for review", "background: var(--warning-bg); color: var(--warning);")]
+    public void IssueDispatchDrawer_IssueQueuedForOtherWork_IsNotShownAsReady(string label, string expected, string style)
     {
         var issue = new IssueSummary { Identifier = "1", Title = "Issue 1", Labels = [label], Description = "" };
         var readiness = new DependencyCheckResult { IsReady = true, BlockedBy = [], TotalDependencies = 0 };
@@ -270,8 +272,8 @@ public class DispatchDrawerMarkupTests : BunitContext
             .Add(c => c.Readiness, new Dictionary<string, DependencyCheckResult> { ["1"] = readiness }));
 
         var badge = cut.Find("[data-testid='issue-row-1'] .drawer-issue-header .badge-default");
-        Assert.Equal("Epic", badge.TextContent.Trim());
-        Assert.Equal("background: var(--bg-hover); color: var(--text-muted);", badge.GetAttribute("style"));
+        Assert.Equal(expected, badge.TextContent.Trim());
+        Assert.Equal(style, badge.GetAttribute("style"));
     }
 
     [Fact]

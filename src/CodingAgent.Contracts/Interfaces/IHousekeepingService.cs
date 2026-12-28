@@ -3,7 +3,7 @@ using CodingAgent.Pipeline.Models;
 namespace CodingAgent.Pipeline.Interfaces;
 
 /// <summary>
-/// Evaluates agent:done PRs, evicts resolved in-flight entries, triggers server-side branch
+/// Evaluates agent:state:done PRs, evicts resolved in-flight entries, triggers server-side branch
 /// updates for PRs that are behind base, and swaps conflicted PRs' linked issues to
 /// <c>agent:next</c> for rework dispatch.
 /// </summary>
@@ -26,7 +26,7 @@ public interface IHousekeepingService
     /// has elapsed, also deletes stale agent branches with no open PR and an inactive issue.
     /// </summary>
     /// <param name="request">
-    /// The repository and issue providers, the agent:done PR list, and the concurrency, cooldown
+    /// The repository and issue providers, the agent:state:done PR list, and the concurrency, cooldown
     /// and branch-cleanup settings for this pass.
     /// </param>
     /// <param name="ct">Cancellation token for the mergeability checks. The update HTTP calls

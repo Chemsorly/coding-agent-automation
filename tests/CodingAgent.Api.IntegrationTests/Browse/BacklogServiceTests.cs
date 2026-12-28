@@ -835,50 +835,50 @@ public class BacklogServiceTests
     [Fact]
     public async Task GetBacklogAsync_IssueWithInProgressLabel_IsNotReady()
     {
-        var (sut, _) = BuildServiceWithLabelledIssue(["agent:in-progress"]);
+        var (sut, _) = BuildServiceWithLabelledIssue(["agent:state:in-progress"]);
         var result = await sut.GetBacklogAsync(null, CancellationToken.None);
         Assert.Single(result.Issues);
-        Assert.False(result.Issues[0].IsReady, "agent:in-progress must suppress IsReady");
+        Assert.False(result.Issues[0].IsReady, "agent:state:in-progress must suppress IsReady");
     }
 
     [Fact]
     public async Task GetBacklogAsync_IssueWithDoneLabel_IsNotReady()
     {
-        var (sut, _) = BuildServiceWithLabelledIssue(["agent:done"]);
+        var (sut, _) = BuildServiceWithLabelledIssue(["agent:state:done"]);
         var result = await sut.GetBacklogAsync(null, CancellationToken.None);
-        Assert.False(result.Issues[0].IsReady, "agent:done must suppress IsReady");
+        Assert.False(result.Issues[0].IsReady, "agent:state:done must suppress IsReady");
     }
 
     [Fact]
     public async Task GetBacklogAsync_IssueWithErrorLabel_IsNotReady()
     {
-        var (sut, _) = BuildServiceWithLabelledIssue(["agent:error"]);
+        var (sut, _) = BuildServiceWithLabelledIssue(["agent:state:error"]);
         var result = await sut.GetBacklogAsync(null, CancellationToken.None);
-        Assert.False(result.Issues[0].IsReady, "agent:error must suppress IsReady");
+        Assert.False(result.Issues[0].IsReady, "agent:state:error must suppress IsReady");
     }
 
     [Fact]
     public async Task GetBacklogAsync_IssueWithWontDoLabel_IsNotReady()
     {
-        var (sut, _) = BuildServiceWithLabelledIssue(["agent:wont-do"]);
+        var (sut, _) = BuildServiceWithLabelledIssue(["agent:state:wont-do"]);
         var result = await sut.GetBacklogAsync(null, CancellationToken.None);
-        Assert.False(result.Issues[0].IsReady, "agent:wont-do must suppress IsReady");
+        Assert.False(result.Issues[0].IsReady, "agent:state:wont-do must suppress IsReady");
     }
 
     [Fact]
     public async Task GetBacklogAsync_IssueWithCancelledLabel_IsNotReady()
     {
-        var (sut, _) = BuildServiceWithLabelledIssue(["agent:cancelled"]);
+        var (sut, _) = BuildServiceWithLabelledIssue(["agent:state:cancelled"]);
         var result = await sut.GetBacklogAsync(null, CancellationToken.None);
-        Assert.False(result.Issues[0].IsReady, "agent:cancelled must suppress IsReady");
+        Assert.False(result.Issues[0].IsReady, "agent:state:cancelled must suppress IsReady");
     }
 
     [Fact]
     public async Task GetBacklogAsync_IssueWithNeedsRefinementLabel_IsNotReady()
     {
-        var (sut, _) = BuildServiceWithLabelledIssue(["agent:needs-refinement"]);
+        var (sut, _) = BuildServiceWithLabelledIssue(["agent:state:needs-refinement"]);
         var result = await sut.GetBacklogAsync(null, CancellationToken.None);
-        Assert.False(result.Issues[0].IsReady, "agent:needs-refinement must suppress IsReady");
+        Assert.False(result.Issues[0].IsReady, "agent:state:needs-refinement must suppress IsReady");
     }
 
     [Fact]
@@ -903,6 +903,17 @@ public class BacklogServiceTests
         var (sut, _) = BuildServiceWithLabelledIssue(["agent:epic"]);
         var result = await sut.GetBacklogAsync(null, CancellationToken.None);
         Assert.False(result.Issues[0].IsReady, "agent:epic must suppress IsReady");
+    }
+
+    // Started from the Work page, the raw problem report would be implemented.
+    [Theory]
+    [InlineData("agent:triage")]
+    [InlineData("agent:state:review")]
+    public async Task GetBacklogAsync_IssueInTriage_IsNotReady(string label)
+    {
+        var (sut, _) = BuildServiceWithLabelledIssue([label]);
+        var result = await sut.GetBacklogAsync(null, CancellationToken.None);
+        Assert.False(result.Issues[0].IsReady, $"{label} must suppress IsReady");
     }
 
     [Fact]
@@ -944,15 +955,15 @@ public class BacklogServiceTests
         //   a contract test that calls GetBacklogAsync and asserts IsReady=false for each label.
         // Verify the set contains all required labels from the acceptance criteria
         var notReady = BacklogService.NotReadyLabels;
-        Assert.Contains("agent:in-progress", notReady);
-        Assert.Contains("agent:done", notReady);
-        Assert.Contains("agent:error", notReady);
-        Assert.Contains("agent:wont-do", notReady);
+        Assert.Contains("agent:state:in-progress", notReady);
+        Assert.Contains("agent:state:done", notReady);
+        Assert.Contains("agent:state:error", notReady);
+        Assert.Contains("agent:state:wont-do", notReady);
         Assert.Contains("backlog", notReady);
         Assert.Contains("agent:next", notReady);
         Assert.Contains("agent:epic", notReady);
         Assert.Contains("agent:epic-approved", notReady);
-        Assert.Contains("agent:epic-review", notReady);
+        Assert.Contains("agent:state:review", notReady);
         Assert.Contains("agent:epic-check", notReady);
     }
 }

@@ -9,9 +9,9 @@ namespace CodingAgent.Api.Triage;
 
 /// <summary>
 /// What a tracker triage's issue gets when people act on the triage in the app: the feedback comment and
-/// <c>agent:triage</c> for a re-run, a summary comment and <c>agent:done</c> after issues were created, a short
-/// comment and <c>agent:wont-do</c> when it is dismissed. An epic check gets <c>agent:epic-check</c> for a re-run and
-/// <c>agent:done</c> when it is dismissed. Values people or agents wrote are masked with the project's secrets
+/// <c>agent:triage</c> for a re-run, a summary comment and <c>agent:state:done</c> after issues were created, a short
+/// comment and <c>agent:state:wont-do</c> when it is dismissed. An epic check gets <c>agent:epic-check</c> for a re-run and
+/// <c>agent:state:done</c> when it is dismissed. Values people or agents wrote are masked with the project's secrets
 /// (<see cref="TriageSecrets"/>), then sanitized. Nothing is written once the tracker left the triage's project
 /// (spec 062): it may be another team's by now.
 /// </summary>
@@ -67,7 +67,7 @@ public class TriageTrackerOperations
         await _labels.SwapLabelStrictAsync(triage.IssueProviderConfigId!, triage.IssueIdentifier!, label, LabelTargetKind.Issue, ct);
     }
 
-    /// <summary>Lists the created issues on the triaged issue and ends its triage with <c>agent:done</c>.</summary>
+    /// <summary>Lists the created issues on the triaged issue and ends its triage with <c>agent:state:done</c>.</summary>
     public virtual async Task ReportCreatedAsync(TriageRecord triage, IReadOnlyList<TriageCreatedIssue> created, CancellationToken ct)
     {
         if (!await MayWriteAsync(triage, ct))
@@ -85,8 +85,8 @@ public class TriageTrackerOperations
     }
 
     /// <summary>
-    /// Notes on the triaged issue that the triage was dismissed, and sets <c>agent:wont-do</c>. A dismissed epic check
-    /// sets <c>agent:done</c>: the parts are built, and the person decided that the gaps do not matter.
+    /// Notes on the triaged issue that the triage was dismissed, and sets <c>agent:state:wont-do</c>. A dismissed epic check
+    /// sets <c>agent:state:done</c>: the parts are built, and the person decided that the gaps do not matter.
     /// </summary>
     public virtual async Task ReportDismissedAsync(TriageRecord triage, CancellationToken ct)
     {

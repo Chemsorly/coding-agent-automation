@@ -1115,9 +1115,9 @@ public class HousekeepingServiceTests
             "HousekeepingService must delegate conflict-rework to IIssueReworkService");
     }
 
-    // ── Branch with agent:epic-review issue → not deleted ────────────────────
+    // ── Branch with agent:state:review issue → not deleted ────────────────────
     // NOTE: This test now verifies delegation to StaleBranchCleaner (not the inline cleanup logic).
-    // The actual epic-review label protection is tested in StaleBranchCleanerTests.
+    // The actual agent:state:review label protection is tested in StaleBranchCleanerTests.
 
     [Fact]
     public async Task ExecuteAsync_BranchWithEpicReviewIssue_NotDeleted()
@@ -1301,7 +1301,7 @@ public class HousekeepingServiceTests
     }
 
     // ── Conflicted label-permutation tests → moved to IssueReworkServiceTests ─────────────
-    // Tests for epic-review, wont-do, cancelled, needs-refinement, error, agent:done label
+    // Tests for review, wont-do, cancelled, needs-refinement, error, agent:state:done label
     // permutations live in IssueReworkServiceTests.cs. The delegation itself is verified in
     // ExecuteAsync_ConflictedPr_DelegatesToIssueReworkService (above).
 
@@ -1633,7 +1633,7 @@ public class HousekeepingServiceTests
             "UtcNow must be called exactly once per ExecuteAsync tick — not once per loop iteration");
     }
 
-    // ── TriggerConflictReworkAsync — agent:error as valid rework target ───────
+    // ── TriggerConflictReworkAsync — agent:state:error as valid rework target ───────
     // This test is now covered by IssueReworkServiceTests.TriggerConflictReworkAsync_ConflictedPr_AgentErrorIssue_SwapsToNext.
     // The delegation from HousekeepingService is tested in ExecuteAsync_ConflictedPr_DelegatesToIssueReworkService.
 

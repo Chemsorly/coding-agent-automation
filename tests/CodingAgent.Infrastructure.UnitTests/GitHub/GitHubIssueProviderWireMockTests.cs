@@ -558,8 +558,8 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
     {
         StubGet(IssuesPath, new[]
         {
-            BuildIssueJson(10, "Closed One", "b", ["agent:generated", "agent:done"]),
-            BuildIssueJson(11, "Closed Two", "b", ["agent:generated", "agent:wont-do"])
+            BuildIssueJson(10, "Closed One", "b", ["agent:generated", "agent:state:done"]),
+            BuildIssueJson(11, "Closed Two", "b", ["agent:generated", "agent:state:wont-do"])
         });
 
         await using var provider = CreateProvider();
@@ -567,7 +567,7 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
 
         result.Items.Should().HaveCount(2);
         result.Items[0].Identifier.Should().Be("10");
-        result.Items[0].Labels.Should().Contain("agent:done");
+        result.Items[0].Labels.Should().Contain("agent:state:done");
         result.Items[1].Identifier.Should().Be("11");
         result.Page.Should().Be(1);
         result.PageSize.Should().Be(25);

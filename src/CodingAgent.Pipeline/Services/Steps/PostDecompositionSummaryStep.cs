@@ -7,7 +7,7 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Posts a summary comment on the epic issue listing created and failed sub-issues,
-/// then swaps the label to <c>agent:done</c> (partial/full success) or <c>agent:error</c>
+/// then swaps the label to <c>agent:state:done</c> (partial/full success) or <c>agent:state:error</c>
 /// (all creations failed or zero sub-issues attempted).
 /// 
 /// Summary post failure is non-fatal: the step logs the error and proceeds with the label swap.

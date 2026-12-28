@@ -32,7 +32,7 @@ internal sealed class ManualDispatchService(
 
     /// <summary>
     /// Dispatches an issue of the template's tracker for implementation. An issue with open dependencies,
-    /// or one awaiting epic review, is refused.
+    /// or one whose plan or triage waits for a person, is refused.
     /// </summary>
     public async Task<string> DispatchIssueAsync(BrowseTemplate target, string issueIdentifier, CancellationToken ct)
     {
@@ -57,14 +57,12 @@ internal sealed class ManualDispatchService(
             throw new DispatchRefusedException($"Cannot dispatch — issue is blocked by open dependencies: {string.Join(", ", blockedBy)}");
         }
 
-        // EpicReview is a terminal state in the epic decomposition workflow. Unlike other terminal
-        // labels (agent:done, agent:cancelled, etc.) which represent completed or aborted
-        // implementation runs and can be force-requeued via manual dispatch, agent:epic-review marks
-        // an issue that is awaiting human approval of the epic plan. Re-dispatching it as an
-        // implementation job would bypass the approval gate entirely. Reject early so the UI shows
-        // a clean error rather than a confusing 409 from the database unique-index constraint.
-        if (issue.Labels.Any(l => StringComparer.OrdinalIgnoreCase.Equals(l, AgentLabels.EpicReview)))
-            throw new DispatchRefusedException($"Cannot dispatch — issue is in state '{AgentLabels.EpicReview}' which requires human approval before it can proceed. Use the epic approval workflow instead.");
+        // agent:state:review is where an epic's plan or a triage waits for a person. Unlike other terminal
+        // labels (agent:state:done, agent:state:cancelled, etc.) which represent completed or aborted
+        // implementation runs and can be force-requeued via manual dispatch, it has a result nobody has
+        // decided on yet: an implementation job would skip that decision.
+        if (issue.Labels.Any(l => StringComparer.OrdinalIgnoreCase.Equals(l, AgentLabels.Review)))
+            throw new DispatchRefusedException($"Cannot dispatch — issue is in state '{AgentLabels.Review}' which waits for a person: approve the epic's plan with '{AgentLabels.EpicApproved}', or review the triage on the Triage page. To implement the issue as it is, replace the label with '{AgentLabels.Next}'.");
 
         await ClearBlockingLabelAsync(tracker, issue, ct);
 

@@ -101,15 +101,15 @@ public sealed class EpicDispatchDrawerTests : E2ETestBase
         Assert.Equal("501", assignment.IssueIdentifier);
         Assert.Equal(PipelineRunType.DecompositionAnalysis, assignment.RunType);
 
-        // Assert: label goes to agent:in-progress
+        // Assert: label goes to agent:state:in-progress
         await WaitUntilAsync(() =>
             Fixture.IssueProvider.LabelChanges.Any(c =>
-                c.Identifier == "501" && c.Added && c.Label == "agent:in-progress"));
+                c.Identifier == "501" && c.Added && c.Label == "agent:state:in-progress"));
         var labelAdds = Fixture.IssueProvider.LabelChanges
             .Where(c => c.Identifier == "501" && c.Added)
             .Select(c => c.Label)
             .ToList();
-        Assert.Contains("agent:in-progress", labelAdds);
+        Assert.Contains("agent:state:in-progress", labelAdds);
     }
 
     // ── Scenario 2: Manual Phase 2 browser dispatch ───────────────────────────
@@ -182,15 +182,15 @@ public sealed class EpicDispatchDrawerTests : E2ETestBase
         Assert.Equal("502", assignment.IssueIdentifier);
         Assert.Equal(PipelineRunType.Decomposition, assignment.RunType);
 
-        // Assert: label goes to agent:in-progress
+        // Assert: label goes to agent:state:in-progress
         await WaitUntilAsync(() =>
             Fixture.IssueProvider.LabelChanges.Any(c =>
-                c.Identifier == "502" && c.Added && c.Label == "agent:in-progress"));
+                c.Identifier == "502" && c.Added && c.Label == "agent:state:in-progress"));
         var labelAdds = Fixture.IssueProvider.LabelChanges
             .Where(c => c.Identifier == "502" && c.Added)
             .Select(c => c.Label)
             .ToList();
-        Assert.Contains("agent:in-progress", labelAdds);
+        Assert.Contains("agent:state:in-progress", labelAdds);
     }
 
     // ── Scenario 3: Non-epics not listed ──────────────────────────────────────
@@ -315,12 +315,12 @@ public sealed class EpicDispatchDrawerTests : E2ETestBase
             var jobCountAfterFirstDispatch = fakeAgent.ReceivedJobIds.Count;
 
             // Wait for the gate to be exercised: poll until the second epic's label changes
-            // have NOT progressed to agent:in-progress (meaning the gate blocked it), or until
+            // have NOT progressed to agent:state:in-progress (meaning the gate blocked it), or until
             // we have evidence that at least one poll cycle fired after the first dispatch.
             // We assert the count stays at 1 by waiting for label changes on the second epic
             // to remain absent across multiple poll windows.
             //
-            // Strategy: wait until the first epic's agent:in-progress label is recorded (proves
+            // Strategy: wait until the first epic's agent:state:in-progress label is recorded (proves
             // the loop processed the first dispatch), then wait one more poll interval to give
             // the loop a chance to attempt—and be blocked from—dispatching the second epic.
             // The negative assertion (no second dispatch) follows immediately.
@@ -335,7 +335,7 @@ public sealed class EpicDispatchDrawerTests : E2ETestBase
             // processed the first dispatch and is now positioned to attempt the second.
             await WaitUntilAsync(() =>
                 Fixture.IssueProvider.LabelChanges.Any(c =>
-                    c.Identifier == firstId && c.Added && c.Label == "agent:in-progress"),
+                    c.Identifier == firstId && c.Added && c.Label == "agent:state:in-progress"),
                 timeout: TimeSpan.FromSeconds(20));
 
             // Allow two more poll intervals (2 s) for the loop to attempt — and be blocked
@@ -345,7 +345,7 @@ public sealed class EpicDispatchDrawerTests : E2ETestBase
 
             // The gate must have blocked the second epic. No in-progress label should exist for it.
             var secondEpicInProgress = Fixture.IssueProvider.LabelChanges.Any(c =>
-                c.Identifier == secondId && c.Added && c.Label == "agent:in-progress");
+                c.Identifier == secondId && c.Added && c.Label == "agent:state:in-progress");
             Assert.False(secondEpicInProgress,
                 $"Gate broken: epic {secondId} was dispatched while epic {firstId} was still in-flight.");
 
@@ -362,7 +362,7 @@ public sealed class EpicDispatchDrawerTests : E2ETestBase
             await fakeAgent.ReportCompletionAsync(firstAssignment.JobId, new JobCompletionPayload
             {
                 FinalStep = PipelineStep.Completed,
-                FinalLabel = "agent:epic-review",
+                FinalLabel = "agent:state:review",
                 CompletedAt = DateTimeOffset.UtcNow
             });
 

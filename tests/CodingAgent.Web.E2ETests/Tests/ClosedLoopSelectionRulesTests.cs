@@ -25,8 +25,8 @@ public sealed class ClosedLoopSelectionRulesTests : HeadlessE2ETestBase
     // ── Static label arrays (CA1861: avoid constant array arguments) ──────────
 
     private static readonly string[] AgentNextLabel = ["agent:next"];
-    private static readonly string[] AgentNextAndErrorLabels = ["agent:next", "agent:error"];
-    private static readonly string[] AgentNextAndNeedsRefinementLabels = ["agent:next", "agent:needs-refinement"];
+    private static readonly string[] AgentNextAndErrorLabels = ["agent:next", "agent:state:error"];
+    private static readonly string[] AgentNextAndNeedsRefinementLabels = ["agent:next", "agent:state:needs-refinement"];
     private static readonly string[] AgentEpicApprovedLabel = ["agent:epic-approved"];
     private static readonly string[] E2EMatchLabels = ["e2e"];
 
@@ -72,7 +72,7 @@ public sealed class ClosedLoopSelectionRulesTests : HeadlessE2ETestBase
     // ── Scenario 1: Skip Labels ────────────────────────────────────────────────
 
     /// <summary>
-    /// Issues with agent:error or agent:needs-refinement alongside agent:next are skipped.
+    /// Issues with agent:state:error or agent:state:needs-refinement alongside agent:next are skipped.
     /// Only the clean issue (agent:next only) is dispatched.
     /// </summary>
     [Fact]
@@ -405,7 +405,7 @@ public sealed class ClosedLoopSelectionRulesTests : HeadlessE2ETestBase
         await SaveDefaultAgentProfileAsync();
         // Use a 60s poll interval (matching TypePriority_Budget2) to close the cycle-2 window.
         // The PR-as-issue "43" is seeded with Labels=Array.Empty and is never mutated to
-        // agent:in-progress during dispatch, so it remains eligible for re-polling. Without the
+        // agent:state:in-progress during dispatch, so it remains eligible for re-polling. Without the
         // long interval, a second cycle can begin ~1s after cycle 1 finishes (default 1s interval),
         // and a cycle-2 re-dispatch (or a 409 that still increments ClaimedWorkItemIds) causes
         // Assert.Equal(3, claimedIds.Count) to fail spuriously under CI load.

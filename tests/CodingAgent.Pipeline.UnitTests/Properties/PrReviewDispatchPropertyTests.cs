@@ -172,7 +172,7 @@ public class PrReviewDispatchPropertyTests
     // For any set of PRs with random combinations of labels, draft status, and processing
     // state, the dispatch eligibility filter SHALL include only PRs that: (a) have the
     // `agent:next` label, (b) are not drafts, (c) are not already being processed or queued,
-    // and (d) do not carry `agent:error`, `agent:in-progress`, `agent:done`, or `agent:cancelled` labels.
+    // and (d) do not carry `agent:state:error`, `agent:state:in-progress`, `agent:state:done`, or `agent:state:cancelled` labels.
     // **Validates: Requirements 2.3, 2.4, 6.5**
 
     [Property(MaxTest = 20)]

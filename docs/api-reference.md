@@ -647,11 +647,11 @@ Re-dispatch needs the `operator` role on the run's stored project, with the same
 
 | Path | Does |
 |---|---|
-| `POST /api/ui/runs/{runId}/redispatch` | Queues a new implementation run for the issue of a failed, cancelled or conflicted implementation run, with the run's providers and project. Returns `200` with the message to show, as a JSON string. The message says why the run waits when its route cannot run now, as for a [manual dispatch](#manual-dispatch-operator). Any other run, or an issue that already has queued or running work, is refused with `409` and the reason. Blocking labels such as `agent:error` are not cleared. |
+| `POST /api/ui/runs/{runId}/redispatch` | Queues a new implementation run for the issue of a failed, cancelled or conflicted implementation run, with the run's providers and project. Returns `200` with the message to show, as a JSON string. The message says why the run waits when its route cannot run now, as for a [manual dispatch](#manual-dispatch-operator). Any other run, or an issue that already has queued or running work, is refused with `409` and the reason. Blocking labels such as `agent:state:error` are not cleared. |
 
 ### Backlog (any role)
 
-`GET /api/ui/backlog?projectId=` returns the open issues of the enabled templates' issue providers, as `{ issues, isTruncated }`. Each issue names its tracker (`issueProviderConfigId`) and says whether it is ready to dispatch. It is not ready when it has open dependencies (`blockedBy`, `blockedByUrls`) or carries a lifecycle label such as `agent:in-progress` or `backlog`. The API calls the providers with the stored credentials. `isTruncated` is set when a provider had more than 200 open issues. The `projectId` rule is the same as for the lists above.
+`GET /api/ui/backlog?projectId=` returns the open issues of the enabled templates' issue providers, as `{ issues, isTruncated }`. Each issue names its tracker (`issueProviderConfigId`) and says whether it is ready to dispatch. It is not ready when it has open dependencies (`blockedBy`, `blockedByUrls`) or carries a label such as `agent:state:in-progress`, `agent:triage` or `backlog`. The API calls the providers with the stored credentials. `isTruncated` is set when a provider had more than 200 open issues. The `projectId` rule is the same as for the lists above.
 
 ### Template browse (any role)
 
@@ -675,7 +675,7 @@ The answer is `200` with the message to show, as a JSON string. The work item is
 
 | Path | Dispatches |
 |---|---|
-| `POST …/issues/{issueIdentifier}/dispatch` | An issue of the template's tracker, for implementation. An issue with open dependencies, or one awaiting epic review, is refused. A dispatch-ineligible label such as `agent:error` or `agent:done` is replaced with `agent:next` first. |
+| `POST …/issues/{issueIdentifier}/dispatch` | An issue of the template's tracker, for implementation. An issue with open dependencies, or one with `agent:state:review`, is refused. A dispatch-ineligible label such as `agent:state:error` or `agent:state:done` is replaced with `agent:next` first. |
 | `POST …/pull-requests/{number}/dispatch` | An open pull request of the template's repository, for review. |
 | `POST …/pull-requests/{number}/rework` | An open pull request of the template's repository, for an agent to make the changes its comments ask for and push them. A pull request from a fork, or one with queued or running work, is refused. |
 | `POST …/epics/{issueIdentifier}/dispatch` | An epic of the epic tracker (the project's, otherwise the template's own): for analysis, or for decomposition once it carries `agent:epic-approved`. |
@@ -820,8 +820,8 @@ The provider operations of the Settings page run in the API:
 | `POST /provider-configs/check` | Checks the GitHub App or GitLab credentials in the posted form, and the repository or project when one is named. Returns `{ success, message }`. A right the runs need and the credentials lack is named in `message`, but does not fail the check. |
 | `POST /provider-configs/actions-access` | Whether the GitHub App can read the repository's workflow runs, as `{ success, message }`. |
 | `POST /provider-configs/repositories` | The repositories the GitHub App installation can access, as `[{ fullName, owner, name }]`. Returns `400` with the reason when the credentials fail. |
-| `POST /provider-configs/initialize` | Checks access and creates the agent labels, as `{ success, message }`. `success` is `false` when some labels could not be created. Returns `400` with the reason when access fails. |
-| `GET`, `POST /provider-configs/{id}/agent-labels` | Whether the stored issue provider's repository has the agent labels, or creates them. Returns `true` or `false`. |
+| `POST /provider-configs/initialize` | Checks access and creates the agent labels the tracker needs (see [Which labels a repository gets](github-issue-workflows.md#which-labels-a-repository-gets)), as `{ success, message }`. `success` is `false` when some labels could not be created. Returns `400` with the reason when access fails. |
+| `GET`, `POST /provider-configs/{id}/agent-labels` | Whether the stored issue provider's repository has the agent labels it needs, or creates them. Returns `true` or `false`. |
 | `POST /models/{credential}/update` | Full path `POST /api/ui/settings/models/{credential}/update`: runs a model-fetch Job for the credential's list (`kiro`, `claude-subscription`, `claude-api-key`, `opencode`; `opencode:<backend>` updates the OpenCode list) and stores it. `200` with the stored list (as in `modelLists`), `400` `Unknown agent credential '{credential}'.` for an invalid credential, `409` while another update of the same list runs, `502` with the reason as a JSON string when the update fails (the previous list is kept). The Claude API key's list comes from Anthropic's `GET /v1/models`. The call can take up to about five minutes. |
 
 Every operation takes the form as posted. Its `****` values are filled in from the stored config with the same ID and kind, under the URL rule above.
@@ -842,7 +842,7 @@ Under `/api/ui/settings/projects/{projectId}`, for `admin` on the project. The o
 | `DELETE /connections/{connectionId}` | Deletes a connection that no template, epic tracker, and queued or running job uses. |
 | `POST /connections/check` | `{ connectionId?, draft }`: checks a form without saving. Returns `{ success, message }`. |
 | `POST /connections/repositories` | The repositories a GitHub App installation can access, for entered credentials only. |
-| `POST /connections/{connectionId}/agent-labels` | Creates the agent labels on an owned issue tracker. Returns `true` or `false`. |
+| `POST /connections/{connectionId}/agent-labels` | Creates the agent labels an owned issue tracker needs. Returns `true` or `false`. |
 | `POST /repositories` | Adds a repository with its connections, all or nothing. `repository`, `issueTracker` and `ci` (null for none) each hold exactly one of `existingId`, `sameAsRepository` and `draft`; the rest is `name`, `brainId`, `brainReadOnly`, `stackLabels`, the workflow switches, `createLabels` and, for a global admin, `managedByProject`. Returns `{ templateId, note }`; `note` says when the labels could not be created. A refusal is `400` with `{ part, message }`, where `part` is `Repository`, `IssueTracker`, `Ci` or null. |
 | `PUT /repositories/{templateId}/binding` | `{ brainId, brainReadOnly, ciId, stackLabels, enabled }`. `enabled` counts only when the project owns the repository and the tracker connection; otherwise the stored value stays. A body without one of the fields is refused with `400`. |
 | `DELETE /repositories/{templateId}` | Removes a repository whose repository connection the project owns (`400` otherwise); its connections stay. The global admin removes any repository with `DELETE /projects/{projectId}/templates/{templateId}`. |

@@ -36,7 +36,7 @@ public sealed class ProjectConnectionClientTests(ConnectionsApiFactory api)
     public async Task AConnection_RoundTrips_FromAddToDelete()
     {
         var tracker = new Mock<IIssueProvider>();
-        tracker.Setup(t => t.EnsureAgentLabelsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        tracker.Setup(t => t.EnsureAgentLabelsAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         api.Providers.Setup(p => p.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(tracker.Object);
         var project = await api.ProjectAsync();
         var client = Client(project);

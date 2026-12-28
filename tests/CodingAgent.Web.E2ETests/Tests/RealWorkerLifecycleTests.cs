@@ -257,8 +257,8 @@ public sealed class RealWorkerLifecycleTests : HeadlessE2ETestBase
     // ── D2: epic to child work ──────────────────────────────────────────────────────
 
     /// <summary>
-    /// The whole chain of an epic: Phase 1 posts the plan and sets <c>agent:epic-review</c>, a person approves on the
-    /// tracker, Phase 2 creates two sub-issues and sets <c>agent:done</c>, and the loop then picks up one of the children
+    /// The whole chain of an epic: Phase 1 posts the plan and sets <c>agent:state:review</c>, a person approves on the
+    /// tracker, Phase 2 creates two sub-issues and sets <c>agent:state:done</c>, and the loop then picks up one of the children
     /// and hands it to an agent as an implementation run.
     ///
     /// <para>
@@ -304,14 +304,14 @@ public sealed class RealWorkerLifecycleTests : HeadlessE2ETestBase
             "every agent call in Phase 1 must be scripted; unscripted prompts: {0}",
             string.Join(" | ", Fixture.AgentProvider.UnscriptedCalls.Select(c => c.Request.Prompt.Split('\n')[0])));
 
-        await AssertAgentLabelsAsync(epicId, AgentLabels.EpicReview);
+        await AssertAgentLabelsAsync(epicId, AgentLabels.Review);
         Fixture.IssueProvider.PostedComments.ToList()
             .Where(c => c.Identifier == epicId && c.Body.Contains(CommentMarkers.DecompositionPlan))
             .Should().ContainSingle("Phase 1 posts the plan on the epic");
 
         // ── Act and assert: the approval, as a person does it on the tracker ───────
 
-        await Fixture.IssueProvider.RemoveLabelAsync(epicId, AgentLabels.EpicReview, CancellationToken.None);
+        await Fixture.IssueProvider.RemoveLabelAsync(epicId, AgentLabels.Review, CancellationToken.None);
         await Fixture.IssueProvider.AddLabelsAsync(epicId, [AgentLabels.EpicApproved], CancellationToken.None);
 
         // ── Act and assert: Phase 2 ────────────────────────────────────────────────
@@ -359,9 +359,9 @@ public sealed class RealWorkerLifecycleTests : HeadlessE2ETestBase
     // ── L1: failed run, then re-dispatch ────────────────────────────────────────────
 
     /// <summary>
-    /// A run whose quality gates never pass ends Failed with a draft pull request and <c>agent:error</c>. The Run page's
+    /// A run whose quality gates never pass ends Failed with a draft pull request and <c>agent:state:error</c>. The Run page's
     /// re-dispatch queues a new work item for the same issue, and a real worker that claims it succeeds. History keeps both
-    /// runs, and the issue ends <c>agent:done</c>.
+    /// runs, and the issue ends <c>agent:state:done</c>.
     ///
     /// <para>
     /// No <see cref="FakeAgentClient"/> is connected, so <see cref="FakeJobController"/> leaves the re-dispatched item
@@ -463,9 +463,9 @@ public sealed class RealWorkerLifecycleTests : HeadlessE2ETestBase
     // ── L2: needs refinement, then requeue ──────────────────────────────────────────
 
     /// <summary>
-    /// An analysis that says <c>not_ready</c> sends the issue to <c>agent:needs-refinement</c>. A person edits the body and
+    /// An analysis that says <c>not_ready</c> sends the issue to <c>agent:state:needs-refinement</c>. A person edits the body and
     /// sets <c>agent:next</c> again, and a real worker that claims a new work item analyses again and finishes with a pull
-    /// request and <c>agent:done</c>. The analysis comment of the second run carries text that only the second run's
+    /// request and <c>agent:state:done</c>. The analysis comment of the second run carries text that only the second run's
     /// analysis agent wrote.
     ///
     /// <para>

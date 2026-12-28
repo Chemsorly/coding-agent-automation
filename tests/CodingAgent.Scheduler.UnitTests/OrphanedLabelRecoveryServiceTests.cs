@@ -22,19 +22,19 @@ namespace CodingAgent.Scheduler.UnitTests;
 ///
 /// Each sweep invocation creates four <see cref="IIssueProvider"/> instances:
 /// <list type="bullet">
-///   <item>Pass 1: queries agent:in-progress issues.</item>
-///   <item>Pass 2: queries agent:done issues.</item>
-///   <item>Pass 3: queries agent:error issues.</item>
-///   <item>Pass 4: queries agent:needs-refinement issues.</item>
+///   <item>Pass 1: queries agent:state:in-progress issues.</item>
+///   <item>Pass 2: queries agent:state:done issues.</item>
+///   <item>Pass 3: queries agent:state:error issues.</item>
+///   <item>Pass 4: queries agent:state:needs-refinement issues.</item>
 /// </list>
 /// Helper methods name the provider instances explicitly to prevent cross-contamination.
 ///
 /// Covers the new dual-label sweep introduced for issue #2648:
 /// <list type="bullet">
-///   <item>Pass 1 (agent:in-progress scan) — dual-label route via TryRecoverSingleIssueAsync.</item>
-///   <item>Pass 2 (agent:done scan) — ScanProviderForDualLabelIssuesAsync.</item>
-///   <item>Pass 3 (agent:error scan) — ScanProviderForDualLabelIssuesAsync.</item>
-///   <item>Pass 4 (agent:needs-refinement scan) — ScanProviderForDualLabelIssuesAsync.</item>
+///   <item>Pass 1 (agent:state:in-progress scan) — dual-label route via TryRecoverSingleIssueAsync.</item>
+///   <item>Pass 2 (agent:state:done scan) — ScanProviderForDualLabelIssuesAsync.</item>
+///   <item>Pass 3 (agent:state:error scan) — ScanProviderForDualLabelIssuesAsync.</item>
+///   <item>Pass 4 (agent:state:needs-refinement scan) — ScanProviderForDualLabelIssuesAsync.</item>
 ///   <item>Precedence resolution, idempotency, Defense 3 guard, agent:generated coexistence.</item>
 /// </list>
 /// </summary>
@@ -48,7 +48,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     private readonly Mock<ILabelService> _mockLabelService = new();
     private readonly Mock<ILogger> _mockLogger = new();
 
-    private static readonly string[] InProgressLabels = ["agent:in-progress"];
+    private static readonly string[] InProgressLabels = ["agent:state:in-progress"];
     private readonly CancellationTokenSource _cts = new();
 
     public OrphanedLabelRecoveryServiceTests()
@@ -144,10 +144,10 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     /// Wires the provider factory so that each call to CreateIssueProvider returns the provider
     /// for the corresponding sweep pass:
     /// <list type="bullet">
-    ///   <item>Call 1 → <paramref name="pass1Provider"/> (agent:in-progress scan).</item>
-    ///   <item>Call 2 → <paramref name="pass2Provider"/> (agent:done scan).</item>
-    ///   <item>Call 3 → <paramref name="pass3Provider"/> (agent:error scan; defaults to empty).</item>
-    ///   <item>Call 4 → <paramref name="pass4Provider"/> (agent:needs-refinement scan; defaults to empty).</item>
+    ///   <item>Call 1 → <paramref name="pass1Provider"/> (agent:state:in-progress scan).</item>
+    ///   <item>Call 2 → <paramref name="pass2Provider"/> (agent:state:done scan).</item>
+    ///   <item>Call 3 → <paramref name="pass3Provider"/> (agent:state:error scan; defaults to empty).</item>
+    ///   <item>Call 4 → <paramref name="pass4Provider"/> (agent:state:needs-refinement scan; defaults to empty).</item>
     /// </list>
     /// Passing <c>null</c> for <paramref name="pass3Provider"/> or <paramref name="pass4Provider"/>
     /// defaults to an empty provider, keeping all existing two-argument call sites unchanged.
@@ -281,7 +281,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             .Setup(p => p.DisposeAsync())
             .Returns(ValueTask.CompletedTask);
 
-        // Default GetIssueAsync: return issue still with agent:in-progress (genuinely orphaned).
+        // Default GetIssueAsync: return issue still with agent:state:in-progress (genuinely orphaned).
         // Individual tests can override this via SetupIssueProviderWithGetIssue for specific scenarios.
         foreach (var issue in issues)
         {
@@ -307,11 +307,11 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    // ── Pass 1 (agent:in-progress scan with dual-label detection) ──────────
+    // ── Pass 1 (agent:state:in-progress scan with dual-label detection) ──────────
 
     /// <summary>
-    /// An issue carrying both agent:in-progress and agent:done is detected via Pass 1
-    /// (the existing agent:in-progress query) and resolved to agent:done (higher precedence).
+    /// An issue carrying both agent:state:in-progress and agent:state:done is detected via Pass 1
+    /// (the existing agent:state:in-progress query) and resolved to agent:state:done (higher precedence).
     /// Acceptance criteria: an issue with both labels is resolved without manual intervention.
     /// </summary>
     [Fact]
@@ -330,7 +330,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // agent:done has higher precedence than agent:in-progress → keep done.
+        // agent:state:done has higher precedence than agent:state:in-progress → keep done.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.Is<ProviderConfigId>(p => p.Value == "provider-1"),
@@ -339,9 +339,9 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "dual-label issue must be resolved to agent:done (higher precedence)");
+            "dual-label issue must be resolved to agent:state:done (higher precedence)");
 
-        // Verify agent:in-progress was never chosen as the winner.
+        // Verify agent:state:in-progress was never chosen as the winner.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.IsAny<ProviderConfigId>(),
@@ -350,12 +350,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:in-progress must not be selected when agent:done is present");
+            "agent:state:in-progress must not be selected when agent:state:done is present");
     }
 
     /// <summary>
-    /// Production scenario: an issue carrying both agent:in-progress and agent:done appears in BOTH
-    /// the Pass 1 agent:in-progress query AND the Pass 2 agent:done query in the same sweep.
+    /// Production scenario: an issue carrying both agent:state:in-progress and agent:state:done appears in BOTH
+    /// the Pass 1 agent:state:in-progress query AND the Pass 2 agent:state:done query in the same sweep.
     /// The pass-1-resolved deduplication guard must ensure SwapLabelAsync is called exactly once,
     /// not twice (which could cause a duplicate-add / not-found-remove on the second call).
     /// </summary>
@@ -388,8 +388,8 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
-    /// An issue carrying both agent:in-progress and agent:error is detected via Pass 1
-    /// and resolved to agent:error (higher precedence than in-progress).
+    /// An issue carrying both agent:state:in-progress and agent:state:error is detected via Pass 1
+    /// and resolved to agent:state:error (higher precedence than in-progress).
     /// </summary>
     [Fact]
     public async Task Pass1_WhenInProgressIssueHasInProgressAndError_ResolvesToError()
@@ -413,16 +413,16 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "agent:error has higher precedence than agent:in-progress");
+            "agent:state:error has higher precedence than agent:state:in-progress");
     }
 
-    // ── Pass 2 (agent:done scan) ───────────────────────────────────────────
+    // ── Pass 2 (agent:state:done scan) ───────────────────────────────────────────
 
     /// <summary>
-    /// Pass 2 queries agent:done issues. An issue that carries agent:done AND agent:in-progress
-    /// is detected and resolved to agent:done.
+    /// Pass 2 queries agent:state:done issues. An issue that carries agent:state:done AND agent:state:in-progress
+    /// is detected and resolved to agent:state:done.
     /// This covers the scenario where the issue is not in the Pass 1 list (already lost
-    /// agent:in-progress from the list query's perspective, but GetIssueAsync reveals both).
+    /// agent:state:in-progress from the list query's perspective, but GetIssueAsync reveals both).
     /// </summary>
     [Fact]
     public async Task Pass2_WhenDoneIssueHasDualLabel_ResolvesToDone()
@@ -448,13 +448,13 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "dual-label issue detected via Pass 2 must be resolved to agent:done");
+            "dual-label issue detected via Pass 2 must be resolved to agent:state:done");
     }
 
     // ── Single-label issues are not touched ───────────────────────────────
 
     /// <summary>
-    /// An issue with only agent:done (single label) must not be touched by the dual-label sweep.
+    /// An issue with only agent:state:done (single label) must not be touched by the dual-label sweep.
     /// Acceptance criteria: issues with a single valid agent:* label are not touched.
     /// </summary>
     [Fact]
@@ -551,7 +551,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             Times.Once,
             "first sweep must resolve the dual-label issue");
 
-        // Second sweep: issue is now single-label (agent:done only) after resolution.
+        // Second sweep: issue is now single-label (agent:state:done only) after resolution.
         var singleLabelIssue = new IssueSummary
         {
             Identifier = "42",
@@ -647,9 +647,9 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     // ── agent:generated coexistence ────────────────────────────────────────
 
     /// <summary>
-    /// An issue with agent:in-progress and agent:generated must NOT be flagged as a
+    /// An issue with agent:state:in-progress and agent:generated must NOT be flagged as a
     /// dual-label violation. agent:generated is orthogonal and allowed to coexist with any
-    /// status label. The issue should follow the normal orphan path (swapped to agent:error),
+    /// status label. The issue should follow the normal orphan path (swapped to agent:state:error),
     /// not the dual-label resolution path.
     /// </summary>
     [Fact]
@@ -666,10 +666,10 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // Not treated as dual-label: agent:in-progress or agent:generated must not win the
+        // Not treated as dual-label: agent:state:in-progress or agent:generated must not win the
         // precedence contest (agent:generated is excluded from DualLabelResolutionPrecedence).
         // Instead, with only 1 non-generated status label, it falls through to the orphan
-        // path and is swapped to agent:error.
+        // path and is swapped to agent:state:error.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.IsAny<ProviderConfigId>(),
@@ -687,9 +687,9 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     /// For each label pair in DualLabelResolutionPrecedence, the label with the lower index
     /// (higher precedence) wins. Parametrised over representative pairs covering all precedence tiers.
     /// </summary>
-    // TODO: Several InlineData cases (e.g. Done vs Error, WontDo vs Next, EpicReview vs Epic,
-    // EpicApproved vs Epic) do not carry agent:in-progress and would NOT be returned by the real
-    // in-progress Pass 1 query filter in production — they would only surface via Pass 2 (agent:done scan).
+    // TODO: Several InlineData cases (e.g. Done vs Error, WontDo vs Next, Review vs Epic,
+    // EpicApproved vs Epic) do not carry agent:state:in-progress and would NOT be returned by the real
+    // in-progress Pass 1 query filter in production — they would only surface via Pass 2 (agent:state:done scan).
     // These cases are wired to Pass 1 only (Pass 2 slot is EmptyProvider), so the test validates that
     // precedence resolution logic is correct once an issue is found, but does NOT verify that the issue
     // is actually discovered by the sweep in production. If the Pass 2 query filter were accidentally
@@ -707,7 +707,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     [InlineData(AgentLabels.Done, AgentLabels.NeedsRefinement)]   // done beats needs-refinement
     [InlineData(AgentLabels.Cancelled, AgentLabels.InProgress)]   // cancelled beats active
     [InlineData(AgentLabels.WontDo, AgentLabels.Next)]            // wont-do beats pre-dispatch
-    [InlineData(AgentLabels.EpicReview, AgentLabels.Epic)]        // epic-review beats epic
+    [InlineData(AgentLabels.Review, AgentLabels.Epic)]        // review beats epic
     [InlineData(AgentLabels.EpicApproved, AgentLabels.Epic)]      // epic-approved beats epic
     [InlineData(AgentLabels.InProgress, AgentLabels.Next)]        // in-progress beats next (re-queue path)
     public async Task Precedence_WhenTwoLabelsPresent_HigherPrecedenceWins(
@@ -751,9 +751,9 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     // ── Pass 1 still handles orphans correctly after refactor ─────────────
 
     /// <summary>
-    /// Regression guard: a genuine single-label agent:in-progress orphan (no WorkItem,
+    /// Regression guard: a genuine single-label agent:state:in-progress orphan (no WorkItem,
     /// not recently completed, still in-progress after re-fetch) must still be swapped
-    /// to agent:error as before.
+    /// to agent:state:error as before.
     /// </summary>
     [Fact]
     public async Task Pass1_GenuineOrphan_SwappedToError()
@@ -777,7 +777,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "genuine orphan must still be swapped to agent:error after the dual-label refactor");
+            "genuine orphan must still be swapped to agent:state:error after the dual-label refactor");
     }
 
     // ── Trackers swept: template trackers plus enabled projects' epic trackers (#3158) ──
@@ -795,7 +795,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     [Fact]
     public async Task EpicTrackerOfAnEnabledProject_IsSwept()
     {
-        // provider-1 is only a project's epic tracker: a project epic stuck in agent:in-progress there is recovered
+        // provider-1 is only a project's epic tracker: a project epic stuck in agent:state:in-progress there is recovered
         SetupTrackers([], new PipelineProject { Id = "p1", Name = "P1", Enabled = true, EpicIssueProviderId = "provider-1" });
         var epic = new IssueSummary { Identifier = "7", Title = "Stuck epic", Labels = [AgentLabels.InProgress] };
         WireProviders(BuildProvider(epic).Object, EmptyProvider().Object);
@@ -1102,11 +1102,11 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             "a failed swap must not increment recoveredCount — the issue was not recovered");
     }
 
-    // ── Pass 3 (agent:error scan) ──────────────────────────────────────────
+    // ── Pass 3 (agent:state:error scan) ──────────────────────────────────────────
 
     /// <summary>
-    /// Acceptance criterion: an issue bearing {agent:error, agent:next} is detected via Pass 3
-    /// (the new agent:error query) and resolved to agent:error (higher precedence wins).
+    /// Acceptance criterion: an issue bearing {agent:state:error, agent:next} is detected via Pass 3
+    /// (the new agent:state:error query) and resolved to agent:state:error (higher precedence wins).
     /// This is the primary production scenario described in issue #3039.
     /// </summary>
     [Fact]
@@ -1127,7 +1127,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // agent:error (index 1) beats agent:next (index 9) in DualLabelResolutionPrecedence → keep error.
+        // agent:state:error (index 1) beats agent:next (index 9) in DualLabelResolutionPrecedence → keep error.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.IsAny<ProviderConfigId>(),
@@ -1136,7 +1136,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "dual-label {error, next} issue detected via Pass 3 must be resolved to agent:error");
+            "dual-label {error, next} issue detected via Pass 3 must be resolved to agent:state:error");
 
         // Verify agent:next was never chosen as the winner.
         _mockLabelService.Verify(
@@ -1147,11 +1147,11 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:next must not be selected as the winner when agent:error is present");
+            "agent:next must not be selected as the winner when agent:state:error is present");
     }
 
     /// <summary>
-    /// An issue with only agent:error (single label) must not be touched by Pass 3.
+    /// An issue with only agent:state:error (single label) must not be touched by Pass 3.
     /// </summary>
     [Fact]
     public async Task Pass3_SingleLabelError_NotTouched()
@@ -1175,11 +1175,11 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "single-label agent:error issue must not be modified by Pass 3");
+            "single-label agent:state:error issue must not be modified by Pass 3");
     }
 
     /// <summary>
-    /// Defense 3: a dual-label {agent:error, agent:next} issue with an active WorkItem
+    /// Defense 3: a dual-label {agent:state:error, agent:next} issue with an active WorkItem
     /// must not be touched by Pass 3.
     /// </summary>
     [Fact]
@@ -1252,8 +1252,8 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
-    /// Cross-pass deduplication (Pass 1 → Pass 3): an issue with {agent:in-progress, agent:error}
-    /// appears in both Pass 1 (agent:in-progress query) and Pass 3 (agent:error query). Pass 1
+    /// Cross-pass deduplication (Pass 1 → Pass 3): an issue with {agent:state:in-progress, agent:state:error}
+    /// appears in both Pass 1 (agent:state:in-progress query) and Pass 3 (agent:state:error query). Pass 1
     /// resolves it and records the identifier in the shared set; Pass 3 must skip it. SwapLabelAsync
     /// must be called exactly once across the entire sweep.
     /// </summary>
@@ -1289,8 +1289,8 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
-    /// Cross-pass deduplication (Pass 2 → Pass 3): an issue with {agent:done, agent:error} appears
-    /// in both Pass 2 (agent:done query) and Pass 3 (agent:error query). Pass 2 resolves it and must
+    /// Cross-pass deduplication (Pass 2 → Pass 3): an issue with {agent:state:done, agent:state:error} appears
+    /// in both Pass 2 (agent:state:done query) and Pass 3 (agent:state:error query). Pass 2 resolves it and must
     /// record the identifier in the shared set so Pass 3 skips it. SwapLabelAsync must be called
     /// exactly once across the entire sweep.
     /// This test fails before the fix (Pass 2 never wrote to the set, so Pass 3 double-swaps) and
@@ -1299,7 +1299,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     [Fact]
     public async Task WhenDoneErrorIssueAppearsInBothPass2AndPass3_SwapCalledOnlyOnce()
     {
-        // Issue carries {agent:done, agent:error} — both Pass 2 (done query) and Pass 3 (error query) return it.
+        // Issue carries {agent:state:done, agent:state:error} — both Pass 2 (done query) and Pass 3 (error query) return it.
         var issue = new IssueSummary
         {
             Identifier = "500",
@@ -1323,7 +1323,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
         // The resolvedIdentifiers guard must prevent Pass 3 from re-processing the issue resolved by Pass 2.
-        // agent:done (index 0) wins over agent:error (index 1) per DualLabelResolutionPrecedence.
+        // agent:state:done (index 0) wins over agent:state:error (index 1) per DualLabelResolutionPrecedence.
         // TODO: Times.Once passes on both "exactly 1 call" and does NOT pass on zero calls (Moq throws),
         // but a failure message of "called exactly once — Pass 3 must skip…" is misleading when the swap
         // fires zero times (e.g. if GetIssueAsync returns a single-label issue unexpectedly). Consider
@@ -1341,8 +1341,8 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
-    /// Cross-pass deduplication (Pass 3 → Pass 4): an issue with {agent:error, agent:needs-refinement}
-    /// appears in both Pass 3 (agent:error query) and Pass 4 (agent:needs-refinement query). Pass 3
+    /// Cross-pass deduplication (Pass 3 → Pass 4): an issue with {agent:state:error, agent:state:needs-refinement}
+    /// appears in both Pass 3 (agent:state:error query) and Pass 4 (agent:state:needs-refinement query). Pass 3
     /// resolves it and must record the identifier so Pass 4 skips it. SwapLabelAsync must be called
     /// exactly once across the entire sweep.
     /// This test fails before the fix and passes after.
@@ -1366,7 +1366,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // agent:error (index 1) beats agent:needs-refinement (index 2) per DualLabelResolutionPrecedence.
+        // agent:state:error (index 1) beats agent:state:needs-refinement (index 2) per DualLabelResolutionPrecedence.
         // TODO: Times.Once assertion has the same diagnostic-ambiguity risk as in
         // WhenDoneErrorIssueAppearsInBothPass2AndPass3_SwapCalledOnlyOnce — a zero-call failure would
         // show a misleading "must skip" message. Consider pairing with Times.Never on AgentLabels.NeedsRefinement.
@@ -1381,11 +1381,11 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             "SwapLabelAsync must be called exactly once — Pass 4 must skip the issue already resolved by Pass 3");
     }
 
-    // ── Pass 4 (agent:needs-refinement scan) ───────────────────────────────
+    // ── Pass 4 (agent:state:needs-refinement scan) ───────────────────────────────
 
     /// <summary>
-    /// Acceptance criterion: an issue bearing {agent:needs-refinement, agent:next} is detected via
-    /// Pass 4 (the new agent:needs-refinement query) and resolved to agent:needs-refinement.
+    /// Acceptance criterion: an issue bearing {agent:state:needs-refinement, agent:next} is detected via
+    /// Pass 4 (the new agent:state:needs-refinement query) and resolved to agent:state:needs-refinement.
     /// This is the second primary scenario described in issue #3039.
     /// </summary>
     [Fact]
@@ -1403,7 +1403,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // agent:needs-refinement (index 2) beats agent:next (index 9) → keep needs-refinement.
+        // agent:state:needs-refinement (index 2) beats agent:next (index 9) → keep needs-refinement.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.IsAny<ProviderConfigId>(),
@@ -1412,7 +1412,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "dual-label {needs-refinement, next} issue detected via Pass 4 must be resolved to agent:needs-refinement");
+            "dual-label {needs-refinement, next} issue detected via Pass 4 must be resolved to agent:state:needs-refinement");
 
         // Verify agent:next was never chosen as the winner.
         _mockLabelService.Verify(
@@ -1423,11 +1423,11 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:next must not be selected as the winner when agent:needs-refinement is present");
+            "agent:next must not be selected as the winner when agent:state:needs-refinement is present");
     }
 
     /// <summary>
-    /// Defense 3: a dual-label {agent:needs-refinement, agent:next} issue with an active WorkItem
+    /// Defense 3: a dual-label {agent:state:needs-refinement, agent:next} issue with an active WorkItem
     /// must not be touched by Pass 4.
     /// </summary>
     [Fact]
@@ -1594,8 +1594,8 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         SetupTemplateWithProvider("provider-1");
         SetupProviderConfig("provider-1");
         SetupIssueProvider("provider-1",
-            new IssueSummary { Identifier = "1", Title = "Issue 1", Labels = new[] { "agent:in-progress" } },
-            new IssueSummary { Identifier = "2", Title = "Issue 2", Labels = new[] { "agent:in-progress" } });
+            new IssueSummary { Identifier = "1", Title = "Issue 1", Labels = new[] { "agent:state:in-progress" } },
+            new IssueSummary { Identifier = "2", Title = "Issue 2", Labels = new[] { "agent:state:in-progress" } });
 
         _mockRunService
             .Setup(r => r.IsIssueBeingProcessed(It.IsAny<IssueIdentifier>(), It.IsAny<ProviderConfigId>()))
@@ -2017,7 +2017,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         UseHostedServiceDefaults();
 
         // Reproduces the race: run completes → removal from active tracking → sweep fires
-        // → should NOT swap to agent:error (acceptance criteria #3)
+        // → should NOT swap to agent:state:error (acceptance criteria #3)
         SetupTemplateWithProvider("provider-1");
         SetupProviderConfig("provider-1");
         SetupIssueProvider("provider-1", new IssueSummary
@@ -2064,9 +2064,9 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     {
         UseHostedServiceDefaults();
 
-        // Reproduces the false-positive: agent:in-progress issue has a live WorkItem in Postgres
+        // Reproduces the false-positive: agent:state:in-progress issue has a live WorkItem in Postgres
         // (agent connected and running), but SchedulerRunQueryService.IsIssueBeingProcessed always
-        // returns false. Without Defense 3, the recovery service would swap to agent:error.
+        // returns false. Without Defense 3, the recovery service would swap to agent:state:error.
         SetupTemplateWithProvider("provider-1");
         SetupProviderConfig("provider-1");
         SetupIssueProvider("provider-1", new IssueSummary
@@ -2106,7 +2106,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             l => l.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
                 It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()),
             Times.Never,
-            "Defense 3 must prevent swapping to agent:error when a live WorkItem exists");
+            "Defense 3 must prevent swapping to agent:state:error when a live WorkItem exists");
 
         _cts.Cancel();
         await service.StopAsync(CancellationToken.None);
@@ -2118,7 +2118,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         UseHostedServiceDefaults();
 
         // If IsIssueDistributedAsync throws (API unreachable), the service must NOT swap to
-        // agent:error — it should skip the issue to avoid false-positives.
+        // agent:state:error — it should skip the issue to avoid false-positives.
         SetupTemplateWithProvider("provider-1");
         SetupProviderConfig("provider-1");
         SetupIssueProvider("provider-1", new IssueSummary
@@ -2158,7 +2158,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             l => l.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
                 It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()),
             Times.Never,
-            "Defense 3 API failure must not cause a false-positive agent:error swap");
+            "Defense 3 API failure must not cause a false-positive agent:state:error swap");
 
         _cts.Cancel();
         await service.StopAsync(CancellationToken.None);
@@ -2170,8 +2170,8 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         UseHostedServiceDefaults();
 
         // Acceptance criteria #1: verifies current labels before swapping — skips if already terminal.
-        // Simulates GitHub API eventual consistency: ListOpenIssuesAsync returns stale agent:in-progress,
-        // but GetIssueAsync confirms the issue already has agent:done.
+        // Simulates GitHub API eventual consistency: ListOpenIssuesAsync returns stale agent:state:in-progress,
+        // but GetIssueAsync confirms the issue already has agent:state:done.
         SetupTemplateWithProvider("provider-1");
         SetupProviderConfig("provider-1");
 
@@ -2191,7 +2191,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 PageSize = 100,
                 HasMore = false
             });
-        // GetIssueAsync returns the ACTUAL current state — already has agent:done
+        // GetIssueAsync returns the ACTUAL current state — already has agent:state:done
         var getIssueCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         mockIssueProvider
             .Setup(p => p.GetIssueAsync("1635", It.IsAny<CancellationToken>()))
@@ -2249,9 +2249,9 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     {
         UseHostedServiceDefaults();
 
-        // Verifies that agent:epic-review is recognised as a terminal label by Defense 1.
-        // Simulates the narrow crash window: ListOpenIssuesAsync returns stale agent:in-progress,
-        // but GetIssueAsync confirms the issue already has agent:epic-review (plan posted, awaiting approval).
+        // Verifies that agent:state:review is recognised as a terminal label by Defense 1.
+        // Simulates the narrow crash window: ListOpenIssuesAsync returns stale agent:state:in-progress,
+        // but GetIssueAsync confirms the issue already has agent:state:review (plan posted, awaiting approval).
         SetupTemplateWithProvider("provider-1");
         SetupProviderConfig("provider-1");
 
@@ -2272,7 +2272,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 HasMore = false
             });
 
-        // GetIssueAsync returns the ACTUAL current state — already has agent:epic-review
+        // GetIssueAsync returns the ACTUAL current state — already has agent:state:review
         var getIssueCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         mockIssueProvider
             .Setup(p => p.GetIssueAsync("2481", It.IsAny<CancellationToken>()))
@@ -2282,7 +2282,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 Identifier = "2481",
                 Title = "Epic issue awaiting plan approval",
                 Description = "",
-                Labels = new[] { AgentLabels.EpicReview }
+                Labels = new[] { AgentLabels.Review }
             })
             .Callback(() => getIssueCalled.TrySetResult());
         mockIssueProvider
@@ -2311,13 +2311,13 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         completed.Should().BeSameAs(getIssueCalled.Task, "GetIssueAsync should have been called after grace period");
 
         // TODO: This negative assertion has a potential race — GetIssueAsync has fired but the branch
-        // that would call SwapLabelAsync (if EpicReview were absent from TerminalLabels) may not have
+        // that would call SwapLabelAsync (if Review were absent from TerminalLabels) may not have
         // had time to execute yet, so Times.Never could spuriously pass on a fast machine after a
         // revert. Consider adding a short post-trigger delay or a second TCS signalled after the
         // terminal-label branch resolves to make the assertion reliably deterministic. The same
         // pattern exists in the analogous Sweep_SkipsIssueWithTerminalLabel_DespiteStaleListResult test.
 
-        // Assert: SwapLabelAsync was NOT called — epic-review is a terminal label, Defense 1 skips it
+        // Assert: SwapLabelAsync was NOT called — agent:state:review is a terminal label, Defense 1 skips it
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
                 It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()),
@@ -2337,7 +2337,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     {
         UseHostedServiceDefaults();
 
-        // Acceptance criteria #4: genuinely orphaned issues (no recent completion, still agent:in-progress)
+        // Acceptance criteria #4: genuinely orphaned issues (no recent completion, still agent:state:in-progress)
         // ARE still recovered.
         SetupTemplateWithProvider("provider-1");
         SetupProviderConfig("provider-1");
@@ -2374,7 +2374,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         var completed = await Task.WhenAny(swapCalled.Task, Task.Delay(TimeSpan.FromSeconds(60)));
 
         // Assert: genuinely orphaned issue IS recovered
-        completed.Should().BeSameAs(swapCalled.Task, "Genuinely orphaned issue should be swapped to agent:error");
+        completed.Should().BeSameAs(swapCalled.Task, "Genuinely orphaned issue should be swapped to agent:state:error");
 
         _cts.Cancel();
         await service.StopAsync(CancellationToken.None);
@@ -2385,7 +2385,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
     /// <summary>
     /// When the orphan sweep encounters an issue whose latest work item is Succeeded (hub
-    /// completion report was lost), it must swap to agent:done — not agent:error.
+    /// completion report was lost), it must swap to agent:state:done — not agent:state:error.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestSucceeded_SwapsToDone()
@@ -2408,7 +2408,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // Must swap to agent:done — not agent:error.
+        // Must swap to agent:state:done — not agent:state:error.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.IsAny<ProviderConfigId>(),
@@ -2417,7 +2417,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "Succeeded work item with no FinalLabel must swap to agent:done");
+            "Succeeded work item with no FinalLabel must swap to agent:state:done");
 
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
@@ -2427,12 +2427,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:error must never be applied when the latest work item Succeeded");
+            "agent:state:error must never be applied when the latest work item Succeeded");
     }
 
     /// <summary>
     /// When the Succeeded payload carries a valid FinalLabel (agent:next), the sweep must apply
-    /// that label rather than falling back to agent:done.
+    /// that label rather than falling back to agent:state:done.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestSucceededAndFinalLabel_SwapsToFinalLabel()
@@ -2473,12 +2473,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:done must not be applied when FinalLabel already resolves to agent:next");
+            "agent:state:done must not be applied when FinalLabel already resolves to agent:next");
     }
 
     /// <summary>
-    /// A valid SwapTargets override (agent:needs-refinement) must be honoured by the delegated
-    /// resolver rather than falling back to agent:done.
+    /// A valid SwapTargets override (agent:state:needs-refinement) must be honoured by the delegated
+    /// resolver rather than falling back to agent:state:done.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestSucceededAndNeedsRefinementLabel_SwapsToNeedsRefinement()
@@ -2486,7 +2486,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         var issue = new IssueSummary
         {
             Identifier = "7004",
-            Title = "Issue with lost hub completion (Succeeded, FinalLabel = agent:needs-refinement)",
+            Title = "Issue with lost hub completion (Succeeded, FinalLabel = agent:state:needs-refinement)",
             Labels = [AgentLabels.InProgress]
         };
 
@@ -2509,7 +2509,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "Succeeded with FinalLabel = agent:needs-refinement must swap to agent:needs-refinement");
+            "Succeeded with FinalLabel = agent:state:needs-refinement must swap to agent:state:needs-refinement");
 
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
@@ -2519,12 +2519,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:done must not be applied when FinalLabel resolves to agent:needs-refinement");
+            "agent:state:done must not be applied when FinalLabel resolves to agent:state:needs-refinement");
     }
 
     /// <summary>
     /// When the Succeeded payload carries agent:generated as FinalLabel, that label is not in
-    /// SwapTargets, so the sweep must fall back to agent:done.
+    /// SwapTargets, so the sweep must fall back to agent:state:done.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestSucceededAndGeneratedLabel_SwapsToDone()
@@ -2547,7 +2547,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // agent:generated is not in SwapTargets — fall back to agent:done.
+        // agent:generated is not in SwapTargets — fall back to agent:state:done.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.IsAny<ProviderConfigId>(),
@@ -2556,7 +2556,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "agent:generated is not in SwapTargets — must fall back to agent:done");
+            "agent:generated is not in SwapTargets — must fall back to agent:state:done");
 
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
@@ -2566,12 +2566,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:error must never be applied when the latest work item Succeeded");
+            "agent:state:error must never be applied when the latest work item Succeeded");
     }
 
     /// <summary>
     /// When the orphan sweep encounters an issue whose latest work item is Cancelled (its
-    /// label swap was lost), it must swap to agent:cancelled — not agent:error.
+    /// label swap was lost), it must swap to agent:state:cancelled — not agent:state:error.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestCancelled_SwapsToCancelled()
@@ -2602,7 +2602,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "Cancelled work item with no FinalLabel must swap to agent:cancelled");
+            "Cancelled work item with no FinalLabel must swap to agent:state:cancelled");
 
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
@@ -2612,12 +2612,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:error must never be applied when the latest work item Cancelled");
+            "agent:state:error must never be applied when the latest work item Cancelled");
     }
 
     /// <summary>
     /// When the Cancelled payload carries a valid FinalLabel (agent:next), the sweep must apply
-    /// that label rather than falling back to agent:cancelled.
+    /// that label rather than falling back to agent:state:cancelled.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestCancelledAndFinalLabel_SwapsToFinalLabel()
@@ -2658,12 +2658,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:cancelled must not be applied when FinalLabel already resolves to agent:next");
+            "agent:state:cancelled must not be applied when FinalLabel already resolves to agent:next");
     }
 
     /// <summary>
     /// When the Cancelled payload carries agent:generated as FinalLabel, that label is not in
-    /// SwapTargets, so the sweep must fall back to agent:cancelled.
+    /// SwapTargets, so the sweep must fall back to agent:state:cancelled.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestCancelledAndGeneratedLabel_SwapsToCancelled()
@@ -2686,7 +2686,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
-        // agent:generated is not in SwapTargets — fall back to agent:cancelled.
+        // agent:generated is not in SwapTargets — fall back to agent:state:cancelled.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
                 It.IsAny<ProviderConfigId>(),
@@ -2695,7 +2695,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "agent:generated is not in SwapTargets — must fall back to agent:cancelled");
+            "agent:generated is not in SwapTargets — must fall back to agent:state:cancelled");
 
         _mockLabelService.Verify(
             l => l.SwapLabelAsync(
@@ -2705,12 +2705,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<LabelTargetKind>(),
                 It.IsAny<CancellationToken>()),
             Times.Never,
-            "agent:error must never be applied when the latest work item Cancelled");
+            "agent:state:error must never be applied when the latest work item Cancelled");
     }
 
     /// <summary>
     /// A Failed latest work item must still be treated as genuinely orphaned and swapped to
-    /// agent:error, not agent:cancelled.
+    /// agent:state:error, not agent:state:cancelled.
     /// </summary>
     [Fact]
     public async Task Sweep_OrphanedIssueWithLatestFailed_StillSwapsToError()
@@ -2741,12 +2741,12 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 LabelTargetKind.Issue,
                 It.IsAny<CancellationToken>()),
             Times.Once,
-            "Failed work item must still swap to agent:error");
+            "Failed work item must still swap to agent:state:error");
     }
 
     /// <summary>
     /// When GetLatestOutcomeAsync throws (API unreachable), the sweep must skip the issue
-    /// rather than swapping to agent:error — fail-safe to avoid false positives.
+    /// rather than swapping to agent:state:error — fail-safe to avoid false positives.
     /// </summary>
     [Fact]
     public async Task Sweep_LatestOutcomeCheckThrows_DoesNotSwap()
@@ -2971,7 +2971,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
         VerifyPullRequestSwap("repo-1", "77", AgentLabels.Done,
-            "Succeeded review work item with no FinalLabel must swap the PR to agent:done");
+            "Succeeded review work item with no FinalLabel must swap the PR to agent:state:done");
     }
 
     [Fact]
@@ -2989,7 +2989,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
         VerifyPullRequestSwap("repo-1", "77", AgentLabels.Error,
-            "a PR with no review work item must swap to agent:error");
+            "a PR with no review work item must swap to agent:state:error");
     }
 
     [Fact]
@@ -3181,7 +3181,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         await CreateService().SweepOnceForTestAsync(CancellationToken.None);
 
         VerifyPullRequestSwap("repo-1", "77", AgentLabels.Error,
-            "a Failed review work item must swap the PR to agent:error");
+            "a Failed review work item must swap the PR to agent:state:error");
     }
 
     [Fact]

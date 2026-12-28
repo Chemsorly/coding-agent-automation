@@ -138,7 +138,7 @@ public sealed class PullRequestFinalizationService
                     }
                 }
             }
-            // Label swap (agent:done / agent:error) is handled by the orchestrator in ReportJobCompleted.
+            // Label swap (agent:state:done / agent:state:error) is handled by the orchestrator in ReportJobCompleted.
         }
         // Log-before-rethrow is the intended observability contract here (pinned by ThrowLoggingTests);
         // the original exception type must propagate unchanged to the step runner.

@@ -478,7 +478,7 @@ public static partial class ConsolidationPromptBuilder
 
     /// <summary>
     /// Builds a prompt section summarizing past refactoring proposal outcomes.
-    /// Categorizes closed issues as implemented (agent:done) or rejected (agent:wont-do/agent:cancelled).
+    /// Categorizes closed issues as implemented (agent:state:done) or rejected (agent:state:wont-do/agent:state:cancelled).
     /// Issues without agent labels are excluded. <paramref name="implementerFeedback"/> maps an issue
     /// identifier to what the agent that implemented the issue said the issue got wrong.
     /// Returns empty string if there are neither categorizable issues nor feedback.

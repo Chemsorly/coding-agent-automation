@@ -31,16 +31,16 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
         });
 
         // Act
-        await Fixture.IssueProvider.AddLabelsAsync(issueId, new[] { "agent:in-progress" }, CancellationToken.None);
+        await Fixture.IssueProvider.AddLabelsAsync(issueId, new[] { "agent:state:in-progress" }, CancellationToken.None);
 
         // Assert — GetIssueAsync reflects the new label set
         var detail = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);
         Assert.Contains("agent:next", detail.Labels);
-        Assert.Contains("agent:in-progress", detail.Labels);
+        Assert.Contains("agent:state:in-progress", detail.Labels);
 
         // LabelChanges log is still updated
         Assert.Contains(Fixture.IssueProvider.LabelChanges,
-            c => c.Identifier == issueId && c.Label == "agent:in-progress" && c.Added);
+            c => c.Identifier == issueId && c.Label == "agent:state:in-progress" && c.Added);
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
             Identifier = issueId,
             Title = "Test issue",
             Description = "desc",
-            Labels = new[] { "agent:next", "agent:in-progress" },
+            Labels = new[] { "agent:next", "agent:state:in-progress" },
         });
 
         // Act
@@ -63,7 +63,7 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
         // Assert — GetIssueAsync no longer contains the removed label
         var detail = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);
         Assert.DoesNotContain("agent:next", detail.Labels);
-        Assert.Contains("agent:in-progress", detail.Labels);
+        Assert.Contains("agent:state:in-progress", detail.Labels);
 
         // LabelChanges log records the removal
         Assert.Contains(Fixture.IssueProvider.LabelChanges,
@@ -85,14 +85,14 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
         });
 
         // Act
-        await Fixture.IssueProvider.AddLabelsAsync(issueId, new[] { "agent:in-progress" }, CancellationToken.None);
+        await Fixture.IssueProvider.AddLabelsAsync(issueId, new[] { "agent:state:in-progress" }, CancellationToken.None);
 
         // Assert — ListOpenIssuesAsync projects IssueDetail on-demand; filtering runs against the
         // mutated Issues list, so the issue is returned when filtered by the new label.
-        var result = await Fixture.IssueProvider.ListOpenIssuesAsync(1, 10, new[] { "agent:in-progress" }, CancellationToken.None);
+        var result = await Fixture.IssueProvider.ListOpenIssuesAsync(1, 10, new[] { "agent:state:in-progress" }, CancellationToken.None);
         Assert.Contains(result.Items, i => i.Identifier == issueId);
         var item = result.Items.Single(i => i.Identifier == issueId);
-        Assert.Contains("agent:in-progress", item.Labels);
+        Assert.Contains("agent:state:in-progress", item.Labels);
         Assert.Contains("agent:next", item.Labels);
     }
 
@@ -225,7 +225,7 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
         });
         var url = await Fixture.IssueProvider.PostCommentAsync(issueId, "a comment", CancellationToken.None);
         var commentId = long.Parse(url!.Split('#').Last().Replace("issuecomment-", ""));
-        await Fixture.IssueProvider.AddLabelsAsync(issueId, new[] { "agent:in-progress" }, CancellationToken.None);
+        await Fixture.IssueProvider.AddLabelsAsync(issueId, new[] { "agent:state:in-progress" }, CancellationToken.None);
         await Fixture.IssueProvider.UpdateCommentAsync(issueId, commentId, "edited", CancellationToken.None);
 
         // Sanity-check state was set
@@ -268,17 +268,17 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
         });
 
         // Act
-        await Fixture.RepositoryProvider.AddPrLabelAsync(prNumber, "agent:in-progress", CancellationToken.None);
+        await Fixture.RepositoryProvider.AddPrLabelAsync(prNumber, "agent:state:in-progress", CancellationToken.None);
 
         // Assert — ListOpenPullRequestsAsync returns the PR with the new label
         var result = await Fixture.RepositoryProvider.ListOpenPullRequestsAsync(1, 10, null, CancellationToken.None);
         var pr = result.Items.Single(p => p.Number == prNumber);
         Assert.Contains("agent:next", pr.Labels);
-        Assert.Contains("agent:in-progress", pr.Labels);
+        Assert.Contains("agent:state:in-progress", pr.Labels);
 
         // PrLabelChanges log is still populated
         Assert.Contains(Fixture.RepositoryProvider.PrLabelChanges,
-            c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:in-progress");
+            c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:state:in-progress");
     }
 
     [Fact]
@@ -292,7 +292,7 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
             Identifier = prNumber.ToString(),
             Title = "Test PR",
             Description = "PR body",
-            Labels = new[] { "agent:next", "agent:in-progress" },
+            Labels = new[] { "agent:next", "agent:state:in-progress" },
             BranchName = "feature/test",
             TargetBranch = "main",
             Url = $"https://github.com/e2e-org/e2e-repo/pull/{prNumber}",
@@ -306,7 +306,7 @@ public sealed class FakeStatefulBehaviourTests : HeadlessE2ETestBase
         var result = await Fixture.RepositoryProvider.ListOpenPullRequestsAsync(1, 10, null, CancellationToken.None);
         var pr = result.Items.Single(p => p.Number == prNumber);
         Assert.DoesNotContain("agent:next", pr.Labels);
-        Assert.Contains("agent:in-progress", pr.Labels);
+        Assert.Contains("agent:state:in-progress", pr.Labels);
 
         // PrLabelChanges log records the removal
         Assert.Contains(Fixture.RepositoryProvider.PrLabelChanges,

@@ -7,7 +7,7 @@ namespace CodingAgent.Pipeline.Models;
 /// <param name="Success">Whether the distribution succeeded.</param>
 /// <param name="Queued">
 /// When <c>true</c>, the item was queued as Pending (no idle agent available).
-/// The label swap to <c>agent:in-progress</c> is deferred to the drain service.
+/// The label swap to <c>agent:state:in-progress</c> is deferred to the drain service.
 /// </param>
 /// <param name="ErrorMessage">Error details when <paramref name="Success"/> is false.</param>
 /// <remarks>

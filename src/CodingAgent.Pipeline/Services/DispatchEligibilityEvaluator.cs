@@ -17,7 +17,7 @@ public enum EligibilityVerdict
     /// <summary>Already being processed — either in live orchestration state or in the in-cycle snapshot.</summary>
     ActiveElsewhere,
 
-    /// <summary>Carries a label that marks it ineligible (e.g. <c>agent:error</c>, <c>agent:needs-refinement</c>).</summary>
+    /// <summary>Carries a label that marks it ineligible (e.g. <c>agent:state:error</c>, <c>agent:state:needs-refinement</c>).</summary>
     FilteredByLabel,
 
     /// <summary>Concurrency limit reached (e.g. MaxConcurrentDecompositions exhausted).</summary>

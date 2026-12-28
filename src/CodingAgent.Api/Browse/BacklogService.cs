@@ -28,26 +28,27 @@ internal sealed class BacklogService(
     /// Includes all <see cref="AgentLabels.DispatchIneligibleLabels"/>, plus <see cref="AgentLabels.InProgress"/>
     /// (running issues must not show Ready — a second WorkItem is blocked by the DB unique index, not
     /// this label set), plus <see cref="AgentLabels.Next"/> (already queued for dispatch),
-    /// plus the epic workflow labels (<see cref="AgentLabels.Epic"/>, <see cref="AgentLabels.EpicApproved"/>,
-    /// <see cref="AgentLabels.EpicReview"/>, <see cref="AgentLabels.EpicCheck"/>), plus the non-agent <c>backlog</c> parking label.
+    /// plus the labels that queue other work (<see cref="AgentLabels.Epic"/>, <see cref="AgentLabels.EpicApproved"/>,
+    /// <see cref="AgentLabels.EpicCheck"/>, <see cref="AgentLabels.Triage"/>), plus the non-agent <c>backlog</c> parking label.
     /// </para>
     /// </summary>
     internal static readonly IReadOnlySet<string> NotReadyLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        // DispatchIneligibleLabels: Done, Error, NeedsRefinement, WontDo, Cancelled (EpicReview is listed with the epic labels)
+        // DispatchIneligibleLabels
         AgentLabels.Done,
         AgentLabels.Error,
         AgentLabels.NeedsRefinement,
         AgentLabels.WontDo,
         AgentLabels.Cancelled,
+        AgentLabels.Review,
         // Active/in-flight states that are also not "Ready"
         AgentLabels.InProgress,
         AgentLabels.Next,
-        // Epic workflow labels — active or awaiting human action
+        // Queued for other work than an implementation
         AgentLabels.Epic,
         AgentLabels.EpicApproved,
-        AgentLabels.EpicReview,
         AgentLabels.EpicCheck,
+        AgentLabels.Triage,
         // Non-agent parking label — not in AgentLabels by design (user/project convention)
         "backlog",
     };

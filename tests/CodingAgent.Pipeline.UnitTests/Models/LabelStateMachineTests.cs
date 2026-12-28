@@ -109,21 +109,21 @@ public class LabelStateMachineTests
     [Fact]
     public void IsValidTransition_InProgress_To_EpicReview_IsValid()
     {
-        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.EpicReview)
+        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.Review)
             .Should().BeTrue();
     }
 
     [Fact]
     public void IsValidTransition_EpicReview_To_EpicApproved_IsValid()
     {
-        LabelStateMachine.IsValidTransition(AgentLabels.EpicReview, AgentLabels.EpicApproved)
+        LabelStateMachine.IsValidTransition(AgentLabels.Review, AgentLabels.EpicApproved)
             .Should().BeTrue();
     }
 
     [Fact]
     public void IsValidTransition_EpicReview_To_Cancelled_IsValid()
     {
-        LabelStateMachine.IsValidTransition(AgentLabels.EpicReview, AgentLabels.Cancelled)
+        LabelStateMachine.IsValidTransition(AgentLabels.Review, AgentLabels.Cancelled)
             .Should().BeTrue();
     }
 
@@ -145,7 +145,7 @@ public class LabelStateMachineTests
 
     [Theory]
     [InlineData(AgentLabels.Error)]
-    [InlineData(AgentLabels.TriageReview)]
+    [InlineData(AgentLabels.Review)]
     public void EpicCheck_CanBeSetAgain_AfterAFailedOrReviewedCheck(string currentLabel)
     {
         LabelStateMachine.IsValidTransition(currentLabel, AgentLabels.EpicCheck)
@@ -157,7 +157,7 @@ public class LabelStateMachineTests
     [Fact]
     public void IsValidTransition_Done_To_InProgress_IsValid_ManualForceRequeue()
     {
-        // agent:done → agent:in-progress is a recovery transition: IssueDrawerService.DispatchIssueAsync
+        // agent:state:done → agent:state:in-progress is a recovery transition: IssueDrawerService.DispatchIssueAsync
         // explicitly force-requeues done issues via AgentLabelOperations.SwapAsync on manual dispatch.
         LabelStateMachine.IsValidTransition(AgentLabels.Done, AgentLabels.InProgress)
             .Should().BeTrue();
@@ -180,7 +180,7 @@ public class LabelStateMachineTests
     [Fact]
     public void IsValidTransition_Done_To_Next_IsValid_ManualForceRequeue()
     {
-        // agent:done → agent:next is a recovery transition: IssueDrawerService.DispatchIssueAsync
+        // agent:state:done → agent:next is a recovery transition: IssueDrawerService.DispatchIssueAsync
         // explicitly force-requeues done issues via AgentLabelOperations.SwapAsync on manual dispatch.
         LabelStateMachine.IsValidTransition(AgentLabels.Done, AgentLabels.Next)
             .Should().BeTrue();
@@ -189,7 +189,7 @@ public class LabelStateMachineTests
     [Fact]
     public void IsValidTransition_InProgress_To_Next_IsValid_ConflictRestart()
     {
-        // agent:in-progress → agent:next is valid for the conflict-restart path (#2359)
+        // agent:state:in-progress → agent:next is valid for the conflict-restart path (#2359)
         LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.Next)
             .Should().BeTrue();
     }
@@ -239,10 +239,11 @@ public class LabelStateMachineTests
     {
         LabelStateMachine.IsValidTransition(AgentLabels.Error, AgentLabels.Done).Should().BeFalse();
     }
+
     [Fact]
-    public void IsValidTransition_EpicReview_ToDone_IsInvalid()
+    public void IsValidTransition_Review_ToInProgress_IsInvalid_BecauseAPersonDecidesFirst()
     {
-        LabelStateMachine.IsValidTransition(AgentLabels.EpicReview, AgentLabels.Done).Should().BeFalse();
+        LabelStateMachine.IsValidTransition(AgentLabels.Review, AgentLabels.InProgress).Should().BeFalse();
     }
 
     // ── Edge Cases ─────────────────────────────────────────────────────────
@@ -305,7 +306,7 @@ public class LabelStateMachineTests
     public void ValidateTransition_InvalidTransition_ReturnsFalse()
     {
         // Invalid transition — logs warning but returns false (no throw).
-        // agent:done → agent:in-progress is now valid (recovery); use agent:next → agent:done as example.
+        // agent:state:done → agent:state:in-progress is now valid (recovery); use agent:next → agent:state:done as example.
         LabelStateMachine.ValidateTransition(AgentLabels.Next, AgentLabels.Done, "issue-42")
             .Should().BeFalse();
     }
@@ -314,7 +315,7 @@ public class LabelStateMachineTests
     public void ValidateTransition_NullIdentifier_DoesNotThrow()
     {
         // Should not throw even without an identifier.
-        // agent:done → agent:in-progress is now valid; use agent:next → agent:done as example.
+        // agent:state:done → agent:state:in-progress is now valid; use agent:next → agent:state:done as example.
         LabelStateMachine.ValidateTransition(AgentLabels.Next, AgentLabels.Done)
             .Should().BeFalse();
     }
@@ -387,20 +388,20 @@ public class LabelStateMachineTests
 
     [Theory]
     [InlineData(null, "agent:next")]               // Initial dispatch: no label → agent:next
-    [InlineData("agent:next", "agent:in-progress")]  // AgentAccepted: agent:next → agent:in-progress
-    [InlineData("agent:in-progress", "agent:done")]  // Pipeline success
-    [InlineData("agent:in-progress", "agent:error")] // QG exhausted / runtime error
-    [InlineData("agent:in-progress", "agent:cancelled")] // Manual cancel / shutdown
-    [InlineData("agent:in-progress", "agent:needs-refinement")] // Analysis: not_ready
-    [InlineData("agent:in-progress", "agent:wont-do")]  // Analysis: wont_do
-    [InlineData("agent:in-progress", "agent:epic-review")] // Decomposition Phase 1 complete
-    [InlineData("agent:epic", "agent:in-progress")]  // Epic dispatch
-    [InlineData("agent:epic-review", "agent:epic-approved")] // Human approves plan
-    [InlineData("agent:epic-approved", "agent:in-progress")] // Phase 2 dispatched
-    [InlineData("agent:error", "agent:next")]        // Human retry
-    [InlineData("agent:error", "agent:in-progress")] // Direct re-dispatch from error
-    [InlineData("agent:needs-refinement", "agent:next")] // Human refines and re-queues
-    [InlineData("agent:cancelled", "agent:next")]    // Human re-queues after cancel
+    [InlineData("agent:next", "agent:state:in-progress")]  // AgentAccepted: agent:next → agent:state:in-progress
+    [InlineData("agent:state:in-progress", "agent:state:done")]  // Pipeline success
+    [InlineData("agent:state:in-progress", "agent:state:error")] // QG exhausted / runtime error
+    [InlineData("agent:state:in-progress", "agent:state:cancelled")] // Manual cancel / shutdown
+    [InlineData("agent:state:in-progress", "agent:state:needs-refinement")] // Analysis: not_ready
+    [InlineData("agent:state:in-progress", "agent:state:wont-do")]  // Analysis: wont_do
+    [InlineData("agent:state:in-progress", "agent:state:review")] // Decomposition Phase 1 complete
+    [InlineData("agent:epic", "agent:state:in-progress")]  // Epic dispatch
+    [InlineData("agent:state:review", "agent:epic-approved")] // Human approves plan
+    [InlineData("agent:epic-approved", "agent:state:in-progress")] // Phase 2 dispatched
+    [InlineData("agent:state:error", "agent:next")]        // Human retry
+    [InlineData("agent:state:error", "agent:state:in-progress")] // Direct re-dispatch from error
+    [InlineData("agent:state:needs-refinement", "agent:next")] // Human refines and re-queues
+    [InlineData("agent:state:cancelled", "agent:next")]    // Human re-queues after cancel
     public void ProductionCodePaths_AreAllValidTransitions(string? currentLabel, string targetLabel)
     {
         LabelStateMachine.IsValidTransition(currentLabel, targetLabel)

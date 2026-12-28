@@ -38,7 +38,7 @@ Items that wait for something only an operator ends (a paused credential, a miss
 
 **Queue label check:** Right before the API creates the Job of an item the loop queued, when its route, the agent limits and the Kiro credential PVC allow the start, `QueueLabelGuard` reads the issue (a review: the pull request) and looks for the label that queued it: `agent:next`, `agent:epic`, `agent:epic-approved` or `agent:triage`.
 
-- Label there, or `agent:in-progress` (left over when a requeue could not swap it back): the item starts.
+- Label there, or `agent:state:in-progress` (left over when a requeue could not swap it back): the item starts.
 - Label gone, or the pull request no longer open: the item is cancelled and its run goes to the history as cancelled with the reason. No label is written and no notification is sent. The next item can start in the same dispatch cycle.
 - Tracker not readable (error, rate limit, no answer within 5 seconds): the item stays Pending and says so on the Work page. The API asks that tracker again after a minute; until then its other items wait without a request behind the other queued work, so they never fill the dispatch window, and the work of other trackers starts. After the minute they are back in their turn. When the tracker answers that the issue does not exist, only that item waits, and it is tried again after 10 minutes.
 
@@ -127,8 +127,8 @@ stateDiagram-v2
         Agent gets error feedback and fixes before re-check
     end note
     note left of FinalizingPullRequest
-        Normal PR swaps to agent:done.
-        agent:error is applied both when retries are exhausted (draft PR path)
+        Normal PR swaps to agent:state:done.
+        agent:state:error is applied both when retries are exhausted (draft PR path)
         and when an unexpected exception escapes the pipeline boundary.
     end note
     note left of ReflectingOnRun
@@ -155,7 +155,7 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 
 | Step | What Happens |
 |------|-------------|
-| **Created** | Run initialized, providers resolved and validated. Label swapped to `agent:in-progress` when the agent accepts the job (before any pipeline steps execute) |
+| **Created** | Run initialized, providers resolved and validated. Label swapped to `agent:state:in-progress` when the agent accepts the job (before any pipeline steps execute) |
 | **CloningRepository** | Repository cloned to a fresh workspace directory |
 | **RunningEnvironmentSetup** | Runs the repository's setup steps (e.g., package restore, auth configuration) with the project's and the repository's secrets injected; the repository's value wins for the same key. A step that exits non-zero fails the run, and later steps do not run. Skipped when neither has secrets and the repository has no setup steps |
 | **SyncingBrainRepoPreRun** | Brain repository synced into workspace (if configured). Non-fatal on failure |
@@ -176,8 +176,8 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **Completed** | Terminal state — run succeeded, or the confidence gate stopped it (`not_ready` or `wont_do`) |
 | **Failed** | Terminal state — unrecoverable error or retries exhausted |
 | **Cancelled** | Terminal state — user cancelled the run |
-| **PrMerged** | Terminal state — the run's PR was merged while the run was active (found at run start by `CreateBranchStep` or during CI polling). The run ends Succeeded without further commits, and the label becomes `agent:done` |
-| **PrClosed** | Terminal state — the run's PR was closed without merging while the run was active. The run ends Cancelled, and the label becomes `agent:cancelled` |
+| **PrMerged** | Terminal state — the run's PR was merged while the run was active (found at run start by `CreateBranchStep` or during CI polling). The run ends Succeeded without further commits, and the label becomes `agent:state:done` |
+| **PrClosed** | Terminal state — the run's PR was closed without merging while the run was active. The run ends Cancelled, and the label becomes `agent:state:cancelled` |
 | **ConflictRestart** | Terminal-like state — PR branch became conflicted with main during CI polling (GitHub holds all CI checks in "Expected" state for dirty PRs). The pipeline terminates immediately without consuming a retry slot. `FinalLabel = agent:next` causes `PostCompletionBookkeepingAsync` to swap the issue label to `agent:next` automatically, re-queuing the run. If the PR was already marked ready, the re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. If the PR is still the early draft, the run closes it and starts again on a fresh branch. No human action required. |
 
 When the workspace baseline fails, its failure lines are added to the code generation prompt with instructions to fix them as part of the change, or to report them in the PR description if they are clearly environmental. The baseline never stops the run.
@@ -195,8 +195,8 @@ flowchart TD
 ```
 
 - **`ready`** — proceed to code generation
-- **`not_ready`** — abort, label `agent:needs-refinement`, post blocking issues to GitHub
-- **`wont_do`** — mark Completed, label `agent:wont-do`, post reasoning to GitHub
+- **`not_ready`** — abort, label `agent:state:needs-refinement`, post blocking issues to GitHub
+- **`wont_do`** — mark Completed, label `agent:state:wont-do`, post reasoning to GitHub
 
 Override rule: if `blockingIssues` is non-empty, the gate forces `not_ready` regardless of the recommendation value. Unknown recommendation values (e.g. typos) are treated as `not_ready` (fail-closed design) — this prevents accidental progression on malformed assessments.
 
@@ -247,7 +247,7 @@ Before a fix round starts for a completed but failed External CI run (local gate
 
 The retry prompt includes the full gate failure details and points the agent to diagnostic output files. Each retry attempt is a `--resume` call, so the agent has full conversation history.
 
-If all retries are exhausted, or the fix agent changed nothing twice in a row, a **draft PR** is created with the failing code and the issue label is set to `agent:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured, answers 10 consecutive rate-limit/overload responses, or returns 3 empty answers in a row (exit code 0, no tokens, no output); none of these costs a retry. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again, unless the route's fallback runs on the same job template (Claude Code, or OpenCode with the same Base URL): then the run continues on the fallback in its pod (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally, with one exception: when CI on the ready PR fails and the fix agent then hits the limit, the PR goes back to a draft and the run ends Failed (`InfrastructureFailure`). `agent:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
+If all retries are exhausted, or the fix agent changed nothing twice in a row, a **draft PR** is created with the failing code and the issue label is set to `agent:state:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured, answers 10 consecutive rate-limit/overload responses, or returns 3 empty answers in a row (exit code 0, no tokens, no output); none of these costs a retry. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again, unless the route's fallback runs on the same job template (Claude Code, or OpenCode with the same Base URL): then the run continues on the fallback in its pod (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally, with one exception: when CI on the ready PR fails and the fix agent then hits the limit, the PR goes back to a draft and the run ends Failed (`InfrastructureFailure`). `agent:state:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
 
 ## Label Transitions
 
@@ -281,7 +281,7 @@ stateDiagram-v2
     cancel --> next : user re-queues
 ```
 
-To re-queue an issue in closed-loop mode, add `agent:next`. The loop skips an issue that still carries `agent:error` or `agent:needs-refinement`, so remove that label as well; a leftover `agent:wont-do` or `agent:cancelled` does not stop it. A manual dispatch from the issue drawer works from any of these labels and replaces the old label with `agent:next` first; a re-dispatch from the run page leaves the label until the run starts.
+To re-queue an issue in closed-loop mode, add `agent:next`. The loop skips an issue that still carries `agent:state:error` or `agent:state:needs-refinement`, so remove that label as well; a leftover `agent:state:wont-do` or `agent:state:cancelled` does not stop it. A manual dispatch from the issue drawer works from any of these labels and replaces the old label with `agent:next` first; a re-dispatch from the run page leaves the label until the run starts.
 
 The `ip → next` conflict-restart transition is automatic and does not require human action. It fires when `PollCiWithNotStartedRetryAsync` detects a conflicted PR branch during CI polling. The re-dispatched run reworks a PR that was already marked ready (`RunMode.Rework`, rebased onto the base branch); a PR that is still the early draft is closed, and the run starts on a fresh branch. A run whose agent credential hit its quota or was rejected also returns to `agent:next` automatically, unless it continues on a fallback on the same job template; its work waits in the queue until the credential is resumed, or runs on its row's fallback (see [Agent Routing — Fallback Routes](agent-routing.md#fallback-routes)).
 
@@ -291,7 +291,7 @@ The `ip → next` conflict-restart transition is automatic and does not require 
 
 ### What it does each poll cycle
 
-1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-review`, `agent:epic-approved`) or an abandonment label (`agent:wont-do`, `agent:cancelled`). Only an issue that carries `agent:done`, `agent:error` or `agent:needs-refinement`, the labels a finished run leaves, is re-queued: an issue without an agent label, or one in triage, stays as it is, even when the PR's text or a mention of the PR links it.
+1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:state:in-progress`, `agent:epic`, `agent:state:review`, `agent:epic-approved`) or an abandonment label (`agent:state:wont-do`, `agent:state:cancelled`). Only an issue that carries `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement`, the labels a finished run leaves, is re-queued: an issue without an agent label, or one in triage, stays as it is, even when the PR's text or a mention of the PR links it.
 
 2. **Automated branch updates** — For every open agent PR that is behind its base branch: triggers a server-side branch update (fire-and-forget). Respects the `effectiveConcurrencyLimit` (template-level `HousekeepingConcurrencyLimit` or global fallback) — at most N updates are in-flight per repository at any time. Draft PRs and branches with active runs are skipped. PRs whose required checks failed on the head commit come last, after all other PRs, human ones included: merging the base branch rarely repairs them, and an update holds the slot. This works on GitHub; for a private repository the GitHub App needs read access to Checks and Commit statuses. Without it, and on GitLab, the checks do not change the order.
 
@@ -308,13 +308,13 @@ See [Configuration — Housekeeping](configuration.md#housekeeping) for all sett
 Any step can transition to `Failed` on error. The pipeline catches exceptions at each phase boundary and records the failure reason. Specific behaviors:
 
 - **Clone failure** — immediate fail, no retry
-- **Analysis failure** — retries up to `maxAnalysisRetries` (assessment file missing, malformed JSON, analysis too short); on exhaustion, the run fails with `agent:error` (the gate never ran, so this is not a verdict on the issue)
+- **Analysis failure** — retries up to `maxAnalysisRetries` (assessment file missing, malformed JSON, analysis too short); on exhaustion, the run fails with `agent:state:error` (the gate never ran, so this is not a verdict on the issue)
 - **Agent timeout** — fail with exit code 124
 - **Blacklisted files** — excluded from commits with a warning logged
 - **External CI timeout** — treated as gate failure, enters retry loop
 - **Push refused for workflow files** — the agent is told to rebase onto the base branch (or revert its own `.github/workflows` change); a second refusal in a row ends the retries as an infrastructure failure.
-- **Someone pushed to the branch during the run** — the next push first merges their change into the run's branch and continues. If the two conflict, the push is refused, no fix agent is started, and the run fails with `agent:error` and the reason. Their commits stay on the branch; the run's commits since its last push are lost. The push is refused in the same way when the branch history was rewritten during the run, that is, the commit the run last checked out or pushed, or a commit the run merged since and still holds, is no longer part of it: an amend, a reset or a rebase, including "Update branch" with rebase on GitHub and a merge request rebase on GitLab. A merge would bring back what was removed. Known limit: if the run merged a commit, that push failed, and the run has since rebased and then edited or deleted part of that change, a removal of the commit is not detected, and the next push can bring its content back.
-- **Cancellation** — `OperationCanceledException` caught at top level, label set to `agent:cancelled`
+- **Someone pushed to the branch during the run** — the next push first merges their change into the run's branch and continues. If the two conflict, the push is refused, no fix agent is started, and the run fails with `agent:state:error` and the reason. Their commits stay on the branch; the run's commits since its last push are lost. The push is refused in the same way when the branch history was rewritten during the run, that is, the commit the run last checked out or pushed, or a commit the run merged since and still holds, is no longer part of it: an amend, a reset or a rebase, including "Update branch" with rebase on GitHub and a merge request rebase on GitLab. A merge would bring back what was removed. Known limit: if the run merged a commit, that push failed, and the run has since rebased and then edited or deleted part of that change, a removal of the commit is not detected, and the next push can bring its content back.
+- **Cancellation** — `OperationCanceledException` caught at top level, label set to `agent:state:cancelled`
 
 When Kubernetes marks an agent Job failed because its pods crashed or ran out of memory, the agent cannot report its outcome. The Job Controller then records the failure category and the last 100 lines of the last failed pod's log on the run, and the run page shows them under "Agent pod log". The log is capped and secrets that look like `token=…` are masked. The Job Controller needs `get` on `pods/log` for this; the Helm chart grants it.
 
@@ -352,7 +352,7 @@ The run page shows the diagnosis as a card below the failure callout. The Attent
 
 ## Orphaned Label Recovery
 
-The `OrphanedLabelRecoveryService` (in `CodingAgent.Scheduler`) is a background service that detects issues stuck with the `agent:in-progress` label when no corresponding active run exists in the orchestrator. This can happen when:
+The `OrphanedLabelRecoveryService` (in `CodingAgent.Scheduler`) is a background service that detects issues stuck with the `agent:state:in-progress` label when no corresponding active run exists in the orchestrator. This can happen when:
 
 - The orchestrator crashes mid-run and restarts
 - A run is cleaned up from memory but the label swap to a terminal state fails
@@ -368,13 +368,13 @@ The `OrphanedLabelRecoveryService` (in `CodingAgent.Scheduler`) is a background 
 
 Each sweep:
 1. Collects the trackers of all pipeline job templates and the epic tracker of every enabled project, without duplicates. Only the leader Scheduler replica sweeps.
-2. For each issue provider, queries for open issues with the `agent:in-progress` label
+2. For each issue provider, queries for open issues with the `agent:state:in-progress` label
 3. Skips an issue whose WorkItem is still active or ended in the last 5 minutes (`IPipelineApiWorkItemClient.IsIssueDistributedAsync`), then re-reads its labels.
 4. If it now carries two or more status labels, keeps one by `AgentLabels.DualLabelResolutionPrecedence`; if it already carries a terminal label, leaves it.
-5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:done`. If it was Cancelled, the label becomes its final label, else `agent:cancelled`.
-6. Otherwise swaps the label to `agent:error`.
-7. Then scans open `agent:done`, `agent:error` and `agent:needs-refinement` issues and resolves any that carry a second status label (left behind by a label swap whose remove step failed) to one label, by `AgentLabels.DualLabelResolutionPrecedence`.
-8. Pull requests with `agent:in-progress` in the templates' repositories are checked the same way; their review work items are keyed by the repository.
+5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:state:done`. If it was Cancelled, the label becomes its final label, else `agent:state:cancelled`.
+6. Otherwise swaps the label to `agent:state:error`.
+7. Then scans open `agent:state:done`, `agent:state:error` and `agent:state:needs-refinement` issues and resolves any that carry a second status label (left behind by a label swap whose remove step failed) to one label, by `AgentLabels.DualLabelResolutionPrecedence`.
+8. Pull requests with `agent:state:in-progress` in the templates' repositories are checked the same way; their review work items are keyed by the repository.
 
 ### Error Handling
 
@@ -489,13 +489,13 @@ stateDiagram-v2
     err --> next : user re-queues
 ```
 
-- **Dispatch**: `agent:next` → `agent:in-progress`
-- **Success**: `agent:in-progress` → `agent:done`
-- **Failure**: `agent:in-progress` → `agent:error`
-- **Cancellation**: `agent:in-progress` → `agent:cancelled`
-- **Quota used up or login rejected**: `agent:in-progress` → `agent:next`; the credential is paused and the review is queued again, where it waits for the credential or runs on the row's fallback; with a fallback on the same job template (Claude Code, or OpenCode with the same Base URL) the review continues instead (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses))
+- **Dispatch**: `agent:next` → `agent:state:in-progress`
+- **Success**: `agent:state:in-progress` → `agent:state:done`
+- **Failure**: `agent:state:in-progress` → `agent:state:error`
+- **Cancellation**: `agent:state:in-progress` → `agent:state:cancelled`
+- **Quota used up or login rejected**: `agent:state:in-progress` → `agent:next`; the credential is paused and the review is queued again, where it waits for the credential or runs on the row's fallback; with a fallback on the same job template (Claude Code, or OpenCode with the same Base URL) the review continues instead (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses))
 
-Re-review is always explicitly triggered by the user (remove `agent:done`, re-add `agent:next`). New commits alone do NOT trigger re-review.
+Re-review is always explicitly triggered by the user (remove `agent:state:done`, re-add `agent:next`). New commits alone do NOT trigger re-review.
 
 ### Loop Mode Configuration
 
@@ -566,7 +566,7 @@ All active queues share the `ClosedLoopMaxRunsPerCycle` budget.
 - Queues are served in strict priority order. Only issues have a floor: when issues are waiting and the budget is at least 2, `MinIssueSlots` (default 1) slots of the cycle's budget are kept for them. Decomposition has no reserved slot.
 - PRs are processed in FIFO order (oldest `CreatedAt` first)
 - Draft PRs are included in review dispatch (a warning is shown in the UI)
-- PRs with `agent:error`, `agent:in-progress`, `agent:done`, or `agent:cancelled` labels are skipped
+- PRs with `agent:state:error`, `agent:state:in-progress`, `agent:state:done`, or `agent:state:cancelled` labels are skipped
 - Decomposition dispatch is additionally gated by `MaxConcurrentDecompositions`
 
 ### Issue Dependency Tracking
@@ -672,18 +672,18 @@ The `<!-- agent:pr-review -->` marker identifies the pipeline's earlier reviews.
 
 When no issues are found, the review body states: "✅ No issues found."
 
-When no reviewer configuration matches the repository labels, a comment is posted indicating no applicable reviewers were found, and the run completes with `agent:done`.
+When no reviewer configuration matches the repository labels, a comment is posted indicating no applicable reviewers were found, and the run completes with `agent:state:done`.
 
 ### Error Handling (Review Runs)
 
 Review runs follow the same error handling principles as implementation runs:
 
-- **Clone failure** — immediate fail, label set to `agent:error`
-- **Checkout failure** — immediate fail, label set to `agent:error`
+- **Clone failure** — immediate fail, label set to `agent:state:error`
+- **Checkout failure** — immediate fail, label set to `agent:state:error`
 - **Brain sync failure** — non-fatal, review continues without brain context
-- **Review agent failure or timeout** (each agent runs with `AgentTimeout`) — that agent's findings are missing and the review continues with the others; when every review agent failed, the run fails, the label is set to `agent:error` and no review is posted
-- **Posting failure** — when the inline comments cannot be posted, the review is posted without them; when that fails too, the run fails (`InfrastructureFailure`) and the label is set to `agent:error`, so the PR does not read as reviewed
-- **Cancellation** — label set to `agent:cancelled`
+- **Review agent failure or timeout** (each agent runs with `AgentTimeout`) — that agent's findings are missing and the review continues with the others; when every review agent failed, the run fails, the label is set to `agent:state:error` and no review is posted
+- **Posting failure** — when the inline comments cannot be posted, the review is posted without them; when that fails too, the run fails (`InfrastructureFailure`) and the label is set to `agent:state:error`, so the PR does not read as reviewed
+- **Cancellation** — label set to `agent:state:cancelled`
 
 
 ---
@@ -739,13 +739,13 @@ flowchart TD
 stateDiagram-v2
     [*] --> AgentEpic : User labels issue
     AgentEpic --> AgentInProgress : Phase 1 dispatched
-    AgentInProgress --> AgentEpicReview : Phase 1 success
+    AgentInProgress --> AgentReview : Phase 1 success
     AgentInProgress --> AgentError : Phase 1 failure
     AgentInProgress --> AgentCancelled : User cancels the run
     AgentInProgress --> AgentEpic : credential paused, no same-image fallback (Phase 1, automatic requeue)
     AgentInProgress --> AgentEpicApproved : credential paused, no same-image fallback (Phase 2, automatic requeue)
-    AgentEpicReview --> AgentEpic : User requests re-analysis
-    AgentEpicReview --> AgentEpicApproved : User approves plan
+    AgentReview --> AgentEpic : User requests re-analysis
+    AgentReview --> AgentEpicApproved : User approves plan
     AgentEpicApproved --> AgentInProgress : Phase 2 dispatched
     AgentInProgress --> AgentDone : Phase 2 success
     AgentError --> AgentEpic : User retries Phase 1
@@ -755,7 +755,7 @@ stateDiagram-v2
 | Label | Purpose |
 |-------|---------|
 | `agent:epic` | Triggers Phase 1 (analysis + plan generation) |
-| `agent:epic-review` | Plan posted, awaiting human approval |
+| `agent:state:review` | Plan posted, awaiting human approval |
 | `agent:epic-approved` | Triggers Phase 2 (sub-issue creation) |
 
 ### Phase 1: Analysis
@@ -766,7 +766,7 @@ stateDiagram-v2
 | 2 | Download open issues | Fetch existing issues for deduplication context |
 | 3 | Agent analysis | Agent explores codebase, generates decomposition plan |
 | 4 | Adversarial review | Validates plan quality, triggers refinement if needed |
-| 5 | Post plan | Post/update plan comment on epic, swap label to `agent:epic-review` |
+| 5 | Post plan | Post/update plan comment on epic, swap label to `agent:state:review` |
 
 Pipeline steps: `CloningRepository` → (`RunningEnvironmentSetup`) → (`SyncingBrainRepoPreRun`) → `DownloadingOpenIssues` → `ExploringCodebase` → `GeneratingPlan` → `ReviewingPlan` → `PostingPlan`. Steps in parentheses run only when configured.
 
@@ -798,11 +798,11 @@ Decomposition has no timeout of its own: each agent call, including the adversar
 
 | Scenario | Behavior |
 |----------|----------|
-| Phase 1 agent error/timeout | Label → `agent:error` |
+| Phase 1 agent error/timeout | Label → `agent:state:error` |
 | Phase 2 individual sub-issue creation failure | Transient errors: up to 3 attempts. After that, and at once for any other error, skip and continue |
 | Phase 2 creation timeout (5 min) | Mark remaining as failed, proceed to summary |
-| Phase 2 all creations failed | Label → `agent:error`, summary lists failures |
-| Phase 2 partial success | Label → `agent:done`, summary lists successes and failures |
+| Phase 2 all creations failed | Label → `agent:state:error`, summary lists failures |
+| Phase 2 partial success | Label → `agent:state:done`, summary lists successes and failures |
 
 Already-created sub-issues are never rolled back.
 
@@ -811,7 +811,7 @@ Already-created sub-issues are never rolled back.
 To re-run Phase 1 after providing feedback:
 
 1. Post a comment on the epic with your feedback
-2. Remove `agent:epic-review` and add `agent:epic`
+2. Remove `agent:state:review` and add `agent:epic`
 3. The pipeline picks up the epic on the next poll cycle
 4. The agent receives the full comment thread (including previous plan + your feedback) as context
 5. The existing plan comment is updated (not duplicated) with the revised plan
@@ -820,9 +820,9 @@ To re-run Phase 1 after providing feedback:
 
 | Error State | Recovery Action |
 |-------------|----------------|
-| Phase 1 failed (`agent:error`) | Remove `agent:error`, add `agent:epic` → re-runs Phase 1 |
-| Phase 2 failed (`agent:error`) | Remove `agent:error`, add `agent:epic-approved` → re-runs Phase 2 |
-| Phase 2 failed (`agent:error`) | Remove `agent:error`, add `agent:epic` → re-runs from Phase 1 |
+| Phase 1 failed (`agent:state:error`) | Remove `agent:state:error`, add `agent:epic` → re-runs Phase 1 |
+| Phase 2 failed (`agent:state:error`) | Remove `agent:state:error`, add `agent:epic-approved` → re-runs Phase 2 |
+| Phase 2 failed (`agent:state:error`) | Remove `agent:state:error`, add `agent:epic` → re-runs from Phase 1 |
 
 
 ## Triage Pipeline
@@ -839,18 +839,18 @@ Created → CloningRepository (executor + read-only project repositories) → Ru
 
 - `Investigating` runs the agent (phase `triage`), reads `.agent/triage-result.json` and fails the run on a missing or unknown verdict or a file over 100 KB.
 - `ReviewingRca` runs the adversarial review (phase `triage_review`) and, on CRITICAL or WARNING findings, a refinement pass (phase `triage_refinement`); a broken refined result keeps the first one. Deterministic validation runs after it.
-- `ReportingRca` sends the result to the API with the `ReportTriageResult` hub method (critical). For a label triage it then posts or updates the RCA comment (critical) and sets `agent:triage-review` (best effort). An operator triage (identifier `triage:{id}`, tracker `triage`) has no issue: every tracker operation is skipped.
+- `ReportingRca` sends the result to the API with the `ReportTriageResult` hub method (critical). For a label triage it then posts or updates the RCA comment (critical) and sets `agent:state:review` (best effort). An operator triage (identifier `triage:{id}`, tracker `triage`) has no issue: every tracker operation is skipped.
 
 ### Labels and Errors
 
 | Situation | Label |
 |---|---|
-| Result reported (any verdict) | `agent:triage-review` |
-| Run failed | `agent:error` — re-run by setting `agent:triage`, or from the app |
-| Run cancelled | `agent:cancelled` — re-run by setting `agent:triage`, or from the app |
+| Result reported (any verdict) | `agent:state:review` |
+| Run failed | `agent:state:error` — re-run by setting `agent:triage`, or from the app |
+| Run cancelled | `agent:state:cancelled` — re-run by setting `agent:triage`, or from the app |
 | Dispatch failed | back to `agent:triage` (never `agent:next`) |
 | Credential paused (quota used up or login rejected) | back to `agent:triage`; the attempt is queued again and waits for the credential or runs on the row's fallback; with a fallback on the same job template (Claude Code, or OpenCode with the same Base URL) the run continues instead |
-| Issues created in the app | `agent:done` |
-| Dismissed in the app | `agent:wont-do` |
+| Issues created in the app | `agent:state:done` |
+| Dismissed in the app | `agent:state:wont-do` |
 
 A triage run cannot create issues through the hub (`RequestCreateIssue`, `RequestCreateIssueForProvider`); it may list the open and closed issues of every enabled tracker of its project.

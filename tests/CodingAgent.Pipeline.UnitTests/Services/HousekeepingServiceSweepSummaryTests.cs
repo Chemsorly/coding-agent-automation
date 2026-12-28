@@ -101,7 +101,7 @@ public class HousekeepingServiceSweepSummaryLogTests
     private LogEvent? SweepLog(CapturingSink sink)
         => sink.Events.FirstOrDefault(e =>
             e.MessageTemplate.Text.Contains("sweep") &&
-            e.MessageTemplate.Text.Contains("agent:done"));
+            e.MessageTemplate.Text.Contains("agent:state:done"));
 
     // ── TC-L1: Mixed statuses — all five count fields populated ──────────────
 
@@ -161,7 +161,7 @@ public class HousekeepingServiceSweepSummaryLogTests
 
         await ExecAsync(svc, provider, issues, []);
 
-        SweepLog(sink).Should().BeNull("sweep log must be suppressed when no agent:done PRs are present");
+        SweepLog(sink).Should().BeNull("sweep log must be suppressed when no agent:state:done PRs are present");
     }
 
     // ── TC-L4: Re-probe resolves Unknown → log reflects final resolved state ─
@@ -217,7 +217,7 @@ public class HousekeepingServiceSweepSummaryLogTests
 
         var sweepLogs = sink.Events.Where(e =>
             e.MessageTemplate.Text.Contains("sweep") &&
-            e.MessageTemplate.Text.Contains("agent:done")).ToList();
+            e.MessageTemplate.Text.Contains("agent:state:done")).ToList();
         sweepLogs.Should().HaveCount(2, "one sweep log per ExecuteAsync call");
     }
 
@@ -510,7 +510,7 @@ public class HousekeepingServiceSweepSummaryMetricTests
             await ExecAsync(svc, provider, issues, []);
         }
 
-        measurements.Should().BeEmpty("metric must not emit when there are no agent:done PRs");
+        measurements.Should().BeEmpty("metric must not emit when there are no agent:state:done PRs");
     }
 
     // ── TC-M8: repo_provider_id tag matches parameter value ──────────────────

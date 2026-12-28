@@ -685,14 +685,6 @@ public partial class GitHubRepositoryProvider
     }
 
     /// <inheritdoc />
-    public Task<bool> EnsureAgentLabelsForPullRequestsAsync(CancellationToken ct)
-    {
-        // On GitHub, PRs share the issues label namespace — labels created for issues
-        // are already available for PRs. No additional setup needed.
-        return Task.FromResult(true);
-    }
-
-    /// <inheritdoc />
     public async Task<IReadOnlyList<string>> ExtractLinkedIssuesAsync(int prNumber, CancellationToken ct)
     {
         var issueNumbers = new HashSet<string>(StringComparer.Ordinal);

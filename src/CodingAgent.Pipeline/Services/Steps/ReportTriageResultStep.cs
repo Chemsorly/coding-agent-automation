@@ -7,7 +7,7 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// <summary>
 /// Reports a triage run's validated result to the API, which records it on the run's triage. For a tracker
 /// issue it then posts (or updates, by marker) the root cause analysis comment and sets
-/// <c>agent:triage-review</c>. Reporting and posting are critical: a person must never be asked to review a
+/// <c>agent:state:review</c>. Reporting and posting are critical: a person must never be asked to review a
 /// result that was not recorded or not shown. The label swap is not: the run's final label is set again on
 /// completion.
 /// </summary>
@@ -77,17 +77,17 @@ public sealed class ReportTriageResultStep : IPipelineStep
             return StepResult.Stop;
         context.Callbacks.EmitOutputLine("💬 Posted the root cause analysis on the issue");
 
-        context.Run.FinalLabel = AgentLabels.TriageReview;
+        context.Run.FinalLabel = AgentLabels.Review;
         try
         {
-            await context.IssueOps.SwapLabelAsync(context.Run.IssueIdentifier, AgentLabels.TriageReview, ct);
+            await context.IssueOps.SwapLabelAsync(context.Run.IssueIdentifier, AgentLabels.Review, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Activity.Current?.RecordError(ex, ct);
             context.Logger.Error(ex,
                 "Failed to swap label to {Label} on issue {IssueId}; the completion sets it again",
-                AgentLabels.TriageReview, context.Run.IssueIdentifier);
+                AgentLabels.Review, context.Run.IssueIdentifier);
         }
 
         return StepResult.Continue;

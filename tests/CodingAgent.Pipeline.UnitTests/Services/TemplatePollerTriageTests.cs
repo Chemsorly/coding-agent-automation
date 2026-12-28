@@ -97,7 +97,7 @@ public class TemplatePollerTriageTests
 
     [Theory]
     [InlineData(AgentLabels.InProgress)]
-    [InlineData(AgentLabels.TriageReview)]
+    [InlineData(AgentLabels.Review)]
     [InlineData(AgentLabels.Error)]
     [InlineData(AgentLabels.Done)]
     public async Task PollTemplateQueues_IssueAlsoCarryingAStateLabel_IsNotQueued(string stateLabel)

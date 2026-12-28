@@ -21,7 +21,7 @@ public interface IRunLifecycleManager
     /// 4. Persists to run history
     /// 5. Marks issue as complete in dedup tracker
     /// 6. Clears agent state (ActiveJobId, OrphanRestoredAt) and transitions to Idle
-    /// 7. Swaps label to agent:error
+    /// 7. Swaps label to agent:state:error
     ///
     /// Returns the removed PipelineRun, or null if the run wasn't found (already processed).
     /// Thread-safe: uses RemoveRun as atomic claim to prevent double-processing.
@@ -32,7 +32,7 @@ public interface IRunLifecycleManager
     /// Atomically terminates a run as Failed with a pre-resolved terminal label.
     /// Identical to <see cref="FailRunAsync(RunId,string,FailureReason?,CancellationToken)"/> except
     /// that <paramref name="resolvedFinalLabel"/> is assigned to <c>run.FinalLabel</c> before the
-    /// label computation step, overriding the default <c>agent:error</c> fallback.
+    /// label computation step, overriding the default <c>agent:state:error</c> fallback.
     ///
     /// <para>
     /// Only <see cref="AgentLabels.NeedsRefinement"/> is a valid value for <paramref name="resolvedFinalLabel"/>
@@ -57,7 +57,7 @@ public interface IRunLifecycleManager
     /// Spec 056 DD11 step 3: ends a run whose credential could not be used, after the caller ended its work item (Failed,
     /// <c>ProviderUnavailable</c>) and before it queues the work again: removes the in-memory run, marks the issue
     /// recently completed, clears the agent's state, writes the history row (only when the run is still known), puts the
-    /// issue's queue label back instead of <c>agent:error</c> (none for consolidation) and deletes the Job. The steps that
+    /// issue's queue label back instead of <c>agent:state:error</c> (none for consolidation) and deletes the Job. The steps that
     /// need only <paramref name="target"/> run without the in-memory run.
     /// </summary>
     Task<PipelineRun?> RequeueRunAsync(RunId runId, string reason, RequeueTarget target, CancellationToken ct);
@@ -85,7 +85,7 @@ public interface IRunLifecycleManager
     /// 4. Persists to run history
     /// 5. Marks issue as complete in dedup tracker
     /// 6. Clears agent state and transitions to Idle
-    /// 7. Swaps label to agent:cancelled
+    /// 7. Swaps label to agent:state:cancelled
     ///
     /// Returns the removed PipelineRun, or null if not found.
     /// </summary>
@@ -95,7 +95,7 @@ public interface IRunLifecycleManager
     /// Ends a run that never started, after the caller moved its work item from Pending to Cancelled: removes it from
     /// the active runs and writes the history row as cancelled with <paramref name="reason"/>. Unlike
     /// <see cref="CancelRunAsync"/> it writes no label: a person took the queue label off on purpose, and
-    /// <c>agent:cancelled</c> would keep conflict rework away from the issue. There is no agent and no Job to clean up.
+    /// <c>agent:state:cancelled</c> would keep conflict rework away from the issue. There is no agent and no Job to clean up.
     /// Returns the removed run, or null when it is not known.
     /// </summary>
     Task<PipelineRun?> CancelQueuedRunAsync(RunId runId, string reason, CancellationToken ct);
@@ -104,7 +104,7 @@ public interface IRunLifecycleManager
     /// Signals that an agent has accepted a run. Performs in order:
     /// 1. Sets AgentId on the in-memory PipelineRun
     /// 2. Sets ActiveJobId on the agent registry entry and transitions to Busy
-    /// 3. Swaps label to agent:in-progress (best-effort)
+    /// 3. Swaps label to agent:state:in-progress (best-effort)
     ///
     /// Called on every path that hands a run to an agent, so that label swap timing stays
     /// consistent: labels only change when an agent actually starts working on the issue.

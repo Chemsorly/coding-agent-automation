@@ -1,55 +1,65 @@
 namespace CodingAgent.Pipeline.Models;
 
 /// <summary>
-/// Defines the agent status labels applied to GitHub issues during pipeline execution.
-/// Only one <c>agent:*</c> label should be present on an issue at a time.
+/// The labels that drive the pipeline and show its state on issues and pull requests.
+/// <c>agent:state:*</c> labels are set by the pipeline and show where the work stands; the other
+/// <c>agent:*</c> labels are the ones a person picks to start or approve work. Only one of them all should be
+/// present at a time, except <see cref="Generated"/>, which stays next to the others.
 /// </summary>
 public static class AgentLabels
 {
+    // Set by a person: each starts or approves work
     public const string Next = "agent:next";
     // On a pull request only: asks an agent to make the changes its comments ask for
     public const string Rework = "agent:rework";
-    public const string InProgress = "agent:in-progress";
-    public const string Error = "agent:error";
-    public const string NeedsRefinement = "agent:needs-refinement";
-    public const string WontDo = "agent:wont-do";
-    public const string Cancelled = "agent:cancelled";
-    public const string Done = "agent:done";
 
     // Epic decomposition labels
     public const string Epic = "agent:epic";
-    public const string EpicReview = "agent:epic-review";
     public const string EpicApproved = "agent:epic-approved";
 
     /// <summary>On an epic: check it when all its parts are closed. The run is a triage in another mode.</summary>
     public const string EpicCheck = "agent:epic-check";
 
-    // Triage labels: agent:triage starts a triage of the issue; agent:triage-review means an attempt
-    // finished and its root cause analysis is posted. The drafts are approved in the app, never by a label.
+    /// <summary>Starts a triage of the issue. Its drafts are approved in the app, never by a label.</summary>
     public const string Triage = "agent:triage";
-    public const string TriageReview = "agent:triage-review";
+
+    // Set by the pipeline: each shows a state
+    public const string InProgress = "agent:state:in-progress";
+
+    /// <summary>
+    /// The result waits for a person: a decomposition plan to approve, or a root cause analysis with its drafts. The
+    /// comment on the issue says which, and what to do next.
+    /// </summary>
+    public const string Review = "agent:state:review";
+    public const string Error = "agent:state:error";
+    public const string NeedsRefinement = "agent:state:needs-refinement";
+    public const string WontDo = "agent:state:wont-do";
+    public const string Cancelled = "agent:state:cancelled";
+    public const string Done = "agent:state:done";
 
     // Consolidation label (applied to auto-generated issues)
     public const string Generated = "agent:generated";
 
-    /// <summary>All agent labels with their display colors (without '#' prefix).</summary>
-    public static readonly IReadOnlyList<(string Name, string Color)> Definitions = new[]
+    /// <summary>
+    /// All agent labels with their display colors (without '#' prefix) and the description the tracker shows in its
+    /// label picker (GitHub allows 100 characters).
+    /// </summary>
+    public static readonly IReadOnlyList<(string Name, string Color, string Description)> Definitions = new[]
     {
-        (Next, "0e8a16"),
-        (Rework, "0e8a16"),
-        (InProgress, "1d76db"),
-        (Error, "d73a4a"),
-        (NeedsRefinement, "fbca04"),
-        (WontDo, "cfd3d7"),
-        (Cancelled, "c5def5"),
-        (Done, "0075ca"),
-        (Generated, "bfd4f2"),
-        (Epic, "7057ff"),
-        (EpicReview, "fbca04"),
-        (EpicApproved, "0e8a16"),
-        (EpicCheck, "5319e7"),
-        (Triage, "0b7285"),
-        (TriageReview, "fbca04")
+        (Next, "0e8a16", "Add this to start: an agent implements the issue, or reviews the pull request"),
+        (Rework, "0e8a16", "Add this to a pull request: an agent makes the changes its comments ask for"),
+        (Epic, "7057ff", "Add this to start: an agent plans how to split the epic into issues"),
+        (EpicApproved, "0e8a16", "Add this to approve the plan: an agent creates the issues of the epic"),
+        (EpicCheck, "5319e7", "Add this to an epic: it is checked once all its parts are closed"),
+        (Triage, "0b7285", "Add this to start: an agent looks for the cause of the reported problem"),
+        (InProgress, "1d76db", "Set by the pipeline: an agent is working on this"),
+        (Review, "fbca04", "Set by the pipeline: the result waits for a person, see the latest comment"),
+        (Error, "d73a4a", "Set by the pipeline: the run failed"),
+        (NeedsRefinement, "fbca04", "Set by the pipeline: the issue needs more detail, see the latest comment"),
+        (WontDo, "cfd3d7", "Set by the pipeline: no change is needed, or the triage was dismissed"),
+        (Cancelled, "c5def5", "Set by the pipeline: the run was cancelled"),
+        (Done, "0075ca", "Set by the pipeline: the run finished"),
+        (Generated, "bfd4f2", "Set by the pipeline: it created this issue"),
     };
 
     /// <summary>All agent label names. Membership checks are case-insensitive.</summary>
@@ -60,7 +70,7 @@ public static class AgentLabels
     /// Agent label names that are replaced during a status swap.
     /// This is <see cref="All"/> minus <see cref="Generated"/>: <c>agent:generated</c> is a
     /// provenance/kind label that is orthogonal to pipeline status and must survive label swaps
-    /// (e.g. swapping a generated issue to <c>agent:in-progress</c> must not strip
+    /// (e.g. swapping a generated issue to <c>agent:state:in-progress</c> must not strip
     /// <c>agent:generated</c>). Only <see cref="AgentLabelOperations.SwapAsync"/> uses this set;
     /// <see cref="AgentLabelOperations.RemoveAllAsync"/> continues to use <see cref="All"/> because
     /// an explicit full-cleanup intentionally removes every agent label including provenance labels.
@@ -74,7 +84,7 @@ public static class AgentLabels
     /// <summary>Labels representing terminal pipeline states — should not be overwritten by recovery services.</summary>
     public static readonly IReadOnlySet<string> TerminalLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        Done, Error, NeedsRefinement, WontDo, Cancelled, EpicReview, TriageReview
+        Done, Error, NeedsRefinement, WontDo, Cancelled, Review
     };
 
     /// <summary>
@@ -82,20 +92,19 @@ public static class AgentLabels
     /// Manual dispatch from the issue drawer treats them as a force-requeue: it clears them and sets
     /// <c>agent:next</c> before creating the <c>WorkItem</c>.
     /// <para>
-    /// Includes <c>agent:done</c> — a completed issue must not be re-dispatched automatically.
-    /// Includes <c>agent:epic-review</c> — an epic awaiting approval of its plan continues only once a
+    /// Includes <c>agent:state:done</c> — a completed issue must not be re-dispatched automatically.
+    /// Includes <c>agent:state:review</c> — an epic awaiting approval of its plan continues only once a
     /// person sets <c>agent:epic-approved</c> (decisions.md, "Epic decomposition: two-phase with human
-    /// gate"), so the drawer rejects its manual dispatch instead of force-requeuing it.
-    /// Includes <c>agent:triage-review</c> for the same reason: a triaged issue waits for a person to
-    /// create its drafts in the app or to request a re-run.
-    /// <c>agent:in-progress</c> is intentionally absent: a second WorkItem for an issue that is
+    /// gate"), and a triaged issue waits for a person to create its drafts in the app or to request a
+    /// re-run. The drawer rejects its manual dispatch instead of force-requeuing it.
+    /// <c>agent:state:in-progress</c> is intentionally absent: a second WorkItem for an issue that is
     /// already running is blocked by the partial unique index on <c>WorkItems</c>, not this set.
     /// <c>agent:next</c> is also absent: it is the normal pre-dispatch signal and must not block dispatch.
     /// </para>
     /// </summary>
     public static readonly IReadOnlySet<string> DispatchIneligibleLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        Done, Error, NeedsRefinement, WontDo, Cancelled, EpicReview, TriageReview
+        Done, Error, NeedsRefinement, WontDo, Cancelled, Review
     };
 
     /// <summary>
@@ -123,7 +132,7 @@ public static class AgentLabels
         InProgress,
         Epic,
         EpicApproved,
-        EpicReview,
+        Review,
         EpicCheck,
     };
 
@@ -133,12 +142,12 @@ public static class AgentLabels
     /// Distinct from <see cref="HousekeepingActiveLabels"/> to avoid affecting stale-branch cleanup,
     /// which should still delete branches for these abandoned issues.
     /// <para>
-    /// <c>agent:done</c> is intentionally <em>excluded</em>: it means the agent completed a run,
+    /// <c>agent:state:done</c> is intentionally <em>excluded</em>: it means the agent completed a run,
     /// but the resulting PR may still be open and conflicted. An open conflicted PR always needs
     /// rework regardless of the issue's current label.
     /// </para>
     /// <para>
-    /// <c>agent:error</c> and <c>agent:needs-refinement</c> are intentionally excluded —
+    /// <c>agent:state:error</c> and <c>agent:state:needs-refinement</c> are intentionally excluded —
     /// they are human-placed signals that the issue should be re-queued for rework.
     /// </para>
     /// Membership checks are case-insensitive.
@@ -193,7 +202,7 @@ public static class AgentLabels
     /// </summary>
     public static readonly IReadOnlyList<string> DualLabelResolutionPrecedence = new[]
     {
-        Done, Error, NeedsRefinement, WontDo, Cancelled, EpicReview, TriageReview, EpicApproved,
+        Done, Error, NeedsRefinement, WontDo, Cancelled, Review, EpicApproved,
         InProgress, Epic, EpicCheck, Triage, Rework, Next
     };
 }

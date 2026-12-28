@@ -1084,13 +1084,13 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
             "owner/repo#pending-regression", "ip-reg", "rp-reg",
             PipelineRunType.Implementation, CancellationToken.None);
 
-        // Label swap to agent:in-progress happens at enqueue time (DistributeAndFinalizeAsync).
+        // Label swap to agent:state:in-progress happens at enqueue time (DistributeAndFinalizeAsync).
         // Here we verify the accept path (AgentAcceptedRunAsync) does NOT double-swap.
         _mockLabelService.Verify(
             l => l.SwapLabelAsync("ip-reg", "owner/repo#pending-regression", AgentLabels.InProgress,
                 LabelTargetKind.Issue, It.IsAny<CancellationToken>()),
             Times.Once,
-            "label must be swapped to agent:in-progress exactly once — at enqueue time, not again at pod assignment");
+            "label must be swapped to agent:state:in-progress exactly once — at enqueue time, not again at pod assignment");
 
         await _lifecycleManager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded);
 

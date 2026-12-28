@@ -319,7 +319,7 @@ public sealed class RealGitReworkTests : HeadlessE2ETestBase
     ///   <item>The WorkItem ends <c>Succeeded</c>, and the only pull request is 51, ready, with a new body.</item>
     ///   <item>The remote branch has the branch's file, main's file and the new file, with both older commit messages.</item>
     ///   <item>The remote branch tip is not the seeded tip, so the force push landed; <c>main</c> has no new file.</item>
-    ///   <item>The issue ends <c>agent:done</c> alone.</item>
+    ///   <item>The issue ends <c>agent:state:done</c> alone.</item>
     /// </list>
     /// </summary>
     [Fact]
@@ -539,9 +539,9 @@ public sealed class RealGitReworkTests : HeadlessE2ETestBase
     // ── L3: housekeeping to rework ──────────────────────────────────────────────────
 
     /// <summary>
-    /// Closes the loop from a conflicted pull request to the rework run. The issue is <c>agent:done</c> and its pull
+    /// Closes the loop from a conflicted pull request to the rework run. The issue is <c>agent:state:done</c> and its pull
     /// request conflicts with main. One housekeeping cycle relabels the issue <c>agent:next</c>; the real worker then
-    /// reworks the same pull request, main wins on the conflicting file, and the issue ends <c>agent:done</c>.
+    /// reworks the same pull request, main wins on the conflicting file, and the issue ends <c>agent:state:done</c>.
     ///
     /// <para>
     /// The pull request keeps its <c>Conflicted</c> mergeability during the run. That is harmless because no pipeline
@@ -550,7 +550,7 @@ public sealed class RealGitReworkTests : HeadlessE2ETestBase
     ///
     /// Asserts: the labels are exactly <c>agent:next</c> after housekeeping; then the WorkItem ends <c>Succeeded</c>,
     /// pull request 51 is the only one, <c>src/Shared.cs</c> is main's version, the new file is on the branch and the
-    /// labels are exactly <c>agent:done</c>.
+    /// labels are exactly <c>agent:state:done</c>.
     /// </summary>
     [Fact]
     public async Task WhenPrConflicts_HousekeepingRelabelShouldLeadToReworkOfTheSamePr()

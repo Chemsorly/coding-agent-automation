@@ -120,9 +120,9 @@ public sealed class IssueReworkService : IIssueReworkService
     /// (see <see cref="AgentLabels.HousekeepingActiveLabels"/>) or an abandonment label
     /// (see <see cref="AgentLabels.HousekeepingTerminalReworkBlockers"/>), or carries none of
     /// <see cref="ReworkTargetLabels"/>, in which case it returns early without modifying any labels.
-    /// <c>agent:error</c>, <c>agent:needs-refinement</c>, and <c>agent:done</c> are the rework
+    /// <c>agent:state:error</c>, <c>agent:state:needs-refinement</c>, and <c>agent:state:done</c> are the rework
     /// targets — an open conflicted PR needs another agent run whichever of them the issue carries.
-    /// <c>agent:wont-do</c> and <c>agent:cancelled</c> block re-queue, as these represent explicit
+    /// <c>agent:state:wont-do</c> and <c>agent:state:cancelled</c> block re-queue, as these represent explicit
     /// human decisions to abandon the work.
     /// With <paramref name="requiredReferences"/>, one of them must point to the fetched issue: a reference that
     /// names its repository may mean the same number of another repository.
@@ -169,7 +169,7 @@ public sealed class IssueReworkService : IIssueReworkService
         if (issue.Labels.Any(l => AgentLabels.HousekeepingTerminalReworkBlockers.Contains(l)))
         {
             _logger.Debug(
-                "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has an abandonment label (agent:wont-do or agent:cancelled) — skipping rework swap",
+                "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has an abandonment label (agent:state:wont-do or agent:state:cancelled) — skipping rework swap",
                 issueIdString, prNumber);
             return;
         }
@@ -177,7 +177,7 @@ public sealed class IssueReworkService : IIssueReworkService
         if (!issue.Labels.Any(l => ReworkTargetLabels.Contains(l)))
         {
             _logger.Debug(
-                "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has none of agent:done, agent:error or agent:needs-refinement — skipping rework swap",
+                "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has none of agent:state:done, agent:state:error or agent:state:needs-refinement — skipping rework swap",
                 issueIdString, prNumber);
             return;
         }

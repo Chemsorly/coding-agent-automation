@@ -401,7 +401,7 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
     }
 
     // Not Cancelled: an agent that reports Cancelled after the server gave up was stopped by that
-    // timeout, so the failure stands and the run keeps agent:error (#3009). agent:cancelled would read
+    // timeout, so the failure stands and the run keeps agent:state:error (#3009). agent:state:cancelled would read
     // as an operator's abandon and block rework.
     private static bool IsRecoverableTargetStatus(WorkItemStatus desiredStatus)
         => desiredStatus is WorkItemStatus.Running or WorkItemStatus.Succeeded or WorkItemStatus.Failed;

@@ -358,7 +358,7 @@ public class AgentHubTests
     {
         AgentLabels.All.Should().NotBeEmpty();
         AgentLabels.All.Should().Contain("agent:next");
-        AgentLabels.All.Should().Contain("agent:in-progress");
+        AgentLabels.All.Should().Contain("agent:state:in-progress");
     }
 
     // ── PipelineRun ─────────────────────────────────────────────────────

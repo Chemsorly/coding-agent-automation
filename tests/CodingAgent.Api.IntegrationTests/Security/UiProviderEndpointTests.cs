@@ -532,7 +532,7 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
     {
         await SeedAsync(GitHubIssue());
         var provider = IssueProviderFor(KeyCanary);
-        provider.SetupSequence(p => p.InitializeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
+        provider.SetupSequence(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
         var masked = await MaskedAsync(IssueId, ProviderKind.Issue);
 
         (await Providers().InitializeAsync(masked)).Should().Be(new UiProviderCheck(true, "Repository initialized successfully."));
@@ -542,7 +542,7 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
     [Fact]
     public async Task Initialize_AProviderFailure_IsRefusedWithItsMessage()
     {
-        IssueProviderFor("init-failure-key").Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        IssueProviderFor("init-failure-key").Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Bad credentials"));
 
         var initialize = () => Providers().InitializeAsync(
@@ -556,11 +556,15 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
     {
         await SeedAsync(GitHubIssue());
         var provider = IssueProviderFor(KeyCanary);
-        provider.Setup(p => p.HasAgentLabelsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        provider.Setup(p => p.EnsureAgentLabelsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        provider.Setup(p => p.HasAgentLabelsAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        provider.Setup(p => p.EnsureAgentLabelsAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         (await Providers().HasAgentLabelsAsync(IssueId)).Should().BeFalse();
         (await Providers().EnsureAgentLabelsAsync(IssueId)).Should().BeTrue();
+        // No template uses the tracker yet: it gets the labels to implement issues, not those of epics or triage.
+        provider.Verify(p => p.EnsureAgentLabelsAsync(
+            It.Is<IReadOnlySet<string>>(l => l.Contains(AgentLabels.Next) && !l.Contains(AgentLabels.Epic) && !l.Contains(AgentLabels.Triage)),
+            It.IsAny<CancellationToken>()), Times.Once);
         var unknown = () => Providers().HasAgentLabelsAsync(NewId);
         await unknown.Should().ThrowAsync<InvalidOperationException>();
     }

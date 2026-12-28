@@ -367,7 +367,7 @@ public sealed class AddRepositoryTests(ConnectionsApiFactory api)
     public async Task AFailureToCreateLabels_IsANote(string outcome, string? note)
     {
         var tracker = new Mock<IIssueProvider>();
-        var ensure = tracker.Setup(t => t.EnsureAgentLabelsAsync(It.IsAny<CancellationToken>()));
+        var ensure = tracker.Setup(t => t.EnsureAgentLabelsAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()));
         if (outcome == "throws")
             ensure.ThrowsAsync(new InvalidOperationException("no access"));
         else
@@ -379,6 +379,6 @@ public sealed class AddRepositoryTests(ConnectionsApiFactory api)
 
         said.Should().Be(note);
         template.Should().NotBeNull();
-        tracker.Verify(t => t.EnsureAgentLabelsAsync(It.IsAny<CancellationToken>()), Times.Once);
+        tracker.Verify(t => t.EnsureAgentLabelsAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

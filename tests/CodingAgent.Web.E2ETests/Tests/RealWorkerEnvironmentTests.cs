@@ -381,7 +381,7 @@ public sealed class RealWorkerEnvironmentTests : HeadlessE2ETestBase
     }
 
     /// <summary>
-    /// A setup step exits with code 3. The run fails with the step's message and the issue ends <c>agent:error</c>, no agent
+    /// A setup step exits with code 3. The run fails with the step's message and the issue ends <c>agent:state:error</c>, no agent
     /// call is made, and no pull request is created.
     ///
     /// <para>

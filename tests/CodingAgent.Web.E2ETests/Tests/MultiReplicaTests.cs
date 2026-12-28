@@ -879,12 +879,12 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
     // ── NR: NeedsRefinement label correctness across replicas (Issue #3009) ──
 
     // TODO: [WARNING] Missing test coverage for the JobController-timeout acceptance criterion.
-    // The issue requires: "A run first failed by the JobController (timeout) keeps agent:error when
+    // The issue requires: "A run first failed by the JobController (timeout) keeps agent:state:error when
     // the agent's own Cancelled report is processed later on either replica. Its label is never
-    // agent:cancelled, and the issue always keeps exactly one agent:*  label."
-    // A test should: (a) fail a run via FailRunAsync (resolvedFinalLabel=null → agent:error) on one
+    // agent:state:cancelled, and the issue always keeps exactly one agent:*  label."
+    // A test should: (a) fail a run via FailRunAsync (resolvedFinalLabel=null → agent:state:error) on one
     // replica, then (b) call HandleJobCompletedAsync with a Cancelled payload on the other replica,
-    // and assert the final label is agent:error, agent:cancelled was never added, and exactly one
+    // and assert the final label is agent:state:error, agent:state:cancelled was never added, and exactly one
     // agent:* label is present. See MultiReplicaTests for the NR1/NR2 pattern to follow.
     // Note: this scenario is currently satisfied incidentally by the runWasAlive=false path in
     // RegularJobCompletionStrategy (see [WARNING] in that file), but has no dedicated test.
@@ -893,7 +893,7 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
 
     /// <summary>
     /// Simulates the same-replica scenario: HTTP Failed POST is processed by Replica1 (same
-    /// replica where the agent's hub connection lives). The label is set to agent:needs-refinement
+    /// replica where the agent's hub connection lives). The label is set to agent:state:needs-refinement
     /// by <see cref="IRunLifecycleManager.FailRunWithLabelAsync"/>. The subsequent hub
     /// <c>ReportJobCompleted</c> would be short-circuited by <c>GuardActiveJob</c> on the
     /// same replica; here we exercise only the HTTP path and verify the label.
@@ -907,7 +907,7 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
     // GuardActiveJob were broken and the hub path proceeded after FailRunWithLabelAsync, this test would
     // still pass because it only checks label state after the HTTP leg. To fully satisfy the acceptance
     // criterion for the same-replica ordering, extend this test to also invoke HandleJobCompletedAsync
-    // with a NeedsRefinement payload and assert agent:error was still never added.
+    // with a NeedsRefinement payload and assert agent:state:error was still never added.
     // See review finding [WARNING] #1 (TestQualityReviewer).
     [Fact]
     public async Task NR1_NeedsRefinement_HttpOnReplica1_LabelIsNeedsRefinement_NeverError()
@@ -931,7 +931,7 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
         Fixture.RunService1.AddRun(run);
         await Task.Yield(); // allow write-through to settle
 
-        // Act: HTTP Failed POST on Replica1 with agent:needs-refinement as the resolved label
+        // Act: HTTP Failed POST on Replica1 with agent:state:needs-refinement as the resolved label
         var result = await Fixture.LifecycleManager1.FailRunWithLabelAsync(
             new RunId(runId),
             "Analysis gate: issue needs more detail",
@@ -943,14 +943,14 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
         result!.FinalLabel.Should().Be(AgentLabels.NeedsRefinement,
             "FailRunWithLabelAsync must set run.FinalLabel to the resolved label before label-swap");
 
-        // Label swap: agent:needs-refinement was added to the issue, agent:error was never added
+        // Label swap: agent:state:needs-refinement was added to the issue, agent:state:error was never added
         var labelChanges = Fixture.FakeProviders.IssueProvider.LabelChanges;
         labelChanges.Should().Contain(
             c => c.Identifier == issueId && c.Label == AgentLabels.NeedsRefinement && c.Added,
-            "the issue must receive the agent:needs-refinement label");
+            "the issue must receive the agent:state:needs-refinement label");
         labelChanges.Should().NotContain(
             c => c.Label == AgentLabels.Error && c.Added,
-            "agent:error must never be added — the HTTP path sets agent:needs-refinement directly");
+            "agent:state:error must never be added — the HTTP path sets agent:state:needs-refinement directly");
     }
 
     /// <summary>
@@ -993,9 +993,9 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
         Fixture.RunService1.AddRun(run);
         await Task.Yield();
 
-        // Act step 1: HTTP Failed POST on Replica2 (the other replica) with agent:needs-refinement.
+        // Act step 1: HTTP Failed POST on Replica2 (the other replica) with agent:state:needs-refinement.
         // FailRunWithLabelAsync removes the run from shared Redis (SREM from active set) and swaps
-        // the label to agent:needs-refinement.
+        // the label to agent:state:needs-refinement.
         var httpResult = await Fixture.LifecycleManager2.FailRunWithLabelAsync(
             new RunId(runId),
             "Analysis gate: needs more detail",
@@ -1003,16 +1003,16 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
             FailureReason.AgentError);
 
         httpResult.Should().NotBeNull(
-            "Replica2's HTTP path must find the run and terminate it with agent:needs-refinement");
+            "Replica2's HTTP path must find the run and terminate it with agent:state:needs-refinement");
 
         // Capture label state after HTTP path
         var labelChangesAfterHttp = Fixture.FakeProviders.IssueProvider.LabelChanges.ToList();
         labelChangesAfterHttp.Should().Contain(
             c => c.Identifier == issueId && c.Label == AgentLabels.NeedsRefinement && c.Added,
-            "agent:needs-refinement must be added by the HTTP path on Replica2");
+            "agent:state:needs-refinement must be added by the HTTP path on Replica2");
         labelChangesAfterHttp.Should().NotContain(
             c => c.Label == AgentLabels.Error && c.Added,
-            "agent:error must not be added by the HTTP path");
+            "agent:state:error must not be added by the HTTP path");
 
         // Act step 2: Simulate hub ReportJobCompleted arriving on Replica1 via HandleJobCompletedAsync.
         //
@@ -1036,14 +1036,14 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
             hubPayload,
             CancellationToken.None);
 
-        // Assert: final label state is unchanged — still only agent:needs-refinement, never agent:error
+        // Assert: final label state is unchanged — still only agent:state:needs-refinement, never agent:state:error
         var labelChangesAfterHub = Fixture.FakeProviders.IssueProvider.LabelChanges.ToList();
         labelChangesAfterHub.Should().Contain(
             c => c.Identifier == issueId && c.Label == AgentLabels.NeedsRefinement && c.Added,
-            "agent:needs-refinement must still be present after the hub path ran on Replica1");
+            "agent:state:needs-refinement must still be present after the hub path ran on Replica1");
         labelChangesAfterHub.Should().NotContain(
             c => c.Label == AgentLabels.Error && c.Added,
-            "agent:error must never be added — skipLabelSwap=true in HandleJobCompletedAsync " +
+            "agent:state:error must never be added — skipLabelSwap=true in HandleJobCompletedAsync " +
             "prevents the second swap when CompleteRunAsync returns null");
 
         // The label changes list must have exactly one add (NeedsRefinement) — no spurious second swap.
@@ -1051,7 +1051,7 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
         // SwapLabelAsync twice (once by HTTP path, once by hub path), adding NeedsRefinement twice.
         var nrAdds = labelChangesAfterHub.Count(c => c.Label == AgentLabels.NeedsRefinement && c.Added);
         nrAdds.Should().Be(1,
-            "agent:needs-refinement should be added exactly once — a second add indicates " +
+            "agent:state:needs-refinement should be added exactly once — a second add indicates " +
             "the skip-label-swap fix is not working (HandleJobCompletedAsync called SwapLabelAsync " +
             "even though CompleteRunAsync returned null)");
     }

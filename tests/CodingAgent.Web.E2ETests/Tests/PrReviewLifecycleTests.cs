@@ -17,9 +17,9 @@ namespace CodingAgent.Web.E2ETests.Tests;
 /// <summary>
 /// E2E tests for PR review lifecycle behaviours that require a browser:
 /// <list type="bullet">
-///   <item>Scenario 1 — Review failure applies <c>agent:error</c> to the PR.</item>
-///   <item>Scenario 2 — Cancelling a live review from the Work page applies <c>agent:cancelled</c>.</item>
-///   <item>Scenario 3 — Re-review after <c>agent:done</c> → <c>agent:next</c> swap creates a second run.</item>
+///   <item>Scenario 1 — Review failure applies <c>agent:state:error</c> to the PR.</item>
+///   <item>Scenario 2 — Cancelling a live review from the Work page applies <c>agent:state:cancelled</c>.</item>
+///   <item>Scenario 3 — Re-review after <c>agent:state:done</c> → <c>agent:next</c> swap creates a second run.</item>
 ///   <item>Scenario 5 — Draft PR shows the DRAFT badge and warning text in the drawer.</item>
 /// </list>
 /// </summary>
@@ -72,12 +72,12 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Scenario 1 — Review failure → agent:error label applied to the PR
+    // Scenario 1 — Review failure → agent:state:error label applied to the PR
     // ═══════════════════════════════════════════════════════════════════════
 
     /// <summary>
     /// When the agent completes a review run as Failed, the PR's label is swapped to
-    /// <c>agent:error</c> (not <c>agent:done</c>).
+    /// <c>agent:state:error</c> (not <c>agent:state:done</c>).
     ///
     /// <para>
     /// Label routing: <c>PipelineRun.LabelTargetKind == PullRequest</c> for review runs →
@@ -123,10 +123,10 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
         Assert.Equal("101", assignment.IssueIdentifier);
         Assert.Equal(PipelineRunType.Review, assignment.RunType);
 
-        // Agent completes as Failed — AgentJobLifecycleService derives agent:error from PipelineStep.Failed
+        // Agent completes as Failed — AgentJobLifecycleService derives agent:state:error from PipelineStep.Failed
         // TODO: AcceptAndCompleteJobAsync uses only the SignalR path (not HTTP POST /api/work-items/{id}/status).
         // AgentJobLifecycleService's skipLabelSwap guard means if ReportJobCompleted arrives after the run is
-        // removed (e.g. during teardown race), the label swap is silently skipped and agent:error is never
+        // removed (e.g. during teardown race), the label swap is silently skipped and agent:state:error is never
         // written, causing the Assert.Contains below to fail intermittently. Consider using
         // CompleteLikeProductionAsync (HTTP primary channel) for more robustness on the Failed label path.
         await fakeAgent.AcceptAndCompleteJobAsync(assignment.JobId, PipelineStep.Failed);
@@ -136,7 +136,7 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
         Assert.Equal(PipelineStep.Failed, completedRun.FinalStep);
         Assert.Equal(PipelineRunType.Review, completedRun.RunType);
 
-        // Assert: agent:error was applied to the PR, not agent:done
+        // Assert: agent:state:error was applied to the PR, not agent:state:done
         // TODO: WaitForHistoryAsync returns when CompleteRunAsync writes the history entry, but
         // PostCompletionBookkeepingAsync (which does the PR label swap) runs immediately after in the
         // same async method. Reading PrLabelChanges here without a WaitUntilAsync guard can race with
@@ -145,16 +145,16 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
             .Where(c => c.Action == "Add" && c.PrNumber == prNumber)
             .Select(c => c.Label)
             .ToList();
-        Assert.Contains("agent:error", prAdds);
-        Assert.DoesNotContain("agent:done", prAdds);
+        Assert.Contains("agent:state:error", prAdds);
+        Assert.DoesNotContain("agent:state:done", prAdds);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Scenario 2 — Review cancel → agent:cancelled label applied to the PR
+    // Scenario 2 — Review cancel → agent:state:cancelled label applied to the PR
     // ═══════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Cancelling a live review from the Work page applies <c>agent:cancelled</c> to the PR.
+    /// Cancelling a live review from the Work page applies <c>agent:state:cancelled</c> to the PR.
     ///
     /// <para>
     /// Critical ordering: the agent must call <c>AcceptJobAsync</c> before the UI cancel is
@@ -229,26 +229,26 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
             TimeSpan.FromSeconds(30));
         Assert.NotNull(cancelledRun);
 
-        // Assert: agent:cancelled was applied to the PR
+        // Assert: agent:state:cancelled was applied to the PR
         // Label routing for Review runs: LabelTargetKind.PullRequest → SwapPrLabelAsync → PrLabelChanges
         await WaitUntilAsync(
             () => Fixture.RepositoryProvider.PrLabelChanges
-                .Any(c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:cancelled"),
+                .Any(c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:state:cancelled"),
             TimeSpan.FromSeconds(15));
 
         var prAdds = Fixture.RepositoryProvider.PrLabelChanges
             .Where(c => c.Action == "Add" && c.PrNumber == prNumber)
             .Select(c => c.Label)
             .ToList();
-        Assert.Contains("agent:cancelled", prAdds);
+        Assert.Contains("agent:state:cancelled", prAdds);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Scenario 3 — Re-review: remove agent:done, re-add agent:next, dispatch again
+    // Scenario 3 — Re-review: remove agent:state:done, re-add agent:next, dispatch again
     // ═══════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// After a completed review, removing <c>agent:done</c> and adding <c>agent:next</c> allows
+    /// After a completed review, removing <c>agent:state:done</c> and adding <c>agent:next</c> allows
     /// a second manual dispatch that creates a second independent review run for the same PR.
     /// </summary>
     [Fact]
@@ -301,19 +301,19 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
         Assert.Equal(PipelineStep.Completed, run1.FinalStep);
         Assert.Equal(PipelineRunType.Review, run1.RunType);
 
-        // agent:done must be in PrLabelChanges after the first run
+        // agent:state:done must be in PrLabelChanges after the first run
         // TODO: WaitForHistoryAsync returns when CompleteRunAsync writes the history entry, but
         // the PR label swap (PostCompletionBookkeepingAsync) runs immediately after — there is a
         // narrow race window where this assertion can read PrLabelChanges before the swap fires.
-        // Wrap in WaitUntilAsync (as done for agent:cancelled in Scenario 2) to eliminate the race.
+        // Wrap in WaitUntilAsync (as done for agent:state:cancelled in Scenario 2) to eliminate the race.
         Assert.Contains(
             Fixture.RepositoryProvider.PrLabelChanges,
-            c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:done");
+            c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:state:done");
 
         // ── Operator re-queues the review ────────────────────────────────────
         // Use provider methods (not direct list mutation) so PrLabelChanges tracks the changes
         // and PullRequestSummary.Labels is updated correctly.
-        await Fixture.RepositoryProvider.RemovePrLabelAsync(prNumber, "agent:done", CancellationToken.None);
+        await Fixture.RepositoryProvider.RemovePrLabelAsync(prNumber, "agent:state:done", CancellationToken.None);
         await Fixture.RepositoryProvider.AddPrLabelAsync(prNumber, "agent:next", CancellationToken.None);
 
         // ── Second review dispatch ───────────────────────────────────────────
@@ -324,7 +324,7 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
         // the entire cooldown window — SelectPrAsync would always time out.
         // We bypass the orchestration dedup guard and dispatch directly via IWorkDistributor,
         // which is what the browser UI ultimately calls. This tests the re-review pipeline
-        // behaviour (two runs created, second agent:done applied) without exercising the
+        // behaviour (two runs created, second agent:state:done applied) without exercising the
         // browser drawer for the second dispatch — the first dispatch test already covers the
         // drawer UI path.
         var distributor = Fixture.ApiServices.GetRequiredService<IWorkDistributor>();
@@ -376,16 +376,16 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
             string.Join(", ", reviewRuns.Select(r => $"{r.RunId}({r.FinalStep})")));
         Assert.All(reviewRuns, r => Assert.Equal(PipelineStep.Completed, r.FinalStep));
 
-        // Assert: two agent:done adds appear in PrLabelChanges (one per completed review)
+        // Assert: two agent:state:done adds appear in PrLabelChanges (one per completed review)
         // TODO: This assertion is vulnerable to the same dedup-guard race described on ResetJobAssigned
         // above. If the dedup guard fires and the second dispatch is silently rejected (UI shows success
-        // but no new run is created), only one agent:done will be in PrLabelChanges and Assert.Equal(2, ...)
+        // but no new run is created), only one agent:state:done will be in PrLabelChanges and Assert.Equal(2, ...)
         // will fail with a confusing message that doesn't point to the root cause (dedup guard).
         var doneAdds = Fixture.RepositoryProvider.PrLabelChanges
-            .Count(c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:done");
-        // Assert at least 2 agent:done additions (one per completed review).
+            .Count(c => c.Action == "Add" && c.PrNumber == prNumber && c.Label == "agent:state:done");
+        // Assert at least 2 agent:state:done additions (one per completed review).
         Assert.True(doneAdds >= 2,
-            $"Expected at least 2 'agent:done' adds for PR {prNumber}, got {doneAdds}");
+            $"Expected at least 2 'agent:state:done' adds for PR {prNumber}, got {doneAdds}");
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -467,7 +467,7 @@ public sealed class PrReviewLifecycleBrowserTests : E2ETestBase
 /// <summary>
 /// Headless E2E tests for PR review lifecycle behaviours that only check state:
 /// <list type="bullet">
-///   <item>Scenario 4 — Loop skip labels: PRs with agent:error, agent:in-progress, agent:done, or agent:cancelled are skipped by one loop cycle.</item>
+///   <item>Scenario 4 — Loop skip labels: PRs with agent:state:error, agent:state:in-progress, agent:state:done, or agent:state:cancelled are skipped by one loop cycle.</item>
 ///   <item>Scenario 6 — Linked issues: closing keywords and full issue URLs in the PR body are resolved at dispatch time.</item>
 /// </list>
 /// </summary>
@@ -495,8 +495,8 @@ public sealed class PrReviewLifecycleHeadlessTests : HeadlessE2ETestBase
 
     /// <summary>
     /// One loop cycle dispatches only the PR that has solely <c>agent:next</c>. PRs that also
-    /// carry <c>agent:error</c>, <c>agent:in-progress</c>, <c>agent:done</c>, or
-    /// <c>agent:cancelled</c> are filtered by <c>TryDequeueValidPr</c> in
+    /// carry <c>agent:state:error</c>, <c>agent:state:in-progress</c>, <c>agent:state:done</c>, or
+    /// <c>agent:state:cancelled</c> are filtered by <c>TryDequeueValidPr</c> in
     /// <c>DispatchScheduler.Reviews.cs</c>.
     ///
     /// <para>
@@ -527,7 +527,7 @@ public sealed class PrReviewLifecycleHeadlessTests : HeadlessE2ETestBase
             Identifier = "201",
             Title = "Error PR",
             Description = "",
-            Labels = new[] { "agent:next", "agent:error" },
+            Labels = new[] { "agent:next", "agent:state:error" },
             BranchName = "feature/error",
             TargetBranch = "main",
             Url = "https://github.com/e2e-org/e2e-repo/pull/201",
@@ -539,7 +539,7 @@ public sealed class PrReviewLifecycleHeadlessTests : HeadlessE2ETestBase
             Identifier = "202",
             Title = "In-progress PR",
             Description = "",
-            Labels = new[] { "agent:next", "agent:in-progress" },
+            Labels = new[] { "agent:next", "agent:state:in-progress" },
             BranchName = "feature/inprogress",
             TargetBranch = "main",
             Url = "https://github.com/e2e-org/e2e-repo/pull/202",
@@ -551,7 +551,7 @@ public sealed class PrReviewLifecycleHeadlessTests : HeadlessE2ETestBase
             Identifier = "203",
             Title = "Done PR",
             Description = "",
-            Labels = new[] { "agent:next", "agent:done" },
+            Labels = new[] { "agent:next", "agent:state:done" },
             BranchName = "feature/done",
             TargetBranch = "main",
             Url = "https://github.com/e2e-org/e2e-repo/pull/203",
@@ -563,7 +563,7 @@ public sealed class PrReviewLifecycleHeadlessTests : HeadlessE2ETestBase
             Identifier = "204",
             Title = "Cancelled PR",
             Description = "",
-            Labels = new[] { "agent:next", "agent:cancelled" },
+            Labels = new[] { "agent:next", "agent:state:cancelled" },
             BranchName = "feature/cancelled",
             TargetBranch = "main",
             Url = "https://github.com/e2e-org/e2e-repo/pull/204",
@@ -625,15 +625,15 @@ public sealed class PrReviewLifecycleHeadlessTests : HeadlessE2ETestBase
             var completedRun = await WaitForHistoryAsync(r => r.IssueIdentifier == "200");
             Assert.Equal(PipelineStep.Completed, completedRun.FinalStep);
 
-            // Assert: PRs 201-204 were never dispatched (no agent:in-progress added for them)
+            // Assert: PRs 201-204 were never dispatched (no agent:state:in-progress added for them)
             // TODO: This negative assertion checks absence of dispatch activity but does not verify
             // that the skip-labelled PRs (201-204) still carry their original labels — a regression
-            // that inadvertently mutates those labels (without applying agent:in-progress) would not
+            // that inadvertently mutates those labels (without applying agent:state:in-progress) would not
             // be caught here.
             var labelAddsFor201To204 = Fixture.RepositoryProvider.PrLabelChanges
                 .Where(c => c.Action == "Add"
                     && c.PrNumber is >= 201 and <= 204
-                    && c.Label == "agent:in-progress")
+                    && c.Label == "agent:state:in-progress")
                 .ToList();
             Assert.Empty(labelAddsFor201To204);
 

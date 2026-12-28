@@ -12,7 +12,7 @@ namespace CodingAgent.Web.UnitTests.Services;
 
 /// <summary>
 /// Spec 056 DD11 step 3, req 6.3 (task 6.2): a run whose credential could not be used ends with a history row, its queue
-/// label back (never <c>agent:error</c>) and its Job deleted — also when the in-memory run is already gone.
+/// label back (never <c>agent:state:error</c>) and its Job deleted — also when the in-memory run is already gone.
 /// </summary>
 public sealed class RunLifecycleManagerRequeueTests
 {

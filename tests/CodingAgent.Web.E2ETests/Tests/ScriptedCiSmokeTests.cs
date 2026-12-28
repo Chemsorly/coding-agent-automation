@@ -220,7 +220,7 @@ public sealed class ScriptedCiSmokeTests : HeadlessE2ETestBase
     ///   <item>The work item ends <c>Succeeded</c>.</item>
     ///   <item><see cref="InMemoryPipelineProvider.ValidateCalls"/> is at least 1: the worker resolved the provider.</item>
     ///   <item>The first wait names the run's <c>feature/auto-5301-</c> branch and the fake repository's head SHA.</item>
-    ///   <item>The issue ends with <c>agent:done</c>.</item>
+    ///   <item>The issue ends with <c>agent:state:done</c>.</item>
     /// </list>
     /// </summary>
     [Fact]

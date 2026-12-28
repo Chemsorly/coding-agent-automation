@@ -189,10 +189,10 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
     {
         return new TheoryData<string, string, JobCompletionPayload, string>
         {
-            // R1 — Completed, PR created → agent:done
+            // R1 — Completed, PR created → agent:state:done
             {
                 "3089-r1-done",
-                "R1: Completed with PR → agent:done",
+                "R1: Completed with PR → agent:state:done",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Completed,
@@ -211,10 +211,10 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
                 },
                 AgentLabels.Done
             },
-            // R2 — Completed with FinalLabel=agent:wont-do → agent:wont-do (hub-path only)
+            // R2 — Completed with FinalLabel=agent:state:wont-do → agent:state:wont-do (hub-path only)
             {
                 "3089-r2-wontdo",
-                "R2: Completed WontDo → agent:wont-do",
+                "R2: Completed WontDo → agent:state:wont-do",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Completed,
@@ -236,10 +236,10 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
                 },
                 AgentLabels.WontDo
             },
-            // R3 — Failed, NotReady, FinalLabel=agent:needs-refinement → agent:needs-refinement
+            // R3 — Failed, NotReady, FinalLabel=agent:state:needs-refinement → agent:state:needs-refinement
             {
                 "3089-r3-nr",
-                "R3: Failed NotReady → agent:needs-refinement",
+                "R3: Failed NotReady → agent:state:needs-refinement",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Failed,
@@ -260,16 +260,16 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
                 },
                 AgentLabels.NeedsRefinement
             },
-            // R4 — Failed, quality gates exhausted, IsDraftPr=true → agent:error
-            // NOTE: R4 and R5 both expect agent:error but represent distinct code paths.
+            // R4 — Failed, quality gates exhausted, IsDraftPr=true → agent:state:error
+            // NOTE: R4 and R5 both expect agent:state:error but represent distinct code paths.
             // R4 is the draft-PR path (quality gates exhausted, IsDraftPr=true, FinalLabel=null —
             // the error label is resolved by ResolveFailedFinalLabel from IsDraftPr).
             // R5 is any other agent error (IsDraftPr=false, FinalLabel=null — resolved by default).
             // Keep them as separate rows to pin that IsDraftPr=true does not accidentally route
-            // to a label other than agent:error (e.g. a misrouted agent:needs-refinement).
+            // to a label other than agent:state:error (e.g. a misrouted agent:state:needs-refinement).
             {
                 "3089-r4-draft-error",
-                "R4: Failed DraftPr exhausted → agent:error",
+                "R4: Failed DraftPr exhausted → agent:state:error",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Failed,
@@ -291,10 +291,10 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
                 },
                 AgentLabels.Error
             },
-            // R5 — Failed, other error, no FinalLabel → agent:error
+            // R5 — Failed, other error, no FinalLabel → agent:state:error
             {
                 "3089-r5-error",
-                "R5: Failed other error → agent:error",
+                "R5: Failed other error → agent:state:error",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Failed,
@@ -314,10 +314,10 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
                 },
                 AgentLabels.Error
             },
-            // R6 — Cancelled → agent:cancelled
+            // R6 — Cancelled → agent:state:cancelled
             {
                 "3089-r6-cancelled",
-                "R6: Cancelled → agent:cancelled",
+                "R6: Cancelled → agent:state:cancelled",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Cancelled,
@@ -345,11 +345,11 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
     {
         return new TheoryData<string, int, string, JobCompletionPayload, string>
         {
-            // Rev1 — Review Completed → agent:done on the PR
+            // Rev1 — Review Completed → agent:state:done on the PR
             {
                 "99",
                 99,
-                "Rev1: PR review completed → agent:done",
+                "Rev1: PR review completed → agent:state:done",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Completed,
@@ -367,11 +367,11 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
                 },
                 AgentLabels.Done
             },
-            // Rev2 — Review Failed → agent:error on the PR
+            // Rev2 — Review Failed → agent:state:error on the PR
             {
                 "88",
                 88,
-                "Rev2: PR review failed → agent:error",
+                "Rev2: PR review failed → agent:state:error",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Failed,
@@ -390,11 +390,11 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
                 },
                 AgentLabels.Error
             },
-            // Rev3 — Review Cancelled → agent:cancelled on the PR
+            // Rev3 — Review Cancelled → agent:state:cancelled on the PR
             {
                 "77",
                 77,
-                "Rev3: PR review cancelled → agent:cancelled",
+                "Rev3: PR review cancelled → agent:state:cancelled",
                 new JobCompletionPayload
                 {
                     FinalStep = PipelineStep.Cancelled,
@@ -655,17 +655,17 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
     /// HH1: Hub fires first for a Succeeded run, then HTTP arrives.
     ///
     /// <para>
-    /// The hub applies <c>agent:done</c>. The subsequent HTTP POST finds the WorkItem already in
+    /// The hub applies <c>agent:state:done</c>. The subsequent HTTP POST finds the WorkItem already in
     /// <c>Succeeded</c> state; <c>TransitionAsync</c>'s pre-read guard returns
     /// <c>AlreadyAtTarget</c> for <c>Succeeded</c> and exits without calling any lifecycle method.
-    /// Final state must be identical to the <c>HttpThenHub</c> result: exactly <c>agent:done</c>.
+    /// Final state must be identical to the <c>HttpThenHub</c> result: exactly <c>agent:state:done</c>.
     /// </para>
     /// </summary>
     [Fact]
     public async Task HubThenHttp_Succeeded_LabelIsDone_SameAsHttpThenHub()
     {
         const string issueId = "3089-hh1-done";
-        await SeedImplementationIssueAsync(issueId, "HH1: HubThenHttp Succeeded → agent:done");
+        await SeedImplementationIssueAsync(issueId, "HH1: HubThenHttp Succeeded → agent:state:done");
 
         await using var agent = new FakeAgentClient($"agent-{issueId}", AgentSelector);
         await agent.ConnectAsync(AgentHubUrl, Fixture.ApiKey);
@@ -705,17 +705,17 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
     /// HH2: Hub fires first for a needs-refinement run, then HTTP arrives.
     ///
     /// <para>
-    /// When the hub fires first with <c>FinalStep=Failed, FinalLabel=agent:needs-refinement</c>:
+    /// When the hub fires first with <c>FinalStep=Failed, FinalLabel=agent:state:needs-refinement</c>:
     /// the hub path reads <c>FinalLabel</c> from the payload, sees it is in <c>AgentLabels.All</c>,
     /// and applies it directly via <c>SwapLabelAsync</c>. The run is still alive at this point
-    /// (<c>skipLabelSwap=false</c>), so <c>agent:needs-refinement</c> is applied.
+    /// (<c>skipLabelSwap=false</c>), so <c>agent:state:needs-refinement</c> is applied.
     /// The HTTP POST then arrives; <c>TransitionDetailedAsync(Failed→Failed)</c> is rejected
     /// and <c>FailRunWithLabelAsync</c> does NOT run.
     /// </para>
     ///
     /// <para>
     /// Net result: <b>both <c>HttpThenHub</c> and <c>HubThenHttp</c> produce
-    /// <c>agent:needs-refinement</c></b> because the hub path reads <c>FinalLabel</c> from the
+    /// <c>agent:state:needs-refinement</c></b> because the hub path reads <c>FinalLabel</c> from the
     /// SignalR payload directly. The production two-channel sequence is therefore symmetric for
     /// this outcome.
     /// </para>
@@ -724,7 +724,7 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
     public async Task HubThenHttp_NeedsRefinement_LabelIsNeedsRefinement_SameAsHttpThenHub()
     {
         const string issueId = "3089-hh2-nr";
-        await SeedImplementationIssueAsync(issueId, "HH2: HubThenHttp NeedsRefinement → agent:needs-refinement");
+        await SeedImplementationIssueAsync(issueId, "HH2: HubThenHttp NeedsRefinement → agent:state:needs-refinement");
 
         await using var agent = new FakeAgentClient($"agent-{issueId}", AgentSelector);
         await agent.ConnectAsync(AgentHubUrl, Fixture.ApiKey);
@@ -736,7 +736,7 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
         await agent.AcceptJobAsync(assignment.JobId);
 
         // Act — hub fires first (reports Failed with FinalLabel=NeedsRefinement), then HTTP arrives.
-        // The hub applies agent:needs-refinement (FinalLabel is in AgentLabels.All, run is still
+        // The hub applies agent:state:needs-refinement (FinalLabel is in AgentLabels.All, run is still
         // alive so skipLabelSwap=false). The HTTP POST then finds Failed→Failed rejected and exits.
         await agent.CompleteLikeProductionAsync(assignment.JobId, new JobCompletionPayload
         {
@@ -761,7 +761,7 @@ public sealed class TerminalLabelOutcomeTests : HeadlessE2ETestBase
             r => r.IssueIdentifier == issueId && r.FinalStep == PipelineStep.Failed,
             TimeSpan.FromSeconds(15));
 
-        // Both HubThenHttp and HttpThenHub produce agent:needs-refinement:
+        // Both HubThenHttp and HttpThenHub produce agent:state:needs-refinement:
         // - HttpThenHub: HTTP applies NeedsRefinement via FailRunWithLabelAsync; hub sees
         //   skipLabelSwap=true and does not overwrite.
         // - HubThenHttp: hub applies NeedsRefinement from FinalLabel (run still alive);

@@ -213,7 +213,7 @@ public sealed class RealWorkerInterruptionTests : HeadlessE2ETestBase
 
     /// <summary>
     /// An operator cancels the run during code generation. The API moves the work item to Cancelled, swaps the label to
-    /// <c>agent:cancelled</c> and writes the history row, then Kubernetes deletes the Job and sends SIGTERM to the pod.
+    /// <c>agent:state:cancelled</c> and writes the history row, then Kubernetes deletes the Job and sends SIGTERM to the pod.
     /// The test plays Kubernetes by stopping the worker's host.
     ///
     /// <para>
@@ -223,7 +223,7 @@ public sealed class RealWorkerInterruptionTests : HeadlessE2ETestBase
     /// </para>
     ///
     /// <para>
-    /// The run ends Cancelled with no pull request and no <c>agent:done</c>. The worker's exit code is not asserted here:
+    /// The run ends Cancelled with no pull request and no <c>agent:state:done</c>. The worker's exit code is not asserted here:
     /// <see cref="WhenSigtermHitsMidRun_ShouldPostNoTerminalStatusAndExit143"/> covers it.
     /// </para>
     /// </summary>
@@ -343,7 +343,7 @@ public sealed class RealWorkerInterruptionTests : HeadlessE2ETestBase
     /// <summary>
     /// The hub connection breaks during code generation and comes back. The worker's SignalR client reconnects on its
     /// own and registers again with its active job, so the API links the new connection to the same run. The run then
-    /// finishes with exactly one terminal label, <c>agent:done</c>.
+    /// finishes with exactly one terminal label, <c>agent:state:done</c>.
     ///
     /// <para>
     /// All the worker's traffic goes through a <see cref="TcpDropProxy"/>, which resets every open socket on both sides.
@@ -403,7 +403,7 @@ public sealed class RealWorkerInterruptionTests : HeadlessE2ETestBase
             {
                 AgentLabels.Done, AgentLabels.Error, AgentLabels.Cancelled, AgentLabels.NeedsRefinement, AgentLabels.WontDo
             };
-            // Distinct on purpose: the completion path itself adds agent:done twice in every run, drop or not, so the
+            // Distinct on purpose: the completion path itself adds agent:state:done twice in every run, drop or not, so the
             // number of adds cannot show a duplicated report. The history row and pull request counts below do.
             Fixture.IssueProvider.LabelChanges
                 .Where(c => c.Identifier == issueId && c.Added && terminalLabels.Contains(c.Label))

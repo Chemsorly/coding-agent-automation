@@ -31,9 +31,9 @@ The rules a plausible change could break. Details are in the linked entries.
 - Agent-produced JSON is read leniently; orchestrator JSON is written strictly. ([JSON](#dual-json-options-strict-write-default-lenient-read-lenient))
 - The confidence gate fails closed. ([Confidence gate](#confidence-gate-is-intentionally-fail-closed))
 - Critical-path failures are fatal, enrichment failures are not; new steps are non-fatal unless a later step needs their output. ([Partial failure](#partial-failure-contract-enrichment-steps-are-non-fatal-critical-path-steps-are-fatal))
-- Exhausted retries end in a draft PR labeled `agent:error`. ([Draft PR](#draft-pr-is-the-retry-exhausted-fallback)) A run that hits its credential's limit is queued again instead, and its credential paused. ([Paused credential](#a-paused-credential-holds-work-unless-its-route-row-names-a-fallback))
+- Exhausted retries end in a draft PR labeled `agent:state:error`. ([Draft PR](#draft-pr-is-the-retry-exhausted-fallback)) A run that hits its credential's limit is queued again instead, and its credential paused. ([Paused credential](#a-paused-credential-holds-work-unless-its-route-row-names-a-fallback))
 - A PR that changes quality-gate configuration stays a draft until a person marks it ready. ([Gate configuration](#a-pr-that-changes-quality-gate-configuration-stays-a-draft))
-- `agent:done` means every step finished and post-PR CI passed. ([agent:done](#agentdone-ordering-full-pipeline--post-pr-ci-before-label-is-set))
+- `agent:state:done` means every step finished and post-PR CI passed. ([agent:state:done](#agentstatedone-ordering-full-pipeline--post-pr-ci-before-label-is-set))
 - A label swap adds the new label before it removes the old one. ([Label swap](#label-swap-add-first-ordering-for-crash-safety))
 - Reviewers run in isolated sessions. ([Isolated review](#code-review-always-uses-isolated-sessions-no-shared-mode))
 - Durable agent output gets an adversarial review step with its own switch. ([Adversarial review](#adversarial-review-is-a-default-pattern-for-all-durable-agent-outputs))
@@ -52,7 +52,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Runs write only their own inbox file in the brain; only the brain review changes the skills; read-only brains are never written. ([Brain](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills))
 - Prompt structure (scope fences, calibration, verification) is not configurable. ([Prompts](#prompt-architecture-layered-composition-with-non-overridable-structural-guardrails))
 - No setting or gate tunes itself: feedback is collected and shown, and the operator decides. Only the brain review feeds results back into runs. ([Feedback](#feedback-loop-data-collection-only-automated-calibration-explicitly-deferred))
-- Conflicted pipeline PRs (never PRs from forks) are reworked when their issue carries `agent:done`, `agent:error` or `agent:needs-refinement`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-only-issues-a-finished-run-left), [Fail-closed rework](#conflict-rework-is-skipped-when-the-active-runs-cant-be-read))
+- Conflicted pipeline PRs (never PRs from forks) are reworked when their issue carries `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-only-issues-a-finished-run-left), [Fail-closed rework](#conflict-rework-is-skipped-when-the-active-runs-cant-be-read))
 - Every pipeline progress line is also a structured log entry with the run ID. ([Telemetry](#telemetry-philosophy-instrument-every-decision-point-for-full-run-traceability))
 
 ## Deployment and topology
@@ -66,7 +66,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Agent Jobs: Kubernetes retries pods, the agent records outcomes
 <!-- 2026-10-03 -->
-**Rule:** An agent pod exits 0 exactly when its run's outcome is recorded (or the work item was already terminal), whatever the outcome, and never reports a status for SIGTERM. Any other exit leaves the retry to the Job: a drain, eviction, preemption or node loss (pod condition `DisruptionTarget`) is replaced without spending `backoffLimit`, while a crash or OOM kill counts against it (2 retries, each a full rerun within the same `AgentTimeout`). While the API gives no HTTP response, the agent waits instead of exiting. The JobController acts only on a Job's `Complete` or `Failed` condition, never on pod counters, and records a failed Job as `InfrastructureFailure` (never claimed), `Timeout` (`DeadlineExceeded`) or `ExitCodeFailure` (with the last pod's termination). Every final failure ends in `agent:error` for a human to requeue.
+**Rule:** An agent pod exits 0 exactly when its run's outcome is recorded (or the work item was already terminal), whatever the outcome, and never reports a status for SIGTERM. Any other exit leaves the retry to the Job: a drain, eviction, preemption or node loss (pod condition `DisruptionTarget`) is replaced without spending `backoffLimit`, while a crash or OOM kill counts against it (2 retries, each a full rerun within the same `AgentTimeout`). While the API gives no HTTP response, the agent waits instead of exiting. The JobController acts only on a Job's `Complete` or `Failed` condition, never on pod counters, and records a failed Job as `InfrastructureFailure` (never claimed), `Timeout` (`DeadlineExceeded`) or `ExitCodeFailure` (with the last pod's termination). Every final failure ends in `agent:state:error` for a human to requeue.
 **Why:** In production the retry budget went to control-plane outages and nightly node drains instead of agent crashes, a drained run reported itself Cancelled, and a Job still inside its retry backoff was failed early. One owner per failure keeps recovery inside Kubernetes Job semantics. **Accepting:** after a hard node loss the replacement waits until the old pod is gone (the node returns or its node object is deleted); a deterministic OOM reruns up to three times; a rerun starts from scratch.
 **Not:** app-level requeue of infrastructure failures; a remaining-budget check before a rerun; reporting SIGTERM as Cancelled.
 **Revisit when:** reruns from scratch cost too much, or replacements wait long after node losses.
@@ -175,7 +175,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Agents can't set labels that mark a human approval
 <!-- 2026-08-14; updated 2026-12-23 -->
-**Rule:** Agents can't set labels that mark a human approval (`AgentLabels.DispatchGatedLabels`, today only `agent:epic-approved`), in any casing. `RequestLabelChange` ignores such requests with a warning, and a completion that names one as its final label gets the outcome label instead (`agent:done`, `agent:error` or `agent:cancelled`), on every completion path. Every new human-approval label joins this set.
+**Rule:** Agents can't set labels that mark a human approval (`AgentLabels.DispatchGatedLabels`, today only `agent:epic-approved`), in any casing. `RequestLabelChange` ignores such requests with a warning, and a completion that names one as its final label gets the outcome label instead (`agent:state:done`, `agent:state:error` or `agent:state:cancelled`), on every completion path. Every new human-approval label joins this set.
 **Why:** An agent must not escalate its own privileges by setting its own transition label.
 **Not:** per-label gating config; webhook approval gates.
 **Revisit when:** a human gate needs something other than a label. The first such gate is triage approval, an operator action in the app ([Triage](#triage-project-wide-investigation-issues-created-by-a-person-in-the-app)); agents can't reach it because the triage API is operator-tier and the hub refuses issue creation for every run but a decomposition run.
@@ -271,7 +271,7 @@ The rules a plausible change could break. Details are in the linked entries.
 ### Queued work starts only while its queue label is there
 <!-- 2026-12-22 -->
 **Rule:** Right before work that the loop queued starts, the system checks that the label that queued it is still on the issue or pull request. If a person took it off, or the pull request is closed, the work leaves the queue: the run is recorded as cancelled, and no label is written. If the tracker can't be read, the work waits; it never starts unconfirmed and is never dropped on a guess. A broken tracker holds only its own work. Manual work is not checked, because it never needed the label.
-**Why:** Removing the label is how a person withdraws queued work. The queue sweep alone leaves a gap until its next cycle and can be switched off: 19 withdrawn items stayed queued that way, four of them for merged issues. The owner wants the check at the moment of the start, so nothing races with the sweep. `agent:cancelled` would keep conflict rework away from an issue the person only took off the queue.
+**Why:** Removing the label is how a person withdraws queued work. The queue sweep alone leaves a gap until its next cycle and can be switched off: 19 withdrawn items stayed queued that way, four of them for merged issues. The owner wants the check at the moment of the start, so nothing races with the sweep. `agent:state:cancelled` would keep conflict rework away from an issue the person only took off the queue.
 **Accepting:** one tracker request per start; a tracker outage holds its queued work until about a minute after it recovers; an issue that was closed with its label still on is left to the sweep.
 **Not:** starting unchecked when the tracker fails; checking every waiting item each cycle; relying on the sweep.
 **Revisit when:** trackers push label changes to the system.
@@ -332,7 +332,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### A gate verdict ends the run as completed, not failed
 <!-- 2026-12-10 -->
-**Rule:** When the analysis gate returns an issue (not ready, or won't do), the run ends `Completed` and the work item `Succeeded`; the issue label (`agent:needs-refinement`, `agent:wont-do`) comes from the run's `FinalLabel`, and the run's stored outcome (`RunOutcome`) says which verdict it was. Only a run that could not do its work ends `Failed`.
+**Rule:** When the analysis gate returns an issue (not ready, or won't do), the run ends `Completed` and the work item `Succeeded`; the issue label (`agent:state:needs-refinement`, `agent:state:wont-do`) comes from the run's `FinalLabel`, and the run's stored outcome (`RunOutcome`) says which verdict it was. Only a run that could not do its work ends `Failed`.
 **Why:** A not-ready run that ended `Failed` showed as a failure on the Runs page, lowered the success rate and was counted twice by the attention badge, although the run worked.
 **Not:** a new `WorkItemStatus` or `PipelineStep` per verdict; label routing that depends on the run status.
 
@@ -361,7 +361,7 @@ The rules a plausible change could break. Details are in the linked entries.
 **Rule:** The analysis confidence gate treats unknown values as not ready, and any blocking issue forces not ready whatever the recommendation.
 **Why:** The pipeline opens real PRs on real repos, and reviewer time is the bottleneck, so missing a valid run costs less than a broken PR. Analysis retries absorb transient model problems.
 **Not:** fail-open with an early quality-gate check; strictness per project.
-**Revisit when:** false negatives become a measurable drag (watch the `agent:needs-refinement` rate).
+**Revisit when:** false negatives become a measurable drag (watch the `agent:state:needs-refinement` rate).
 
 ### Partial failure contract: enrichment steps are non-fatal, critical path steps are fatal
 <!-- 2026-07-04 -->
@@ -379,22 +379,22 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Draft PR is the retry-exhausted fallback
 <!-- 2026-07-04 -->
-**Rule:** When quality gates still fail after all retries, the pipeline opens a draft PR with the work, labeled `agent:error`, instead of only failing the run. A run that stops because its credential's quota is used up or its login was rejected opens no draft PR: it is queued again ([A paused credential holds work](#a-paused-credential-holds-work-unless-its-route-row-names-a-fallback)).
+**Rule:** When quality gates still fail after all retries, the pipeline opens a draft PR with the work, labeled `agent:state:error`, instead of only failing the run. A run that stops because its credential's quota is used up or its login was rejected opens no draft PR: it is queued again ([A paused credential holds work](#a-paused-credential-holds-work-unless-its-route-row-names-a-fallback)).
 **Why:** People see what the agent tried and can finish it without digging through logs.
 **Not:** failing without a PR; a summary comment only.
 **Revisit when:** abandoned draft PRs become a measurable housekeeping burden.
 
 ### A PR that changes quality-gate configuration stays a draft
 <!-- 2026-10-10 -->
-**Rule:** When a PR changes files that configure a quality gate (analyzers, coverage, lint or CI), or its list of changed files can't be read completely, the pipeline leaves it a draft and says why in the PR body. The run still ends as completed, with `agent:done`. After a rework that still changes such a file, a ready PR becomes a draft again.
+**Rule:** When a PR changes files that configure a quality gate (analyzers, coverage, lint or CI), or its list of changed files can't be read completely, the pipeline leaves it a draft and says why in the PR body. The run still ends as completed, with `agent:state:done`. After a rework that still changes such a file, a ready PR becomes a draft again.
 **Why:** Fix rounds had widened coverage exclusions to get past the gate, and two such PRs were merged. The prompts ask agents to fix the cause instead, but a model can ignore a prompt. Marking the PR ready is a person's sign-off.
-**Accepting:** an issue with `agent:done` can have a draft PR; a configuration change that a person wanted needs the sign-off again after each rework.
+**Accepting:** an issue with `agent:state:done` can have a draft PR; a configuration change that a person wanted needs the sign-off again after each rework.
 **Not:** a setting for the list of files; a separate label or a failed outcome.
 
-### agent:done ordering: full pipeline + post-PR CI before label is set
+### agent:state:done ordering: full pipeline + post-PR CI before label is set
 <!-- 2026-09-30 -->
-**Rule:** `agent:done` is set only after every step, post-PR enrichment included, has finished and CI on the PR's head commit has passed. A ready-for-review PR can exist while enrichment still runs. A CI failure on the head commit after promotion makes the run an error.
-**Why:** A reviewer who sees `agent:done` must be able to trust that CI is green.
+**Rule:** `agent:state:done` is set only after every step, post-PR enrichment included, has finished and CI on the PR's head commit has passed. A ready-for-review PR can exist while enrichment still runs. A CI failure on the head commit after promotion makes the run an error.
+**Why:** A reviewer who sees `agent:state:done` must be able to trust that CI is green.
 **Not:** done at PR creation (the old behavior marked failing PRs done); done after CI but before enrichment.
 **Revisit when:** enrichment gets slow enough that the delay confuses operators, or post-PR CI is expected to fail.
 
@@ -404,6 +404,14 @@ The rules a plausible change could break. Details are in the linked entries.
 **Why:** The early draft makes progress visible, the template guarantees the structure, and the narrative explains what and why. Stdout mixes in tool output and reasoning, which scrambled PR bodies in production. **Accepting:** without the file, the PR has only the generated part.
 **Not:** fully agent-written bodies; template-only bodies; parsing stdout with markers.
 **Revisit when:** reviewers find the narrative unhelpful; then drop it to save tokens.
+
+### State labels have their own prefix, and a repository gets only the labels it uses
+<!-- 2026-12-28 -->
+**Rule:** Labels the pipeline sets to show a state are named `agent:state:*`; the labels a person adds to start or approve work are not. A result that waits for a person is always `agent:state:review`, whatever kind of run left it, and the comment says what to do next. The polling loop creates the labels of the features that are switched on, and no others.
+**Why:** With 15 labels in one list, nobody could see which ones are theirs to pick. Only the pipeline knows which features a repository uses, and a label must exist before a person can pick it.
+**Accepting:** `agent:state:review` alone does not say whether a plan or a triage waits. State labels still steer: `agent:state:error` and `agent:state:needs-refinement` block a new run until they are removed. A feature that is switched off leaves its labels behind.
+**Not:** a review label per kind of run; removing `agent:generated`, which the refactoring scan, the duplicate check for sub-issues and the epic's parts on GitLab read; support for the former names.
+**Revisit when:** people add state labels by hand, or expect a new `agent:next` to win over a leftover state label.
 
 ### Label swap: add-first ordering for crash safety
 <!-- 2026-07-04 -->
@@ -477,7 +485,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Epic decomposition: two-phase with human gate
 <!-- 2026-07-25; sub-issue size 2026-08-14 -->
-**Rule:** In phase 1 the agent explores, plans, has the plan reviewed adversarially, posts it on the epic and sets `agent:epic-review`. Phase 2 creates the sub-issues, and it starts only after a person sets `agent:epic-approved`. Each sub-issue is one agent run with one verification criterion and at most `MaxDecompositionSubIssueFiles` files (default 12).
+**Rule:** In phase 1 the agent explores, plans, has the plan reviewed adversarially, posts it on the epic and sets `agent:state:review`. Phase 2 creates the sub-issues, and it starts only after a person sets `agent:epic-approved`. Each sub-issue is one agent run with one verification criterion and at most `MaxDecompositionSubIssueFiles` files (default 12).
 **Why:** The human gate stops a bad plan from creating many issues that all fail. The limit of 12 rests on agents routinely handling changes of 10–15 files; it is a low-confidence estimate, not measured on sub-issues.
 **Not:** auto-approval after a clean review (possible later); fully autonomous decomposition; a limit of 5 (fragments the work) or 20 and more (no evidence).
 **Revisit when:** outcomes from 50 or more sub-issues show errors rising with file count, or auto-approval is built.
@@ -506,9 +514,9 @@ The rules a plausible change could break. Details are in the linked entries.
 ### Refactoring consolidation loop: autonomous up to PR creation, merge is human-gated
 <!-- 2026-07-25 -->
 **Rule:** The refactoring loop runs from proposal through review, issue creation, implementation and PR without human approval, and it may create up to `MaxRefactoringProposals` (at most 10) issues per scan. Merging stays a human action.
-**Why:** Adversarial review, wont-do tracking and `agent:needs-refinement` gate quality well enough before the merge review, and the merge is the human checkpoint.
+**Why:** Adversarial review, wont-do tracking and `agent:state:needs-refinement` gate quality well enough before the merge review, and the merge is the human checkpoint.
 **Not:** approval at issue creation; auto-merge for small issues.
-**Revisit when:** merged loop PRs keep causing regressions, or more than 30% of proposals end as `agent:needs-refinement` or `agent:wont-do`.
+**Revisit when:** merged loop PRs keep causing regressions, or more than 30% of proposals end as `agent:state:needs-refinement` or `agent:state:wont-do`.
 
 ### Refactoring scan issues are independent; ordered work goes through epics
 <!-- 2026-10-10 -->
@@ -540,15 +548,15 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Conflict rework re-queues only issues a finished run left
 <!-- 2026-09-21, revised 2026-12-23 -->
-**Rule:** When a pipeline PR (branch `feature/auto-*` in the repository itself; a PR from a fork never counts) conflicts with main, each issue linked to it goes back to `agent:next` if it carries `agent:done`, `agent:error` or `agent:needs-refinement`. An issue with an active label, `agent:wont-do`, `agent:cancelled`, a triage label or no agent label stays as it is.
+**Rule:** When a pipeline PR (branch `feature/auto-*` in the repository itself; a PR from a fork never counts) conflicts with main, each issue linked to it goes back to `agent:next` if it carries `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement`. An issue with an active label, `agent:state:wont-do`, `agent:state:cancelled`, a triage label or no agent label stays as it is.
 **Why:** An open conflicted PR needs rework whichever way its run ended, so all three labels a finished run leaves qualify. The links come from text anyone can write: the PR's title and body, and any issue that mentions the PR. `agent:next` is the human acceptance signal, so only issues the pipeline already ran on are re-queued; only an explicit human decision to abandon the issue stops their rework.
 **Accepting:** an issue a person relabelled by hand (agent labels removed, or moved to triage) is no longer re-queued by conflict rework; to rework its PR, set `agent:next` by hand.
-**Not:** re-queueing from any label except the abandonment ones (the rule until 2026-12-23); blocking `agent:done`; recognising the pipeline's PRs by branch name alone.
-**Revisit when:** an `agent:done` issue is re-dispatched although its PR was already merged or closed; then also check the PR state.
+**Not:** re-queueing from any label except the abandonment ones (the rule until 2026-12-23); blocking `agent:state:done`; recognising the pipeline's PRs by branch name alone.
+**Revisit when:** an `agent:state:done` issue is re-dispatched although its PR was already merged or closed; then also check the PR state.
 
 ### Stale-branch cleanup spares only branches with queued or running work
 <!-- 2026-09-21 -->
-**Rule:** Stale-branch cleanup spares a branch whose issue has a queued or in-progress label: `agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-approved` or `agent:epic-review`. Done, error, needs-refinement, wont-do and cancelled labels don't protect a branch; an open PR does.
+**Rule:** Stale-branch cleanup spares a branch whose issue has a queued or in-progress label: `agent:next`, `agent:state:in-progress`, `agent:epic`, `agent:epic-approved` or `agent:state:review`. Done, error, needs-refinement, wont-do and cancelled labels don't protect a branch; an open PR does.
 **Why:** Cleanup is for branches left over after a merge or an abandonment, so only labels that mean work is queued or running protect a branch.
 **Not:** all non-terminal labels; the full label state machine.
 **Revisit when:** a new active-work label is added; it joins the set if it means work is in progress.
@@ -783,7 +791,7 @@ A setting's limits are standard `[Range]` attributes, the one source for the API
 ### A paused credential holds work unless its route row names a fallback
 <!-- 2026-11-07; fallback routes 2026-12-18 (spec 061) -->
 **Rule:** Every route is billed to a credential: Kiro, Claude subscription, Claude API key, or one OpenCode credential per backend. When an agent reports that a call's credential has used up its quota or had its login rejected, the API pauses that credential (until the reset time the provider names, or until resumed) and, unless the run continues on its fallback, ends the run without a draft PR, puts the issue back to its queue label and queues the same work as a new work item, with its retry count, priority and enqueue time. A route row can name one optional fallback. It takes new work while any credential of the row's route is paused, when Fallback routes is on and the fallback is available; dispatch goes back to the route as soon as its credential is available, and there is one level. A refused run continues in its pod when the fallback is on the same job template (Claude Code, or OpenCode with the same Base URL), at most once per run. Otherwise work waits as before, with the pause as its reason; chats on a paused credential are refused and never fall back; work on other credentials runs. Global operators pause and resume by hand. An automatic pause never replaces an operator's pause. Waits that only an operator ends sort behind other queued work, and a stop for a credential and fallback credential pair, or for a template, applies only to the dispatch loop's current cycle, so held work never blocks other work. Like [Agent concurrency](#agent-concurrency-helm-sets-the-ceiling-the-ui-the-operators-limit-chats-count), the pause is global: one Kiro subscription serves every project.
-**Why:** On 2026-11-02 the Kiro monthly limit ran out during a batch: 35 runs failed one after another as agent errors, each with a draft PR and `agent:error`, and the queue kept dispatching into the wall. A profile's enabled flag could not express "this subscription is empty until the 1st" and was removed with the Claude `auto` mode, which silently switched between subscription and API key. A fallback is optional and per row because an unattended switch usually lands on a paid API key, so the admin chooses which task types are worth it.
+**Why:** On 2026-11-02 the Kiro monthly limit ran out during a batch: 35 runs failed one after another as agent errors, each with a draft PR and `agent:state:error`, and the queue kept dispatching into the wall. A profile's enabled flag could not express "this subscription is empty until the 1st" and was removed with the Claude `auto` mode, which silently switched between subscription and API key. A fallback is optional and per row because an unattended switch usually lands on a paid API key, so the admin chooses which task types are worth it.
 **Accepting:** an operator still has to notice the banner where a row has no fallback; a requeued run starts from scratch; one fallback level; a pause by hand or by threshold does not move a running run; a run that switched counts under its fallback's model on `pipeline.run.outcomes`; a fallback to the API key is billed per token.
 **Not:** fallback chains; a fallback for chats; moving running work when a credential is paused by hand or by threshold; retrying a used-up quota; a profile enabled flag; a draft PR for a run that hit a provider limit; moving the ended item back to Pending; a fallback to any profile that no route row names (see [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers)).
 **Revisit when:** one fallback level is not enough, or a tool other than OpenCode gets several credentials.

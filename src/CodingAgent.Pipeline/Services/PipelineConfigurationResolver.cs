@@ -263,7 +263,7 @@ public static class PipelineConfigurationResolver
     /// A value of 0 or below can arrive from storage (direct DB edit, a row that pre-dates the
     /// [Range(1,20)] annotation, or any non-API save path that bypasses
     /// <see cref="PipelineSettingsValidator"/>). Without this guard, <c>CreateSubIssuesStep</c>
-    /// would silently mark every proposal as SkippedByCap and post an agent:error outcome, and
+    /// would silently mark every proposal as SkippedByCap and post an agent:state:error outcome, and
     /// <c>PostDecompositionPlanStep</c> would display a misleading "0 sub-issues will be created"
     /// warning in the human approval comment.
     /// </summary>

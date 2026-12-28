@@ -132,67 +132,6 @@ public sealed class LabelService : ILabelService
         _logger.Debug("Label swap (strict) completed: {Identifier} → {NewLabel}", identifier, newLabel);
     }
 
-    /// <inheritdoc />
-    public async Task<bool> EnsureAgentLabelsAsync(
-        ProviderConfigId providerConfigId,
-        LabelTargetKind targetKind,
-        CancellationToken ct)
-    {
-        // NOTE [WARNING]: EnsureAgentLabelsAsync does not validate providerConfigId.Value before
-        // forwarding it to GetProviderConfigByIdAsync. A default(ProviderConfigId) argument (where
-        // Value is null) will silently return false (exception swallowed in the catch block) rather
-        // than surfacing a clear validation error. Add ArgumentException.ThrowIfNullOrEmpty(providerConfigId.Value)
-        // at entry if a null providerConfigId should be treated as a programming error here. (Correctness)
-
-
-        try
-        {
-            switch (targetKind)
-            {
-                case LabelTargetKind.Issue:
-                    {
-                        var issueConfig = await _configStore.GetProviderConfigByIdAsync(providerConfigId.Value, ProviderKind.Issue, ct);
-                        if (issueConfig is null)
-                        {
-                            _logger.Warning(
-                                "Issue provider config '{ConfigId}' not found for EnsureAgentLabelsAsync",
-                                providerConfigId.Value);
-                            return false;
-                        }
-
-                        await using var issueProvider = _providerFactory.CreateIssueProvider(issueConfig);
-                        return await issueProvider.EnsureAgentLabelsAsync(ct);
-                    }
-
-                case LabelTargetKind.PullRequest:
-                    {
-                        var repoConfig = await _configStore.GetProviderConfigByIdAsync(providerConfigId.Value, ProviderKind.Repository, ct);
-                        if (repoConfig is null)
-                        {
-                            _logger.Warning(
-                                "Repository provider config '{ConfigId}' not found for EnsureAgentLabelsAsync (PR)",
-                                providerConfigId.Value);
-                            return false;
-                        }
-
-                        await using var repoProvider = _providerFactory.CreateRepositoryProvider(repoConfig);
-                        return await repoProvider.EnsureAgentLabelsForPullRequestsAsync(ct);
-                    }
-
-                default:
-                    _logger.Warning("Unknown LabelTargetKind {TargetKind} for EnsureAgentLabelsAsync", targetKind);
-                    return false;
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.Warning(ex,
-                "Failed to ensure agent labels for {TargetKind} (config: {ConfigId})",
-                targetKind, providerConfigId.Value);
-            return false;
-        }
-    }
-
     /// <summary>
     /// Swaps labels on an issue via IIssueProvider.
     /// </summary>

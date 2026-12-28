@@ -283,10 +283,10 @@ public sealed partial class WorkItemStatusTransitionService
         {
             var failureReason = request.ErrorMessage ?? request.FailureReason ?? "Infrastructure failure";
 
-            // Resolve the FinalLabel from the payload, allowing only agent:needs-refinement
-            // on the HTTP Failed path. All other values (including agent:error, agent:wont-do,
+            // Resolve the FinalLabel from the payload, allowing only agent:state:needs-refinement
+            // on the HTTP Failed path. All other values (including agent:state:error, agent:state:wont-do,
             // any disallowed label, or absent payload) fall back to null — which causes
-            // RunLifecycleManager to use its default agent:error label.
+            // RunLifecycleManager to use its default agent:state:error label.
             string? resolvedFinalLabel = ResolveAllowedFinalLabelFromPayload(request.Result, id);
 
             await _runLifecycleManager.FailRunWithLabelAsync(
@@ -654,7 +654,7 @@ public sealed partial class WorkItemStatusTransitionService
     /// </summary>
     /// <remarks>
     /// Only <see cref="AgentLabels.NeedsRefinement"/> is a valid override label on the HTTP
-    /// <c>Failed</c> path. All other values fall back to the <c>agent:error</c> default that
+    /// <c>Failed</c> path. All other values fall back to the <c>agent:state:error</c> default that
     /// <see cref="IRunLifecycleManager.FailRunWithLabelAsync"/> applies when
     /// <c>resolvedFinalLabel</c> is null.
     /// </remarks>
@@ -680,7 +680,7 @@ public sealed partial class WorkItemStatusTransitionService
             // agent-controlled HTTP payload, so escape CR/LF before logging it.
             if (_logger.IsEnabled(LogLevel.Information))
                 _logger.LogInformation(
-                    "Ignoring FinalLabel {FinalLabel} from the Failed payload of WorkItem {WorkItemId}: only agent:needs-refinement is accepted. Falling back to agent:error label.",
+                    "Ignoring FinalLabel {FinalLabel} from the Failed payload of WorkItem {WorkItemId}: only agent:state:needs-refinement is accepted. Falling back to agent:state:error label.",
                     LogSanitizer.SanitizeForLog(finalLabel),
                     workItemId);
             return null;
@@ -696,7 +696,7 @@ public sealed partial class WorkItemStatusTransitionService
             // only `ex.GetType().Name` as a named structured arg and omitting the exception object
             // entirely, or stripping it from the LogWarning call.
             _logger.LogWarning(ex,
-                "Malformed agent Result payload for WorkItem {WorkItemId}. Falling back to agent:error label.",
+                "Malformed agent Result payload for WorkItem {WorkItemId}. Falling back to agent:state:error label.",
                 workItemId);
             return null;
         }

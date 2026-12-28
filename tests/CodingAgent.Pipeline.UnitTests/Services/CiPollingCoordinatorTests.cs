@@ -1593,7 +1593,7 @@ public class CiPollingCoordinatorTests
         // Terminal state must be PrMerged.
         run.CurrentStep.Should().Be(PipelineStep.PrMerged,
             "run must terminate as PrMerged when the PR is detected as merged mid-loop");
-        run.FinalLabel.Should().BeNull("merged run ends Succeeded, not agent:error or agent:cancelled");
+        run.FinalLabel.Should().BeNull("merged run ends Succeeded, not agent:state:error or agent:state:cancelled");
 
         // Exactly 2 empty re-trigger commits: one pushed on attempt 0, one on attempt 1.
         // Attempt 2 detects the merge before pushing, so no third commit is pushed.

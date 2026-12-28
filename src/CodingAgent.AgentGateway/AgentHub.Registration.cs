@@ -35,7 +35,7 @@ public sealed partial class AgentHub
         var recovery = await _orphanRecoveryService.RecoverOrphanedStateAsync(message, message.AgentId, Context.ConnectionAborted);
 
         // First pickup: the agent has now actually picked up the dispatched run, so this is the
-        // moment to move the issue (or PR, for reviews) agent:next → agent:in-progress. Until now it
+        // moment to move the issue (or PR, for reviews) agent:next → agent:state:in-progress. Until now it
         // stayed agent:next while the WorkItem sat Pending in the queue (DistributionResult.Queued
         // contract). Recovery reports a first pickup or a restored run, so a pod-replacement
         // reconnect with its run record intact does not re-swap. Best-effort: a label-swap failure
@@ -50,7 +50,7 @@ public sealed partial class AgentHub
             catch (Exception ex)
             {
                 _logger.Warning(ex,
-                    "RegisterAgent: failed to swap label to agent:in-progress for run {RunId} (non-fatal)", pickedUpRun.RunId);
+                    "RegisterAgent: failed to swap label to agent:state:in-progress for run {RunId} (non-fatal)", pickedUpRun.RunId);
             }
         }
     }

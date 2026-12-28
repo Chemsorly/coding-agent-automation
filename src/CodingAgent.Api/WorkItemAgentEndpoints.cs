@@ -450,7 +450,7 @@ public static class WorkItemAgentEndpoints
     {
         // NOTE: [WARNING] NullLogger is hard-wired here, which silently suppresses the Warning log
         // emitted by WorkItemStatusTransitionService for malformed agent Result payloads. Requests
-        // routed through this endpoint helper will still fall back to agent:error but operators get
+        // routed through this endpoint helper will still fall back to agent:state:error but operators get
         // no log signal — defeating the purpose of the fix for this call site. Consider adding
         // ILogger<WorkItemStatusTransitionService> (or ILoggerFactory) to the endpoint's parameter
         // list and forwarding it here, as is done in the DI-registered singleton path in

@@ -54,7 +54,7 @@ public class IntegrationTestBase : IDisposable
             .ReturnsAsync((string?)null);
         MockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<IssueComment>());
-        MockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<CancellationToken>()))
+        MockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         MockRepoProvider.Setup(p => p.RepositoryFullName).Returns("test-org/test-repo");

@@ -41,8 +41,7 @@ public static class LabelStateMachine
                 AgentLabels.Cancelled,
                 AgentLabels.NeedsRefinement,
                 AgentLabels.WontDo,
-                AgentLabels.EpicReview,
-                AgentLabels.TriageReview,
+                AgentLabels.Review,
                 AgentLabels.Triage,  // a failed triage dispatch reverts to agent:triage
                 AgentLabels.Rework,  // a rework whose dispatch failed or whose credential is paused
                 AgentLabels.EpicCheck  // a failed dispatch of an epic check reverts to agent:epic-check
@@ -52,21 +51,26 @@ public static class LabelStateMachine
             [AgentLabels.Error] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress, AgentLabels.Triage, AgentLabels.EpicCheck },
             [AgentLabels.NeedsRefinement] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress },
             [AgentLabels.Cancelled] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress },
-            // agent:done is a terminal state that can be force-requeued by manual dispatch.
+            // agent:state:done is a terminal state that can be force-requeued by manual dispatch.
             // IssueDrawerService.DispatchIssueAsync explicitly handles this transition via
             // AgentLabelOperations.SwapAsync, so it is a valid programmatic recovery path.
             [AgentLabels.Done] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress },
 
             // Epic decomposition flow
             [AgentLabels.Epic] = new HashSet<string> { AgentLabels.InProgress },
-            [AgentLabels.EpicReview] = new HashSet<string> { AgentLabels.EpicApproved, AgentLabels.Cancelled },
+            // A plan is approved (agent:epic-approved) or requested again (agent:epic). The other targets belong to a
+            // triage: drafts are created or dismissed in the app, which ends it; a re-run (from the app or by a
+            // person) sets agent:triage again.
+            [AgentLabels.Review] = new HashSet<string>
+            {
+                AgentLabels.EpicApproved, AgentLabels.Epic, AgentLabels.Cancelled,
+                AgentLabels.Triage, AgentLabels.EpicCheck, AgentLabels.Done, AgentLabels.WontDo
+            },
             [AgentLabels.EpicApproved] = new HashSet<string> { AgentLabels.InProgress },
             [AgentLabels.EpicCheck] = new HashSet<string> { AgentLabels.InProgress },
 
-            // Triage flow: drafts are created or dismissed in the app, which ends the issue's triage;
-            // a re-run (from the app or by a person) sets agent:triage again
+            // Triage flow
             [AgentLabels.Triage] = new HashSet<string> { AgentLabels.InProgress },
-            [AgentLabels.TriageReview] = new HashSet<string> { AgentLabels.Triage, AgentLabels.Done, AgentLabels.WontDo, AgentLabels.EpicCheck },
         };
 
     /// <summary>
