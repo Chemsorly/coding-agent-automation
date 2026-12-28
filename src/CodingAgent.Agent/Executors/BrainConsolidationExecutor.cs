@@ -345,10 +345,9 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     WorkspacePath = workspacePath,
                     Timeout = job.PipelineConfiguration.AgentTimeout
                 },
-                job.JobId,
+                job,
                 onOutputLine,
                 "brain_consolidation",
-                providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
                 ct: ct);
         });
     }
@@ -384,7 +383,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     onOutputLine,
                     Logger,
                     ExecuteAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, onOutputLine, c)),
+                        agentProvider, r, job, onOutputLine, c)),
                 ct);
         });
     }
@@ -503,8 +502,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                         Timeout = job.PipelineConfiguration.AgentTimeout,
                         UseResume = false
                     },
-                    job.PipelineConfiguration.TransientRetryDelay,
-                    job.JobId,
+                    job,
                     onOutputLine,
                     ct));
         }
@@ -655,7 +653,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     Timeout = job.PipelineConfiguration.AgentTimeout,
                     UseResume = true
                 },
-                job.PipelineConfiguration.TransientRetryDelay, job.JobId, onOutputLine, ct);
+                job, onOutputLine, ct);
 
             if (!File.Exists(diffFilePath))
             {

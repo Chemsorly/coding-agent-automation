@@ -61,7 +61,7 @@ public sealed class WorkItemExecutorRouter : IWorkItemExecutor
         _logger.Information("Routing work item {JobId} to consolidation executor (type={ConsolidationType})",
             assignment.JobId, assignment.ConsolidationRunType);
 
-        // The secrets WorkItemAgentService starts the OpenCode server with; the run masks them in everything it reports.
+        // The same set a pipeline run gives its agent: the run hands it to each agent call and masks it in everything it reports.
         var repoConfig = assignment.ProviderConfigs.TryGetProviderConfig(assignment.RepoProviderConfigId);
         var (agentSecrets, _) = RunEnvironmentSetupStep.MergeSecrets(assignment.ProjectSecrets, repoConfig?.Secrets);
 
