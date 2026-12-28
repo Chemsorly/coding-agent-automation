@@ -638,6 +638,12 @@ public sealed class PullRequestFinalizationService
         {
             await AgentPhaseExecutor.PreComputeDiffArtifactsAsync(run, _logger, ct);
             var prompt = PromptBuilder.BuildPrDescriptionPrompt(run);
+            // NOTE [WARNING] The PR description agent cannot see what the implementation or fix agents report as left out:
+            // it starts a fresh session (ExecuteAgentRawAsync sets UseResume = false) and BuildPrDescriptionPrompt points
+            // it only to the diff, the issue context and analysis.md, while EpicScopeText.WorkRule tells agents to say it
+            // "in your analysis or final answer, so that the PR description can name it". What an agent says only in its
+            // final answer during code generation or a fix round does not reach the description.
+            prompt = EpicScopeText.Append(prompt, EpicScopeText.ForPrDescription(run));
 
             await AgentPhaseExecutor.ExecuteAgentRawAsync(
                 new AgentExecutionRequest

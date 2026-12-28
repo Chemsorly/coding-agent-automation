@@ -3,7 +3,9 @@ using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Pipeline.Telemetry;
+using CodingAgent.Pipeline.UnitTests.Helpers;
 using Moq;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -3079,6 +3081,25 @@ public class PullRequestFinalizationServiceTests
         var request = requests.Should().ContainSingle().Subject;
         request.UseLightTier.Should().BeTrue("the PR description needs little judgement");
         request.AppliesLightTier.Should().BeTrue("the PR description starts a fresh session, so the light tier applies");
+    }
+
+    [Fact]
+    public async Task GeneratePrDescriptionAsync_PartOfAnEpic_AsksForWhatWasLeftOut()
+    {
+        using var tmpDir = new TempDirectory();
+        var run = CreateRun();
+        run.WorkspacePath = tmpDir.Path;
+        EpicScopeTestData.MakePartOfAnEpic(run);
+        var agentProvider = new Mock<IAgentProvider>();
+        var requests = CaptureAgentRequests(agentProvider);
+        var config = new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) };
+
+        await _sut.GeneratePrDescriptionAsync(
+            run, agentProvider.Object, Mock.Of<IRepositoryProvider>(), config, _ => { }, CancellationToken.None);
+
+        var prompt = requests.Should().ContainSingle().Subject.Prompt;
+        prompt.Should().Be(PromptBuilder.BuildPrDescriptionPrompt(run) + "\n\n" + EpicScopeText.ForPrDescription(run));
+        prompt.Should().Contain(EpicScopeTestData.Heading).And.EndWith(EpicScopeText.PrRule);
     }
 
     [Fact]

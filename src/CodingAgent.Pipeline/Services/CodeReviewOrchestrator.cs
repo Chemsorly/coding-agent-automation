@@ -441,6 +441,7 @@ internal class CodeReviewOrchestrator
         await File.WriteAllTextAsync(findingsFileForFix, iterationFindingsText, ct);
 
         var fixPrompt = PromptBuilder.BuildFixPrompt(config.CodeReview.FixPrompt!);
+        fixPrompt = EpicScopeText.Append(fixPrompt, EpicScopeText.ForWork(run));
         _logger.Debug("Pipeline {RunId} fix prompt (iteration {Iteration}):\n{Prompt}", run.RunId, iterationIndex + 1, fixPrompt);
 
         await AgentPhaseExecutor.ExecuteAgentAndRecordAsync(
@@ -485,6 +486,7 @@ internal class CodeReviewOrchestrator
         await File.WriteAllTextAsync(findingsFileForFix, iterationFindingsText, ct);
 
         var fixPrompt = PromptBuilder.BuildWarningsFixPrompt(config.CodeReview.FixPrompt!, addNoteComments: context.ReviewScope is null);
+        fixPrompt = EpicScopeText.Append(fixPrompt, EpicScopeText.ForWork(run));
         _logger.Debug("Pipeline {RunId} warnings fix prompt (iteration {Iteration}):\n{Prompt}", run.RunId, iterationIndex + 1, fixPrompt);
 
         var description = $"Code review warnings fix agent (iteration {iterationIndex + 1})";
@@ -802,6 +804,7 @@ internal class CodeReviewOrchestrator
         var reviewPrompt = PromptBuilder.BuildReviewPrompt(agent.Prompt, context.Issue, context.ParsedIssue, agentFindingsRelativePath, inlineCommentsEnabled: config.CodeReview.InlineComments.Enabled, hasLinkedPr: run.LinkedPullRequest is not null, imageCount: context.DownloadedImages?.Count ?? 0);
         if (context.ReviewScope is not null)
             reviewPrompt += Environment.NewLine + Environment.NewLine + PromptBuilder.BuildReviewScopeSection(agent.Name);
+        reviewPrompt = EpicScopeText.Append(reviewPrompt, EpicScopeText.ForReview(run));
         _logger.Debug("Pipeline {RunId} review prompt (iteration {Iteration}, agent '{AgentName}'):\n{Prompt}", run.RunId, iterationIndex + 1, agent.Name, reviewPrompt);
         activity?.SetTag("pipeline.prompt_length_chars", reviewPrompt.Length);
 
