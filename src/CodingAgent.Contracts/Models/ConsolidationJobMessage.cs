@@ -81,8 +81,8 @@ public sealed class ConsolidationJobMessage
     public string? FallbackCredential { get; init; }
 
     /// <summary>
-    /// The project's and the repository's secrets, which the OpenCode server of the run got as environment variables. Only used
-    /// to mask them in what the run reports and publishes. In-process only: never serialized.
+    /// The project's and the repository's secrets. Each agent call gets them as environment variables (the OpenCode server has
+    /// them from its start), and the run masks them in what it reports and publishes. In-process only: never serialized.
     /// </summary>
     [IgnoreMember]
     public IReadOnlyDictionary<string, string> AgentSecrets { get; init; } = new Dictionary<string, string>();

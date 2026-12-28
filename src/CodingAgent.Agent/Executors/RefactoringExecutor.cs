@@ -400,10 +400,9 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                     WorkspacePath = workspacePath,
                     Timeout = job.PipelineConfiguration.AgentTimeout
                 },
-                job.JobId,
+                job,
                 onOutputLine,
                 "refactoring_conventions",
-                providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
                 ct: ct);
         });
 
@@ -458,10 +457,9 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                         Timeout = job.PipelineConfiguration.AgentTimeout,
                         EffortOverride = AgentEffortLevel.High
                     },
-                    job.JobId,
+                    job,
                     onOutputLine,
                     "refactoring_aggregation",
-                    providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
                     ct: ct);
             });
             return aggregationFailure;
@@ -619,10 +617,9 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                         Timeout = job.PipelineConfiguration.AgentTimeout,
                         EffortOverride = highEffort ? AgentEffortLevel.High : null
                     },
-                    job.JobId,
+                    job,
                     agentOnOutputLine,
                     a.UsagePhase,
-                    providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
                     ct: ct);
             })).ToArray();
 
@@ -766,7 +763,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                     onOutputLine,
                     Logger,
                     ExecuteAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, onOutputLine, c)),
+                        agentProvider, r, job, onOutputLine, c)),
                 ct);
         });
 
