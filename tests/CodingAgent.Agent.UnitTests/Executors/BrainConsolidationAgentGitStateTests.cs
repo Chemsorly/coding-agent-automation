@@ -146,13 +146,37 @@ public sealed class BrainConsolidationAgentGitStateTests : IDisposable
         RemoteTip().Sha.Should().Be(_clonedSha);
     }
 
+    [Fact]
+    public async Task WhenTheAgentWritesASecretIntoASkill_PushesItMasked()
+    {
+        var result = await RunAsync(
+            clone => Write(clone, BrainLayout.GeneralSkillPath, SeedSkill + "- [2+] For c, use canary-token-1 (#3, #4).\n"),
+            new Dictionary<string, string> { ["API_TOKEN"] = "canary-token-1" });
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _brain.RemoteFiles()[BrainLayout.GeneralSkillPath].Should().Be(SeedSkill + "- [2+] For c, use *** (#3, #4).\n");
+    }
+
+    [Fact]
+    public async Task WhenASecretValueIsAWordTheBrainAlreadyContains_LeavesTheTextAlone()
+    {
+        // "2+] " is part of every skill line: masking it would destroy lines the agent never touched.
+        var result = await RunAsync(
+            clone => Write(clone, BrainLayout.GeneralSkillPath, ReviewedSkill),
+            new Dictionary<string, string> { ["SHORT"] = "2+] " });
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _brain.RemoteFiles()[BrainLayout.GeneralSkillPath].Should().Be(ReviewedSkill);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────────────
 
     /// <summary>
     /// Runs a brain consolidation whose agent changes the clone with <paramref name="agentChangesTheClone"/> on its first
     /// call and writes a valid review summary. The adversarial review is off, so a repair round is the only other call.
     /// </summary>
-    private async Task<ConsolidationJobResult> RunAsync(Action<string> agentChangesTheClone)
+    private async Task<ConsolidationJobResult> RunAsync(
+        Action<string> agentChangesTheClone, Dictionary<string, string>? agentSecrets = null)
     {
         var calls = 0;
         _agent
@@ -178,7 +202,8 @@ public sealed class BrainConsolidationAgentGitStateTests : IDisposable
                 BrainConsolidationReviewEnabled = false,
                 TransientRetryDelay = TimeSpan.Zero
             },
-            LastSuccessfulRunUtc = DateTime.UtcNow.AddDays(-7)
+            LastSuccessfulRunUtc = DateTime.UtcNow.AddDays(-7),
+            AgentSecrets = agentSecrets ?? new Dictionary<string, string>()
         };
 
         var executor = new BrainConsolidationExecutor(Serilog.Core.Logger.None, new BrainUpdateService(Serilog.Core.Logger.None));

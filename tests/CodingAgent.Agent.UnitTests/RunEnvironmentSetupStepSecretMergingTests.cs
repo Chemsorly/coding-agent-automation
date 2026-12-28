@@ -460,6 +460,20 @@ public class RunEnvironmentSetupStepSecretMergingTests : IDisposable
     }
 
     [Fact]
+    public void MaskSecretsInOutput_OneSecretIsPartOfAnother_LeavesNoRemainder()
+    {
+        var context = CreateTestContext();
+        context.InjectedSecrets = new Dictionary<string, string>
+        {
+            ["TOKEN"] = "abcd1234",
+            ["TOKEN_PROD"] = "abcd1234-prod"
+        };
+
+        var result = PipelineSignalRReporter.MaskSecretsInOutput("login abcd1234-prod", context);
+        result.Should().Be("login ***");
+    }
+
+    [Fact]
     public void MaskSecretsInOutput_ExactlyFourChars_IsMasked()
     {
         var context = CreateTestContext();

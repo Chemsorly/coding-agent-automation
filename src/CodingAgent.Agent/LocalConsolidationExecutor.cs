@@ -117,14 +117,14 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
         IDisposable? rateLimitRelay = null;
         IDisposable? fallbackRelay = null;
         Action<string> emitOutputLine;
-        var mcpSecrets = TriageSecretMasking.McpSecrets(job.McpServers);
+        var secrets = ConsolidationSecretMasking.SecretsOf(job);
 
         if (outputBatcher is not null)
         {
             var run = ConsolidationProgress.CreateRun(job);
             reporter = _reporterFactory.Create(connection, outputBatcher, job.JobId, run, onStepChanged);
             progress = new ConsolidationProgress(run, step => reporter.TransitionTo(step, ct));
-            emitOutputLine = line => reporter.EmitOutputLine(SecretMasker.Mask(line, mcpSecrets), null, ct);
+            emitOutputLine = line => reporter.EmitOutputLine(SecretMasker.Mask(line, secrets), null, ct);
             // Each agent call's subscription usage goes to the API right away (usage thresholds), as for a pipeline run.
             rateLimitRelay = _failureRecorder?.RelayRateLimits(readings => reporter.ReportPipelineRunEvent(
                 new PipelineRunEventReport { Kind = PipelineRunEventKind.RateLimitReading, RateLimits = readings }, ct));
@@ -133,7 +133,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
         }
         else
         {
-            emitOutputLine = line => _logger.Information("Consolidation output: {Line}", SecretMasker.Mask(line, mcpSecrets));
+            emitOutputLine = line => _logger.Information("Consolidation output: {Line}", SecretMasker.Mask(line, secrets));
         }
 
         ConsolidationJobResult result;
@@ -203,6 +203,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
         // Spec 056 DD11: a failed run that stopped on a used-up quota or a rejected login says so.
         if (!result.Success && result.ProviderFailure is null && _failureRecorder?.Failure is { } providerFailure)
             result.ProviderFailure = providerFailure;
+        result = ConsolidationSecretMasking.Mask(result, secrets);
         try
         {
             await connection().InvokeAsync(HubMethodNames.ReportConsolidationComplete, result, ct);

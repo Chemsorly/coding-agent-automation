@@ -422,6 +422,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.ToOutcome(
                         CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.Reconcile(parseResult.Summary, baseContents)));
             }
+            var secrets = ConsolidationSecretMasking.NotIn(ConsolidationSecretMasking.SecretsOf(job), baseContents.Values);
             var newContents = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var c in changes)
             {
@@ -432,7 +433,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                 }
                 var fullChangedPath = Path.Combine(workspacePath, c.Path.Replace('/', Path.DirectorySeparatorChar));
                 newContents[c.Path] = File.Exists(fullChangedPath)
-                    ? await File.ReadAllTextAsync(fullChangedPath, ct)
+                    ? await ReadMaskedAsync(fullChangedPath, secrets, ct)
                     : null;
             }
 
@@ -457,6 +458,18 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             Logger.Warning(ex, "Brain review validation failed for run {RunId}; refusing the push", job.JobId);
             return (CodingAgent.Pipeline.Brain.BrainReviewRefusalReasons.ValidationError, ex.Message, null, false);
         }
+    }
+
+    /// <summary>
+    /// Reads a changed file and masks <paramref name="secrets"/> in it, in the file too: the review commits the working tree.
+    /// </summary>
+    private static async Task<string> ReadMaskedAsync(string path, IReadOnlyDictionary<string, string> secrets, CancellationToken ct)
+    {
+        var content = await File.ReadAllTextAsync(path, ct);
+        var masked = SecretMasker.Mask(content, secrets);
+        if (masked != content)
+            await File.WriteAllTextAsync(path, masked, ct);
+        return masked;
     }
 
     /// <summary>
