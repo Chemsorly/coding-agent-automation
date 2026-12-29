@@ -128,7 +128,7 @@ See [Triage](triage.md). Whether the loop picks up `agent:triage` issues is a te
 
 ### Pipeline Loop
 
-The pipeline loop polls for `agent:next` issues, PRs and epics and dispatches them. Start and stop it with the loop controls on the Pipelines page. See also: [Issue Workflows — Closed-Loop Mode](github-issue-workflows.md#closed-loop-mode).
+The pipeline loop polls for `agent:next` issues and PRs, `agent:rework` PRs, `agent:epic` and `agent:epic-approved` epics and `agent:triage` issues, as far as each template's switches allow, and dispatches them. Start and stop it with the loop controls on the Pipelines page. See also: [Issue Workflows — Closed-Loop Mode](github-issue-workflows.md#closed-loop-mode).
 
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
@@ -304,7 +304,7 @@ Changes on the repository page apply from the next poll cycle. A template keeps 
 | Repository Provider | Yes | Which repository to clone and push changes to. Fixed once the template is saved |
 | Brain | No | Brain repository for knowledge persistence. Shown in the Binding card |
 | CI | No | External CI provider for pipeline status checks. Shown in the Binding card |
-| ImplementationEnabled | No | Whether this template processes issues for implementation (default: true) |
+| ImplementationEnabled | No | Whether this template processes issues for implementation, and [PR rework](pr-review.md#pr-rework) on pull requests labelled `agent:rework` (default: true) |
 | ReviewEnabled | No | Whether this template processes PRs for code review (default: true) |
 | DecompositionEnabled | No | Whether this template processes epics for decomposition (default: false) |
 | TriageEnabled | No | Whether the loop triages `agent:triage` issues of this template's tracker; the project's first triage-enabled template also runs those of the epic tracker (default: false). Operator triages from the Triage page don't need it. See [Triage](triage.md) |

@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using FsCheck;
 using FsCheck.Fluent;
@@ -6,6 +7,7 @@ using Moq;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Telemetry;
 using static CodingAgent.Pipeline.Services.DispatchScheduler;
 
 namespace CodingAgent.Pipeline.UnitTests;
@@ -1744,6 +1746,309 @@ public class DispatchSchedulerTests
             ReportIssue = _ => { },
             NotifyChange = () => { }
         };
+
+    #endregion
+
+    #region PR rework
+
+    [Fact]
+    public async Task Rework_GoesBeforeTheReviewOfTheSameTemplate_EachWithItsOwnRequest()
+    {
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1") with { PipelineProviderId = "ci-t1", BrainProviderId = "brain-t1" };
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        var reworkPr = new PullRequestSummary
+        {
+            Identifier = "7",
+            Number = 7,
+            Title = "Add the export",
+            Description = "What it adds.",
+            Labels = [],
+            BranchName = "feat/7",
+            TargetBranch = "main",
+            Url = "https://github.com/owner/repo/pull/7",
+            Author = "a-person",
+            IsAuthorVerified = true,
+            IsDraft = false
+        };
+
+        var result = await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reviews: [CreatePrSummary("5", 5)], reworks: [reworkPr]),
+            CancellationToken.None, CancellationToken.None);
+
+        result.ProcessedCount.Should().Be(2);
+        captured.Select(r => (r.PrIdentifier, r.RunType, r.PipelineProviderId, r.InitiatedBy)).Should().Equal(
+            ("7", PipelineRunType.Rework, "ci-t1", InitiatedByConstants.LoopRework),
+            ("5", PipelineRunType.Review, null, InitiatedByConstants.LoopReview));
+        var rework = captured[0];
+        rework.PrNumber.Should().Be(7);
+        rework.PrBranchName.Should().Be("feat/7");
+        rework.PrTargetBranch.Should().Be("main");
+        rework.IssueProviderId.Value.Should().Be("provider-t1");
+        rework.RepoProviderId.Value.Should().Be("repo-t1");
+        rework.BrainProviderId.Should().Be("brain-t1");
+        rework.PrTitle.Should().Be("Add the export");
+        rework.PrDescription.Should().Be("What it adds.");
+        rework.PrAuthor.Should().Be("a-person");
+        rework.PrAuthorVerified.Should().BeTrue();
+        rework.PrUrl.Should().Be("https://github.com/owner/repo/pull/7");
+    }
+
+    [Fact]
+    public async Task Rework_ReportsItsStatus_AndLogsTheDispatch()
+    {
+        var logger = new Mock<Serilog.ILogger>();
+        var scheduler = new DispatchScheduler(
+            _mockOrchestration.Object, _mockDispatchOrchestration.Object, dependencyChecker: null, _cacheManager, logger.Object);
+        var statuses = new List<string>();
+        var template = CreateTemplate("t1");
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        await scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reviews: [CreatePrSummary("5", 5)], reworks: [CreatePrSummary("7", 7)],
+                reportStatus: statuses.Add),
+            CancellationToken.None, CancellationToken.None);
+
+        statuses.Should().Equal(
+            "🔄 Dispatching PR #7 rework from 'Template t1'",
+            "🔄 Dispatching PR #5 review from 'Template t1'");
+        logger.Verify(l => l.Information("Dispatched PR #{PrIdentifier} rework from template '{Template}'", "7", "Template t1"), Times.Once);
+        logger.Verify(l => l.Information("Dispatched PR #{PrIdentifier} review from template '{Template}'", "5", "Template t1"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Rework_ReviewOnlyTemplate_DispatchesNoRework()
+    {
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1", implementationEnabled: false);
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reviews: [CreatePrSummary("5", 5)], reworks: [CreatePrSummary("7", 7)]),
+            CancellationToken.None, CancellationToken.None);
+
+        captured.Select(r => (r.PrIdentifier, r.RunType)).Should().Equal(("5", PipelineRunType.Review));
+    }
+
+    [Fact]
+    public async Task Rework_QueuedForATemplateThatDoesNotImplement_DoesNotHoldBackTheIssues()
+    {
+        var reviewOnly = CreateTemplate("t1", implementationEnabled: false);
+        var implementing = CreateTemplate("t2", reviewEnabled: false);
+        var project = CreateProject("p1");
+        var request = PrRequest([reviewOnly, implementing], [(reviewOnly, project), (implementing, project)],
+            reworks: [CreatePrSummary("7", 7)]);
+        request.IssueQueues["t2"] = [CreateIssueSummary("3")];
+
+        await _scheduler.DispatchFairRoundRobinAsync(request, CancellationToken.None, CancellationToken.None);
+
+        // A PR turn that dispatches nothing ends the cycle, so work no template may run must not open one.
+        _issueDispatchCount.Should().Be(1);
+        _prDispatchCount.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Rework_ImplementationOnlyTemplate_DispatchesARework(bool hasReviewQueue)
+    {
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1", reviewEnabled: false, decompositionEnabled: false);
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reviews: hasReviewQueue ? [CreatePrSummary("5", 5)] : null,
+                reworks: [CreatePrSummary("7", 7)]),
+            CancellationToken.None, CancellationToken.None);
+
+        captured.Select(r => (r.PrIdentifier, r.RunType)).Should().Equal(("7", PipelineRunType.Rework));
+    }
+
+    [Fact]
+    public async Task Rework_NoneToTake_OnATemplateWithoutReview_DispatchesNoReview()
+    {
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1", reviewEnabled: false);
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        // The waiting rework opens the PR turn, but it is in progress, so the template has none to take.
+        await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reviews: [CreatePrSummary("5", 5)],
+                reworks: [CreateLabelledPr(7, AgentLabels.Rework, AgentLabels.InProgress)]),
+            CancellationToken.None, CancellationToken.None);
+
+        captured.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("agent:state:done")]
+    [InlineData("agent:state:error")]
+    [InlineData("agent:state:cancelled")]
+    public async Task Rework_ALeftoverResultLabel_DoesNotBlockIt(string resultLabel)
+    {
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1");
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reworks: [CreateLabelledPr(7, AgentLabels.Rework, resultLabel)]),
+            CancellationToken.None, CancellationToken.None);
+
+        captured.Select(r => r.PrIdentifier).Should().Equal("7");
+    }
+
+    [Theory]
+    [InlineData("agent:state:in-progress")]
+    [InlineData("Agent:State:In-Progress")]
+    public async Task Rework_InProgress_IsSkipped_AndTheNextOneDispatched(string inProgress)
+    {
+        using var decisions = new DecisionRecorder();
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1");
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reworks:
+            [
+                CreateLabelledPr(6, AgentLabels.Rework, inProgress),
+                CreateLabelledPr(7, AgentLabels.Rework)
+            ]),
+            CancellationToken.None, CancellationToken.None);
+
+        captured.Select(r => r.PrIdentifier).Should().Equal("7");
+        decisions.Count(PipelineTelemetry.LoopDecisions.SkippedFilteredByLabel).Should().Be(1);
+        decisions.Count(PipelineTelemetry.LoopDecisions.SkippedAlreadyProcessing).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Rework_OfAnActivePullRequest_IsSkipped_AndTheReviewRuns()
+    {
+        using var decisions = new DecisionRecorder();
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1");
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reviews: [CreatePrSummary("5", 5)], reworks: [CreatePrSummary("7", 7)],
+                active: ((IssueIdentifier)"7", (ProviderConfigId)template.RepoProviderId)),
+            CancellationToken.None, CancellationToken.None);
+
+        captured.Select(r => (r.PrIdentifier, r.RunType)).Should().Equal(("5", PipelineRunType.Review));
+        decisions.Count(PipelineTelemetry.LoopDecisions.SkippedAlreadyProcessing).Should().Be(1);
+        decisions.Count(PipelineTelemetry.LoopDecisions.SkippedFilteredByLabel).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Rework_HeldBackByTheRunLimit_IsCountedAsSkipped()
+    {
+        using var decisions = new DecisionRecorder();
+        var captured = CaptureReviewRequests();
+        var template = CreateTemplate("t1");
+        var (pollable, flattened) = BuildTemplateLists(template, CreateProject("p1"));
+
+        await _scheduler.DispatchFairRoundRobinAsync(
+            PrRequest(pollable, flattened, reworks: [CreatePrSummary("7", 7), CreatePrSummary("8", 8), CreatePrSummary("9", 9)],
+                maxRunsPerCycle: 1),
+            CancellationToken.None, CancellationToken.None);
+
+        captured.Select(r => r.PrIdentifier).Should().Equal("7");
+        decisions.Count(PipelineTelemetry.LoopDecisions.SkippedMaxRuns).Should().Be(2);
+    }
+
+    private List<ReviewDispatchRequest> CaptureReviewRequests()
+    {
+        var captured = new List<ReviewDispatchRequest>();
+        _mockDispatchOrchestration
+            .Setup(d => d.PrepareReviewDistributionRequestAsync(
+                It.IsAny<ReviewDispatchRequest>(), It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ReviewDispatchRequest req, PipelineProject _, CancellationToken _) =>
+            {
+                captured.Add(req);
+                return CreateMinimalJobDistributionRequest(req.PrIdentifier);
+            });
+        return captured;
+    }
+
+    /// <summary>A cycle with pull requests only. A queue passed as null gets no entry for the template.</summary>
+    private static DispatchRoundRobinRequest PrRequest(
+        IReadOnlyList<PipelineJobTemplate> pollable,
+        IReadOnlyList<(PipelineJobTemplate Template, PipelineProject Project)> flattened,
+        List<PullRequestSummary>? reviews = null,
+        List<PullRequestSummary>? reworks = null,
+        (IssueIdentifier, ProviderConfigId)? active = null,
+        int maxRunsPerCycle = 5,
+        Action<string>? reportStatus = null)
+    {
+        var request = new DispatchRoundRobinRequest
+        {
+            PollableTemplates = pollable,
+            FlattenedTemplates = flattened,
+            Config = new PipelineConfiguration { MinIssueSlots = 0 },
+            MaxRunsPerCycle = maxRunsPerCycle,
+            ActiveIssueIdentifiers = active is { } item ? [item] : [],
+            IssueQueues = [],
+            PrQueues = [],
+            DecompositionQueues = [],
+            ReportStatus = reportStatus ?? (_ => { }),
+            ReportIssue = _ => { },
+            NotifyChange = () => { }
+        };
+        if (reviews is not null)
+            request.PrQueues[pollable[0].Id] = reviews;
+        if (reworks is not null)
+            request.ReworkQueues[pollable[0].Id] = reworks;
+        return request;
+    }
+
+    private static PullRequestSummary CreateLabelledPr(int number, params string[] labels) => new()
+    {
+        Identifier = number.ToString(),
+        Title = $"Test PR {number}",
+        Description = "",
+        Labels = labels,
+        BranchName = $"feat/{number}",
+        TargetBranch = "main",
+        Url = $"https://github.com/owner/repo/pull/{number}",
+        Number = number,
+        IsDraft = false
+    };
+
+    /// <summary>
+    /// Records the dispatch decisions of this test only: the counter is process-wide, and tests of other classes
+    /// run at the same time.
+    /// </summary>
+    private sealed class DecisionRecorder : IDisposable
+    {
+        private static readonly AsyncLocal<DecisionRecorder?> Current = new();
+        private readonly MeterListener _listener = new();
+        private readonly List<(string? Decision, long Value)> _measurements = [];
+
+        public DecisionRecorder()
+        {
+            Current.Value = this;
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (ReferenceEquals(instrument, PipelineTelemetry.LoopDispatchDecisions))
+                    listener.EnableMeasurementEvents(instrument);
+            };
+            _listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+            {
+                if (!ReferenceEquals(Current.Value, this))
+                    return;
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == ActivityTags.Decision)
+                        _measurements.Add((tag.Value as string, value));
+                }
+            });
+            _listener.Start();
+        }
+
+        public long Count(string decision) => _measurements.Where(m => m.Decision == decision).Sum(m => m.Value);
+
+        public void Dispose() => _listener.Dispose();
+    }
 
     #endregion
 

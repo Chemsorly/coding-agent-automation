@@ -1,3 +1,4 @@
+using System.Globalization;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Telemetry;
@@ -8,6 +9,9 @@ namespace CodingAgent.Pipeline.Services;
 
 public sealed partial class PipelineLoopService
 {
+    /// <summary>Time limit for putting <c>agent:rework</c> back on a pull request after its review was cancelled.</summary>
+    private static readonly TimeSpan ReworkLabelRestoreTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Multi-template round-robin loop. Reads config snapshot at cycle start, reconciles
     /// provider cache, polls each enabled template, then dispatches issues fairly.
@@ -136,9 +140,13 @@ public sealed partial class PipelineLoopService
         await _poller.AddProjectTriagesAsync(
             snapshot.Projects, snapshot.TemplateLookup, snapshot.Config.ClosedLoopMaxPagesToFetch, triageQueues, ct);
 
+        // Pull requests labelled agent:rework, for every template that implements
+        var reworkQueues = await _poller.PollReworkQueuesAsync(
+            snapshot.PollableTemplates, snapshot.Config.ClosedLoopMaxPagesToFetch, ct);
+
         if (ShouldStop(ct)) return false;
 
-        EmitCyclePollMetrics(snapshot, failuresBefore, issueQueues, prQueues, decompositionQueues);
+        EmitCyclePollMetrics(snapshot, failuresBefore, issueQueues, prQueues, decompositionQueues, reworkQueues);
 
         // Build eligibility maps from already-polled data for use by the queue sweep later.
         // failuresBefore is passed so BuildEligibilityMap / BuildPrEligibilityMap can detect
@@ -147,6 +155,13 @@ public sealed partial class PipelineLoopService
         // due to a same-cycle failure.
         var issueEligibleByProvider = BuildEligibilityMap(snapshot.PollableTemplates, issueQueues, failuresBefore, _templateStatuses);
         var prEligibleByProvider = BuildPrEligibilityMap(snapshot.PollableTemplates, prQueues, failuresBefore, _templateStatuses);
+        var reworkEligibleByProvider = BuildPrEligibilityMap(snapshot.PollableTemplates, reworkQueues, failuresBefore, _templateStatuses);
+
+        // The review poll leaves rework pull requests out. So a repository whose reworks were not polled keeps its
+        // waiting reviews: cancelling one of them could lose both requests.
+        foreach (var template in snapshot.PollableTemplates.Where(t =>
+                     t.ImplementationEnabled && !reworkEligibleByProvider.ContainsKey(t.RepoProviderId)))
+            prEligibleByProvider.Remove(template.RepoProviderId);
 
         if (await CheckCircuitBreakerAsync(snapshot.EnabledTemplates, snapshot.Config.ClosedLoopMaxConsecutivePollFailures, snapshot.Config.ClosedLoopCircuitBreakerCooldown, ct))
             return true;
@@ -169,6 +184,7 @@ public sealed partial class PipelineLoopService
                 PrQueues = prQueues,
                 DecompositionQueues = decompositionQueues,
                 TriageQueues = triageQueues,
+                ReworkQueues = reworkQueues,
                 ReportStatus = msg => { lock (_lock) { StatusMessage = msg; } },
                 ReportIssue = id => CurrentIssueIdentifier = id,
                 NotifyChange = NotifyChange
@@ -187,7 +203,7 @@ public sealed partial class PipelineLoopService
 
         if (ShouldStop(ct)) return false;
         if (snapshot.Config.QueueSweepEnabled)
-            await SweepPendingWorkItemsAsync(issueEligibleByProvider, prEligibleByProvider, sweepEnabled: true, ct);
+            await SweepPendingWorkItemsAsync(issueEligibleByProvider, prEligibleByProvider, sweepEnabled: true, ct, reworkEligibleByProvider);
 
         if (ShouldStop(ct)) return false;
 
@@ -239,15 +255,17 @@ public sealed partial class PipelineLoopService
     /// <summary>
     /// Builds a repository-keyed PR eligibility map (keyed by <c>RepoProviderId</c>, the key a review work item carries since #3178) from the already-polled PR queues.
     /// Used by <see cref="SweepPendingWorkItemsAsync"/> to decide which Pending
-    /// <see cref="WorkItemTaskType.Review"/> WorkItems to cancel.
+    /// <see cref="WorkItemTaskType.Review"/> WorkItems to cancel, and, built from the rework queues,
+    /// which Pending <see cref="WorkItemTaskType.Rework"/> WorkItems.
     /// <para>
     /// Fail-open cases — a template is omitted from the map (its provider will be absent,
     /// causing the sweep to skip WorkItems for that provider) when:
     /// <list type="bullet">
     ///   <item>Its ID is not in <paramref name="prQueues"/> (template was not polled:
-    ///         ReviewEnabled = false, repo provider not found, or PR poll threw an exception).
-    ///         <c>PollPrQueueAsync</c> intentionally omits the entry on failure so this guard
-    ///         reliably detects both "not polled" and "poll failed".</item>
+    ///         ReviewEnabled = false for reviews, ImplementationEnabled = false for reworks, repo provider
+    ///         not found, or the PR poll threw an exception).
+    ///         <c>PollPrQueueAsync</c> and <c>PollReworkQueuesAsync</c> intentionally omit the entry on failure
+    ///         so this guard reliably detects both "not polled" and "poll failed".</item>
     ///   <item>Its <c>ConsecutiveFailures</c> increased versus <paramref name="failuresBefore"/>
     ///         (issue polling failed this cycle — poll data may be unreliable).</item>
     ///   <item>Its current status has <c>RateLimitResetAt</c> set (rate-limited during this cycle).</item>
@@ -368,6 +386,7 @@ public sealed partial class PipelineLoopService
     /// <list type="bullet">
     ///   <item><see cref="WorkItemTaskType.Implementation"/> — checked against <paramref name="issueEligibleByProvider"/>.</item>
     ///   <item><see cref="WorkItemTaskType.Review"/> — checked against <paramref name="prEligibleByProvider"/>.</item>
+    ///   <item><see cref="WorkItemTaskType.Rework"/> — checked against <paramref name="reworkEligibleByProvider"/>; skipped when it is null.</item>
     ///   <item><see cref="WorkItemTaskType.Decomposition"/> and <see cref="WorkItemTaskType.Consolidation"/> — skipped (fail-open).</item>
     ///   <item>Items with <c>InitiatedBy</c> = <see cref="InitiatedByConstants.Manual"/> — skipped (fail-open): manual dispatch bypasses the agent:next gate.</item>
     /// </list>
@@ -384,11 +403,13 @@ public sealed partial class PipelineLoopService
     /// <c>QueueSweepEnabled = false</c> guard can be unit-tested without wiring a full cycle.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
+    /// <param name="reworkEligibleByProvider">Repository-keyed eligibility map for Rework items, built by <see cref="BuildPrEligibilityMap"/> from the rework queues.</param>
     internal async Task SweepPendingWorkItemsAsync(
         IReadOnlyDictionary<string, HashSet<string>> issueEligibleByProvider,
         IReadOnlyDictionary<string, HashSet<string>> prEligibleByProvider,
         bool sweepEnabled,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, HashSet<string>>? reworkEligibleByProvider = null)
     {
         if (!sweepEnabled) return;
         if (_workItemClient is null) return;
@@ -422,6 +443,10 @@ public sealed partial class PipelineLoopService
                     map = prEligibleByProvider;
                     itemKind = "PR";
                     break;
+                case WorkItemTaskType.Rework when reworkEligibleByProvider is not null:
+                    map = reworkEligibleByProvider;
+                    itemKind = "PR";
+                    break;
                 default:
                     // Consolidation: dispatched synchronously via KubernetesWorkDistributor — no eligibility map.
                     // Decomposition: eligibility source (decompositionQueues) not yet folded into
@@ -444,12 +469,84 @@ public sealed partial class PipelineLoopService
                 continue;
             }
 
+            // Read before the cancel: it takes the label off the pull request.
+            var keepRework = await IsReworkStillRequestedAsync(item, reworkEligibleByProvider, ct);
+            if (keepRework is null)
+            {
+                _queueSweepSkipped.Add(1);
+                continue;
+            }
+
             _logger.Information(
                 "QueueSweep: cancelling WorkItem {WorkItemId} ({TaskType}) for {ItemKind} {IssueIdentifier} " +
                 "(provider {IssueProviderConfigId}) — {ItemKind2} no longer eligible",
                 item.Id, item.TaskType, itemKind, item.IssueIdentifier, item.IssueProviderConfigId, itemKind);
 
-            await DispatchPendingItemAsync(item, ct);
+            if (await DispatchPendingItemAsync(item, ct) && keepRework.Value)
+                await PutReworkLabelBackAsync(item);
+        }
+    }
+
+    // NOTE [WARNING] Only the review-to-rework direction keeps the user's other request: if a loop rework waits and
+    // the user removes `agent:rework` and adds `agent:next` (review instead), the review is skipped as already
+    // active, the sweep cancels the rework, and the cancel swaps every agent label including `agent:next` for
+    // `agent:state:cancelled`, so the requested review never runs; `IsReworkStillRequestedAsync` returns false for
+    // `TaskType != Review` and has no counterpart.
+    /// <summary>
+    /// Whether cancelling this item has to put <c>agent:rework</c> back on its pull request. That is so for a review
+    /// whose pull request waits for a rework: cancelling a work item swaps every queue label off its pull request,
+    /// so the request for the rework, which took the review's place, would be lost. The pull request is read again,
+    /// because the user may have removed the label since the poll. Null when it cannot be read; the review then
+    /// waits for the next cycle.
+    /// </summary>
+    private async Task<bool?> IsReworkStillRequestedAsync(
+        PendingWorkItemDto item,
+        IReadOnlyDictionary<string, HashSet<string>>? reworkEligibleByProvider,
+        CancellationToken ct)
+    {
+        if (item.TaskType != WorkItemTaskType.Review
+            || reworkEligibleByProvider is null
+            || !reworkEligibleByProvider.TryGetValue(item.IssueProviderConfigId, out var reworks)
+            || !reworks.Contains(item.IssueIdentifier))
+        {
+            return false;
+        }
+
+        try
+        {
+            var repository = _cacheManager.RepoProviders[item.IssueProviderConfigId];
+            var prNumber = int.Parse(item.IssueIdentifier, CultureInfo.InvariantCulture);
+            var pullRequest = await repository.GetOpenPullRequestAsync(prNumber, ct);
+            return pullRequest is not null && pullRequest.Labels.Contains(AgentLabels.Rework, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.Warning(ex,
+                "QueueSweep: could not read PR {PrIdentifier} of repository {RepoProviderId} — its waiting review is not cancelled this cycle",
+                item.IssueIdentifier, item.IssueProviderConfigId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Puts <c>agent:rework</c> back on the pull request of a cancelled review. Best effort: a failure is logged.
+    /// The write does not use the loop's token: the cancel has already removed the label, so a loop that stops now
+    /// must still put it back.
+    /// </summary>
+    private async Task PutReworkLabelBackAsync(PendingWorkItemDto item)
+    {
+        using var timeout = new CancellationTokenSource(ReworkLabelRestoreTimeout);
+        try
+        {
+            var repository = _cacheManager.RepoProviders[item.IssueProviderConfigId];
+            var prNumber = int.Parse(item.IssueIdentifier, CultureInfo.InvariantCulture);
+            await repository.AddPrLabelAsync(prNumber, AgentLabels.Rework, timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex,
+                "QueueSweep: could not put {Label} back on PR {PrIdentifier} of repository {RepoProviderId} — add it again to start the rework",
+                AgentLabels.Rework, item.IssueIdentifier, item.IssueProviderConfigId);
         }
     }
 
@@ -487,9 +584,10 @@ public sealed partial class PipelineLoopService
     ///   <item><see cref="DispatchExceptionKind.Cancellation"/> — <see cref="OperationCanceledException"/>: re-thrown to propagate shutdown.</item>
     ///   <item><see cref="DispatchExceptionKind.UnexpectedFailure"/> — any other exception: logged at Warning and counted in <see cref="PipelineTelemetry.QueueSweepFailed"/>.</item>
     /// </list>
-    /// Increments <see cref="PipelineTelemetry.QueueSweepCancelled"/> only when the API really cancelled the item.
+    /// Increments <see cref="PipelineTelemetry.QueueSweepCancelled"/> only when the API really cancelled the item,
+    /// and returns <c>true</c> only then.
     /// </summary>
-    private async Task DispatchPendingItemAsync(PendingWorkItemDto item, CancellationToken ct)
+    private async Task<bool> DispatchPendingItemAsync(PendingWorkItemDto item, CancellationToken ct)
     {
         try
         {
@@ -497,11 +595,12 @@ public sealed partial class PipelineLoopService
                 new WorkItemStatusUpdate
                 {
                     Status = "Cancelled",
-                    ErrorMessage = $"{(item.TaskType == WorkItemTaskType.Review ? "PR" : "Issue")} no longer eligible for dispatch (queue sweep)"
+                    ErrorMessage = $"{(item.TaskType.IsPullRequestWork() ? "PR" : "Issue")} no longer eligible for dispatch (queue sweep)"
                 }, ct);
             // False: the item had already ended, so nothing was cancelled.
             if (cancelled)
                 _queueSweepCancelled.Add(1);
+            return cancelled;
         }
         catch (Exception ex)
         {
@@ -529,6 +628,7 @@ public sealed partial class PipelineLoopService
                         item.Id);
                     break;
             }
+            return false;
         }
     }
 
@@ -610,11 +710,13 @@ public sealed partial class PipelineLoopService
         Dictionary<string, int> failuresBefore,
         Dictionary<string, List<IssueSummary>> issueQueues,
         Dictionary<string, List<PullRequestSummary>> prQueues,
-        Dictionary<string, List<EpicCandidate>> decompositionQueues)
+        Dictionary<string, List<EpicCandidate>> decompositionQueues,
+        Dictionary<string, List<PullRequestSummary>> reworkQueues)
     {
         var totalItemsFound = issueQueues.Values.Sum(q => q.Count)
             + prQueues.Values.Sum(q => q.Count)
-            + decompositionQueues.Values.Sum(q => q.Count);
+            + decompositionQueues.Values.Sum(q => q.Count)
+            + reworkQueues.Values.Sum(q => q.Count);
 
         var templatePollFailures = snapshot.PollableTemplates.Count(t =>
         {
@@ -811,11 +913,11 @@ public sealed partial class PipelineLoopService
     private static bool HasCompleteSettings(ProviderConfig config) =>
         config.Settings?.Values.All(value => value is not null) == true;
 
-    /// <summary>Reconciles the repo provider cache for templates with ReviewEnabled, DecompositionEnabled, TriageEnabled or HousekeepingEnabled.</summary>
+    /// <summary>Reconciles the repo provider cache for templates with ImplementationEnabled, ReviewEnabled, DecompositionEnabled, TriageEnabled or HousekeepingEnabled.</summary>
     private async Task ReconcileRepoProviderCacheAsync(IReadOnlyList<PipelineJobTemplate> enabledTemplates, CancellationToken ct)
     {
         var neededRepoIds = enabledTemplates
-            .Where(t => t.ReviewEnabled || t.DecompositionEnabled || t.TriageEnabled || t.HousekeepingEnabled)
+            .Where(t => t.ImplementationEnabled || t.ReviewEnabled || t.DecompositionEnabled || t.TriageEnabled || t.HousekeepingEnabled)
             .Select(t => t.RepoProviderId)
             .ToHashSet();
         if (neededRepoIds.Count == 0) return;

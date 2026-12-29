@@ -42,7 +42,13 @@ internal sealed class TemplatePoller
             Action notifyChange,
             CancellationToken ct)
     {
-        var queues = new PollQueues();
+        // Per repository, not per template: a review by any template of the repository would take the rework label off.
+        var queues = new PollQueues
+        {
+            ReworkRepoProviderIds = pollableTemplates.Where(t => t.ImplementationEnabled)
+                .Select(t => t.RepoProviderId)
+                .ToHashSet(StringComparer.Ordinal)
+        };
 
         for (int i = 0; i < pollableTemplates.Count; i++)
         {
@@ -89,6 +95,9 @@ internal sealed class TemplatePoller
     /// </summary>
     private sealed class PollQueues
     {
+        /// <summary>Repositories where a polled template implements, so it takes their reworks.</summary>
+        public required HashSet<string> ReworkRepoProviderIds { get; init; }
+
         public Dictionary<string, List<IssueSummary>> IssueQueues { get; } = new();
         public Dictionary<string, List<PullRequestSummary>> PrQueues { get; } = new();
         public Dictionary<string, List<EpicCandidate>> DecompositionQueues { get; } = new();
@@ -116,7 +125,8 @@ internal sealed class TemplatePoller
         CancellationToken ct)
     {
         await PollIssueQueueAsync(template, maxPagesToFetch, templateStatuses, queues.IssueQueues, ct);
-        await PollPrQueueAsync(template, maxPagesToFetch, queues.PrQueues, ct);
+        await PollPrQueueAsync(template, maxPagesToFetch, queues.PrQueues,
+            skipRework: queues.ReworkRepoProviderIds.Contains(template.RepoProviderId), ct);
         await PollDecompositionQueueAsync(template, maxPagesToFetch, queues.DecompositionQueues, ct);
         await PollTriageQueueAsync(template, maxPagesToFetch, queues.TriageQueues, ct);
         await PollAgentDonePrQueueAsync(template, maxPagesToFetch, queues.AgentDonePrQueues, queues.AgentDonePrTruncated, ct);
@@ -181,11 +191,14 @@ internal sealed class TemplatePoller
     /// <c>BuildPrEligibilityMap</c> sees an absent key and fails open (does not cancel Review
     /// WorkItems for this template's provider), rather than treating an empty result from a failed
     /// poll as "zero eligible PRs".
+    /// With <paramref name="skipRework"/> (a template of the repository implements), PRs labelled
+    /// <c>agent:rework</c> are left to <see cref="PollReworkQueuesAsync"/>.
     /// </summary>
     private async Task PollPrQueueAsync(
         PipelineJobTemplate template,
         int maxPagesToFetch,
         Dictionary<string, List<PullRequestSummary>> prQueues,
+        bool skipRework,
         CancellationToken ct)
     {
         if (!template.ReviewEnabled) return;
@@ -199,7 +212,7 @@ internal sealed class TemplatePoller
                 return;
             }
 
-            var prs = await FetchAgentNextPullRequestsAsync(repoProvider, maxPagesToFetch, ct);
+            var prs = await FetchAgentNextPullRequestsAsync(repoProvider, maxPagesToFetch, skipRework, ct);
             // Write result only on success so BuildPrEligibilityMap can distinguish a genuine
             // empty queue (present key, empty list) from a failed poll (absent key → fail open).
             prQueues[template.Id] = prs;
@@ -211,6 +224,48 @@ internal sealed class TemplatePoller
                 template.Name, ex.Message);
             // Intentionally omit prQueues[template.Id] on failure so BuildPrEligibilityMap
             // fails open for this template's provider rather than cancelling all Review WorkItems.
+        }
+    }
+
+    /// <summary>
+    /// Polls the open pull requests labelled <c>agent:rework</c> of every template with ImplementationEnabled,
+    /// keyed by template ID, oldest first. A template whose poll failed, or whose repository provider is not
+    /// cached, gets no entry, so the queue sweep cancels no waiting rework of its repository.
+    /// </summary>
+    internal async Task<Dictionary<string, List<PullRequestSummary>>> PollReworkQueuesAsync(
+        IReadOnlyList<PipelineJobTemplate> pollableTemplates,
+        int maxPagesToFetch,
+        CancellationToken ct)
+    {
+        var reworkQueues = new Dictionary<string, List<PullRequestSummary>>();
+        foreach (var template in pollableTemplates.Where(t => t.ImplementationEnabled))
+            await PollReworkQueueAsync(template, maxPagesToFetch, reworkQueues, ct);
+        return reworkQueues;
+    }
+
+    private async Task PollReworkQueueAsync(
+        PipelineJobTemplate template,
+        int maxPagesToFetch,
+        Dictionary<string, List<PullRequestSummary>> reworkQueues,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (!_cacheManager.RepoProviders.TryGetValue(template.RepoProviderId, out var repoProvider))
+            {
+                _logger.Warning("Template '{TemplateName}': repo provider '{RepoProviderId}' not found in cache, skipping PR rework polling",
+                    template.Name, template.RepoProviderId);
+                return;
+            }
+
+            reworkQueues[template.Id] = await FetchReworkPullRequestsAsync(repoProvider, maxPagesToFetch, ct);
+        }
+        // A provider timeout is an OperationCanceledException too: only the loop's own cancellation goes on.
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex, "Template '{TemplateName}' PR rework polling failed: {Error}",
+                template.Name, ex.Message);
         }
     }
 
@@ -665,9 +720,10 @@ internal sealed class TemplatePoller
     /// <summary>
     /// Fetches agent:next pull requests from a repository provider, filters out ineligible PRs,
     /// and orders by CreatedAt ascending (FIFO). PRs without CreatedAt sort last.
+    /// With <paramref name="skipRework"/>, a PR labelled agent:rework is left out too: the rework wins.
     /// </summary>
     private static async Task<List<PullRequestSummary>> FetchAgentNextPullRequestsAsync(
-        IRepositoryProvider repoProvider, int maxPages, CancellationToken ct)
+        IRepositoryProvider repoProvider, int maxPages, bool skipRework, CancellationToken ct)
     {
         var result = await FetchAllPagesAsync<PullRequestSummary>(
             (page, pageSize, token) => repoProvider.ListOpenPullRequestsAsync(page, pageSize, new[] { AgentLabels.Next }, token),
@@ -678,12 +734,34 @@ internal sealed class TemplatePoller
             pr.Labels.Contains(AgentLabels.Error) ||
             pr.Labels.Contains(AgentLabels.InProgress) ||
             pr.Labels.Contains(AgentLabels.Done) ||
-            pr.Labels.Contains(AgentLabels.Cancelled));
+            pr.Labels.Contains(AgentLabels.Cancelled) ||
+            (skipRework && HasLabel(pr, AgentLabels.Rework)));
 
         // FIFO: oldest first, PRs without CreatedAt go last
         result.SortByCreatedAtFifo();
         return result;
     }
+
+    /// <summary>
+    /// Fetches the pull requests labelled agent:rework that no run works on, oldest first. The result labels of
+    /// earlier runs (done, error, cancelled) do not block a rework.
+    /// </summary>
+    private static async Task<List<PullRequestSummary>> FetchReworkPullRequestsAsync(
+        IRepositoryProvider repoProvider, int maxPages, CancellationToken ct)
+    {
+        var result = await FetchAllPagesAsync<PullRequestSummary>(
+            (page, pageSize, token) => repoProvider.ListOpenPullRequestsAsync(page, pageSize, new[] { AgentLabels.Rework }, token),
+            maxPages, ct);
+
+        // The label is checked here as well: a provider may return more than it was asked for.
+        result.RemoveAll(pr => !HasLabel(pr, AgentLabels.Rework) || HasLabel(pr, AgentLabels.InProgress));
+
+        result.SortByCreatedAtFifo();
+        return result;
+    }
+
+    private static bool HasLabel(PullRequestSummary pr, string label) =>
+        pr.Labels.Contains(label, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Fetches epic issues with a specific label from a provider, applies eligibility filters,

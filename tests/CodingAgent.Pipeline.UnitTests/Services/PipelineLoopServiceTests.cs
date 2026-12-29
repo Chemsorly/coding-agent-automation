@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Telemetry;
 using CodingAgent.Pipeline.UnitTests.Helpers;
 using CodingAgent.Web.TestUtilities;
 using Moq;
@@ -2109,6 +2110,240 @@ public class PipelineLoopServiceTests : IAsyncDisposable
         Assert.NotNull(capturedDonePrs);
         Assert.Single(capturedDonePrs!);
         Assert.Equal(agentPrBranch, capturedDonePrs![0].BranchName);
+    }
+
+    private const string ReworkRepoId = "rp-rework";
+
+    /// <summary>
+    /// One template that only implements, no issues, and one pull request labelled agent:rework. The loop fills the
+    /// repository provider cache itself.
+    /// </summary>
+    private Mock<IRepositoryProvider> SetupImplementationOnlyTemplateWithAReworkPr(
+        bool implementationEnabled = true, bool reviewEnabled = false)
+    {
+        var tpl = new PipelineJobTemplate
+        {
+            Id = "tmpl-rework",
+            Name = "Rework Template",
+            IssueProviderId = "ip-1",
+            RepoProviderId = ReworkRepoId,
+            PipelineProviderId = "ci-1",
+            Enabled = true,
+            ImplementationEnabled = implementationEnabled,
+            ReviewEnabled = reviewEnabled
+        };
+        _mockStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineJobTemplate> { tpl });
+        _mockStore.Setup(s => s.LoadProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineProject>
+            {
+                new() { Id = WellKnownIds.DefaultProjectId, Name = "Default", TemplateIds = [tpl.Id] }
+            });
+        _mockStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ProviderConfig>
+            {
+                new() { Id = ReworkRepoId, Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "Repo" }
+            });
+        _mockIssueProvider.Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<IssueSummary>
+            {
+                Items = new List<IssueSummary>(),
+                Page = 1,
+                PageSize = PipelineConstants.DefaultPageSize,
+                HasMore = false
+            });
+
+        var repository = new Mock<IRepositoryProvider>();
+        repository.Setup(r => r.ListOpenPullRequestsAsync(
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PullRequestSummary>
+            {
+                Items =
+                [
+                    new PullRequestSummary
+                    {
+                        Number = 42, Identifier = "42", Title = "Fix bug", Description = "",
+                        Labels = [AgentLabels.Rework, AgentLabels.Done], BranchName = "feature/by-a-person",
+                        TargetBranch = "main", Url = "https://example.com/pr/42", IsDraft = false
+                    }
+                ],
+                Page = 1,
+                PageSize = PipelineConstants.DefaultPageSize,
+                HasMore = false
+            });
+        _mockFactory.Setup(f => f.CreateRepositoryProvider(It.Is<ProviderConfig>(c => c.Id == ReworkRepoId)))
+            .Returns(repository.Object);
+        return repository;
+    }
+
+    private PipelineLoopService CreateSweepingService(IWorkItemSweepClient sweep) =>
+        new(new PipelineLoopServiceDependencies
+        {
+            Orchestration = _runCreator,
+            ProviderFactory = _mockFactory.Object,
+            PipelineConfigStore = _mockStore.Object,
+            ProviderConfigStore = _mockStore.Object,
+            ProjectStore = _mockStore.Object,
+            Logger = _mockLogger.Object,
+            WorkDistributor = null,
+            DispatchOrchestration = new NullDispatchOrchestrationService(),
+            DependencyChecker = null,
+            HousekeepingService = null,
+            LeaderElection = null,
+            WorkItemClient = sweep
+        });
+
+    private static async Task RunOneCycleAsync(PipelineLoopService service)
+    {
+        using var cts = new CancellationTokenSource();
+        await service.StartAsync(cts.Token);
+        await service.StartLoopAsync();
+
+        await BackgroundWait.CycleCompleteAsync(service);
+
+        service.StopLoop();
+        await BackgroundWait.StoppedAsync(service);
+        cts.Cancel();
+        try { await service.StopAsync(CancellationToken.None); } catch { }
+    }
+
+    [Fact]
+    public async Task ImplementationOnlyTemplate_DispatchesTheReworkOfALabelledPullRequest()
+    {
+        SetupImplementationOnlyTemplateWithAReworkPr();
+        var dispatched = new List<ReviewDispatchRequest>();
+        var dispatch = new Mock<IDispatchOrchestrationService>();
+        dispatch.Setup(d => d.PrepareReviewDistributionRequestAsync(
+                It.IsAny<ReviewDispatchRequest>(), It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ReviewDispatchRequest request, PipelineProject _, CancellationToken _) =>
+            {
+                lock (dispatched) dispatched.Add(request);
+                return new JobDistributionRequest
+                {
+                    IssueIdentifier = request.PrIdentifier,
+                    IssueProviderConfigId = ReworkRepoId,
+                    RepoProviderConfigId = ReworkRepoId,
+                    InitiatedBy = request.InitiatedBy,
+                    TaskType = WorkItemTaskType.Rework,
+                    AgentSelector = "",
+                    TimeoutSeconds = 300
+                };
+            });
+        dispatch.Setup(d => d.DistributeAndFinalizeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DispatchOutcome(true, false, null));
+
+        using var found = new ItemsFoundRecorder();
+
+        await RunOneCycleAsync(CreateService(dispatchOrchestration: dispatch.Object));
+
+        dispatched.Select(r => (r.PrIdentifier, r.RunType, r.PipelineProviderId, r.InitiatedBy)).Should().Equal(
+            ("42", PipelineRunType.Rework, "ci-1", InitiatedByConstants.LoopRework));
+        // The rework counts as an item the poll found.
+        found.Total.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cycle_SweepsWaitingReworks_WithTheReworkPoll_UnlessTheTemplateFailedToPoll(bool issuePollFails)
+    {
+        SetupImplementationOnlyTemplateWithAReworkPr();
+        if (issuePollFails)
+        {
+            _mockIssueProvider.Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(),
+                    It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("boom"));
+        }
+        // PR 7 no longer carries the label, PR 42 does.
+        var stale = PendingRework("7");
+        var current = PendingRework("42");
+        var sweep = new Mock<IWorkItemSweepClient>();
+        sweep.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([stale, current]);
+        sweep.Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _loopService = CreateSweepingService(sweep.Object);
+
+        await RunOneCycleAsync(_loopService);
+
+        sweep.Verify(c => c.PostStatusAsync(stale.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            issuePollFails ? Times.Never() : Times.Once());
+        sweep.Verify(c => c.PostStatusAsync(current.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task Cycle_CancelsAWaitingReview_OnlyWhenTheReworksOfItsRepositoryWerePolled(
+        bool implementationEnabled, bool reworkPollFails, bool cancelled)
+    {
+        var repository = SetupImplementationOnlyTemplateWithAReworkPr(implementationEnabled, reviewEnabled: true);
+        if (reworkPollFails)
+        {
+            repository.Setup(r => r.ListOpenPullRequestsAsync(It.IsAny<int>(), It.IsAny<int>(),
+                    It.Is<IReadOnlyList<string>?>(labels => labels!.Contains(AgentLabels.Rework)),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("boom"));
+        }
+        // No poll lists PR 5: the review poll leaves it out as soon as it carries agent:rework.
+        var review = PendingRework("5") with { TaskType = WorkItemTaskType.Review };
+        var sweep = new Mock<IWorkItemSweepClient>();
+        sweep.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([review]);
+        sweep.Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _loopService = CreateSweepingService(sweep.Object);
+
+        await RunOneCycleAsync(_loopService);
+
+        sweep.Verify(c => c.PostStatusAsync(review.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            cancelled ? Times.Once() : Times.Never());
+    }
+
+    private static PendingWorkItemDto PendingRework(string prNumber) => new()
+    {
+        Id = Guid.NewGuid(),
+        IssueIdentifier = prNumber,
+        IssueProviderConfigId = ReworkRepoId,
+        TaskType = WorkItemTaskType.Rework,
+        CreatedAt = DateTimeOffset.UtcNow,
+        AgentSelector = "",
+        RetryCount = 0,
+        TimeoutSeconds = 3600
+    };
+
+    /// <summary>
+    /// Sums the items-found counter for this test only: it is process-wide, and tests of other classes run at the
+    /// same time. The loop runs in a task started by this test, so it carries the test's async-local marker.
+    /// </summary>
+    private sealed class ItemsFoundRecorder : IDisposable
+    {
+        private static readonly AsyncLocal<ItemsFoundRecorder?> Current = new();
+        private readonly System.Diagnostics.Metrics.MeterListener _listener = new();
+        private long _total;
+
+        public ItemsFoundRecorder()
+        {
+            Current.Value = this;
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (ReferenceEquals(instrument, PipelineTelemetry.LoopIssuesFound))
+                    listener.EnableMeasurementEvents(instrument);
+            };
+            _listener.SetMeasurementEventCallback<long>((_, value, _, _) =>
+            {
+                if (ReferenceEquals(Current.Value, this))
+                    Interlocked.Add(ref _total, value);
+            });
+            _listener.Start();
+        }
+
+        public long Total => Interlocked.Read(ref _total);
+
+        public void Dispose() => _listener.Dispose();
     }
 
     // ── Singular/plural status message (Issue #2934) ──────────────────────────

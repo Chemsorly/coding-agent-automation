@@ -52,6 +52,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Runs write only their own inbox file in the brain; only the brain review changes the skills; read-only brains are never written. ([Brain](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills))
 - Prompt structure (scope fences, calibration, verification) is not configurable. ([Prompts](#prompt-architecture-layered-composition-with-non-overridable-structural-guardrails))
 - No setting or gate tunes itself: feedback is collected and shown, and the operator decides. Only the brain review feeds results back into runs. ([Feedback](#feedback-loop-data-collection-only-automated-calibration-explicitly-deferred))
+- `agent:next` on a pull request never changes code; `agent:rework` does, and only adds commits. ([PR rework](#pr-rework-is-its-own-trigger))
 - Conflicted pipeline PRs (never PRs from forks) are reworked when their issue carries `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-only-issues-a-finished-run-left), [Fail-closed rework](#conflict-rework-is-skipped-when-the-active-runs-cant-be-read))
 - Every pipeline progress line is also a structured log entry with the run ID. ([Telemetry](#telemetry-philosophy-instrument-every-decision-point-for-full-run-traceability))
 
@@ -545,6 +546,14 @@ The rules a plausible change could break. Details are in the linked entries.
 **Why:** GitHub blips (short outages, rate-limit surges) outlast the inner budget. An outer tier gives a longer recovery window without inflating every call's inner retries.
 **Not:** one tier with a longer inner budget; no outer tier.
 **Revisit when:** GitHub becomes measurably more reliable, or the outer tier hides failures that should surface.
+
+### PR rework is its own trigger
+<!-- 2026-12-28 -->
+**Rule:** `agent:next` on a pull request never changes code; `agent:rework` does.
+**Why:** Reading and writing are different permissions of the user, so the app does not guess from the review state which one is meant. A rework adds commits only, because the branch belongs to a person.
+**Accepting:** a user who wants a review's findings fixed adds a second label, and resolves a merge conflict by hand before asking again.
+**Not:** guessing from the review state whether `agent:next` asks for a review or a change; `@agent` comments as the trigger.
+**Revisit when:** people regularly expect `agent:next` to change a PR.
 
 ### Conflict rework re-queues only issues a finished run left
 <!-- 2026-09-21, revised 2026-12-23 -->

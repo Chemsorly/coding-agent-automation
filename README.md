@@ -96,7 +96,7 @@ flowchart TD
 
 ### Other Workflows
 
-- **PR review** — Label a PR `agent:next` and review agents post their findings as a PR review with inline comments. Read-only: they never change code. See [PR Review](docs/pr-review.md).
+- **PR review** — Label a PR `agent:next` and review agents post their findings as a PR review with inline comments. Read-only: they never change code. To have an agent make the changes that a PR's comments ask for, label it `agent:rework`: see [PR Rework](docs/pr-review.md#pr-rework).
 - **Epic decomposition** — An agent explores the codebase and posts a plan for human review; after approval (`agent:epic-approved`) it creates implementation-ready sub-issues. See [Epic Decomposition](docs/epic-decomposition.md).
 - **Triage** — A problem report (from the Triage page or an `agent:triage` issue) becomes a root cause analysis with proposed issue drafts. See [Triage](docs/triage.md).
 - **Consolidation** — Runs, started by hand or automatically after a set number of runs or closed issues, that curate the brain repository and look for refactoring candidates. See [Feedback & Consolidation](docs/feedback-and-consolidation.md).

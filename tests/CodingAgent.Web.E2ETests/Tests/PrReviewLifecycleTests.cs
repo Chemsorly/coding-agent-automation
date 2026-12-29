@@ -866,4 +866,54 @@ public sealed class PrReviewLifecycleHeadlessTests : HeadlessE2ETestBase
         var linkedCtx = Assert.Single(assignment.LinkedIssueContexts);
         Assert.Equal("31", linkedCtx.Identifier);
     }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Scenario 7 — PR rework through the loop
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// The loop queues a PR labelled <c>agent:rework</c> as a Rework work item of its repository, not as a review,
+    /// also when an earlier run left <c>agent:state:done</c> on it.
+    /// </summary>
+    [Fact]
+    public async Task PrReviewLifecycle_LoopRework_QueuesAReworkWorkItem()
+    {
+        Fixture.RepositoryProvider.PullRequests.Add(new PullRequestSummary
+        {
+            Number = 210,
+            Identifier = "210",
+            Title = "Reviewed PR",
+            Description = "",
+            Labels = new[] { "agent:rework", "agent:state:done" },
+            BranchName = "feature/rework",
+            TargetBranch = "main",
+            Url = "https://github.com/e2e-org/e2e-repo/pull/210",
+            IsDraft = false
+        });
+        var config = await Fixture.ConfigStore.LoadPipelineConfigAsync(CancellationToken.None);
+        await Fixture.ConfigStore.SavePipelineConfigAsync(config with
+        {
+            ClosedLoopPollInterval = TimeSpan.FromSeconds(1)
+        }, CancellationToken.None);
+        await SeedTemplateAndProfileAsync();
+
+        try
+        {
+            Assert.True(await Fixture.StartLoopAsync(), "StartLoopAsync should return true with valid config");
+            await WaitUntilAsync(async () =>
+            {
+                await using var poll = Fixture.DbContextFactory.CreateDbContext();
+                return await poll.WorkItems.AsNoTracking().AnyAsync(w => w.IssueIdentifier == "210");
+            });
+        }
+        finally
+        {
+            await Fixture.StopLoopAsync();
+        }
+
+        await using var db = Fixture.DbContextFactory.CreateDbContext();
+        var item = Assert.Single(await db.WorkItems.AsNoTracking().Where(w => w.IssueIdentifier == "210").ToListAsync());
+        Assert.Equal(WorkItemTaskType.Rework, item.TaskType);
+        Assert.Equal("repo-e2e", item.IssueProviderConfigId);
+    }
 }
