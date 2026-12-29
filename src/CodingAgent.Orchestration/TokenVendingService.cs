@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -47,8 +48,8 @@ public sealed partial class TokenVendingService : ITokenVendingService
 
     /// <summary>
     /// Composite cache key that scopes a cached token to a specific GitHub App, installation,
-    /// repository, permission set, and GitHub host.
-    /// All five dimensions must be included: missing any risks serving a token
+    /// repository, permission set, GitHub host, and the private key (as a hash, never the key itself).
+    /// All six dimensions must be included: missing any risks serving a token
     /// with the wrong credentials, the wrong permission scope, or to the wrong host.
     /// </summary>
     private readonly record struct TokenCacheKey(
@@ -56,7 +57,8 @@ public sealed partial class TokenVendingService : ITokenVendingService
         long InstallationId,
         string? RepoName,
         RepositoryTokenScope Scope,
-        string ApiUrl);
+        string ApiUrl,
+        string PrivateKeyHash);
 
     private readonly record struct TokenCacheEntry(string Token, DateTimeOffset ExpiresAt);
 
@@ -135,7 +137,8 @@ public sealed partial class TokenVendingService : ITokenVendingService
         var apiUrl = settings.TryGetValue(ProviderSettingKeys.ApiUrl, out var url) ? url.TrimEnd('/') : ProviderSettingKeys.DefaultApiUrl;
         settings.TryGetValue(ProviderSettingKeys.Repo, out var repoName);
 
-        var cacheKey = new TokenCacheKey(clientId, installationId, repoName, scope, apiUrl);
+        var keyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(privateKeyBase64)));
+        var cacheKey = new TokenCacheKey(clientId, installationId, repoName, scope, apiUrl, keyHash);
         var now = _timeProvider.GetUtcNow();
 
         // ── Fast path: valid cached entry ────────────────────────────────
@@ -253,8 +256,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
     /// Telemetry and error recording live here.
     /// </summary>
     /// <param name="scope">
-    /// The token scope (installation, repository, permission set and GitHub host) — the same
-    /// tuple that keys the token cache.
+    /// The cache key of this token. The request uses its installation, repository, permission set and GitHub host.
     /// </param>
     /// <param name="clientId">GitHub App client ID used as the JWT issuer.</param>
     /// <param name="privateKeyBase64">Base64-encoded GitHub App private key used to sign the JWT.</param>
