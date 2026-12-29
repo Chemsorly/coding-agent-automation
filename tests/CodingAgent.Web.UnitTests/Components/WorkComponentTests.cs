@@ -1344,6 +1344,69 @@ public class WorkComponentTests : BunitContext
         cut.FindAll(".cockpit-card-header span")[^1].TextContent.Should().Be("0 ready · 1 open");
     }
 
+    // ── An overtaken backlog request (issue #5127) ────────────────────────────
+
+    /// <summary>
+    /// Renders the page while the backlog request for "All projects" waits, then switches to a project, whose
+    /// request waits too. A test answers the two in the order it needs.
+    /// </summary>
+    private async Task<(IRenderedComponent<Work> Page, TaskCompletionSource<BacklogResult> Older, TaskCompletionSource<BacklogResult> Newer)>
+        RenderWithTwoWaitingBacklogRequestsAsync()
+    {
+        var older = new TaskCompletionSource<BacklogResult>();
+        var newer = new TaskCompletionSource<BacklogResult>();
+        _mockBrowse.Setup(b => b.GetBacklogAsync("", It.IsAny<CancellationToken>())).Returns(older.Task);
+        _mockBrowse.Setup(b => b.GetBacklogAsync("shop", It.IsAny<CancellationToken>())).Returns(newer.Task);
+
+        var cut = Render<Work>();
+        var state = Services.GetRequiredService<CockpitState>();
+        await cut.InvokeAsync(() => state.SetProject("shop", "Web shop"));
+
+        _mockBrowse.Verify(b => b.GetBacklogAsync("", It.IsAny<CancellationToken>()), Times.Once);
+        _mockBrowse.Verify(b => b.GetBacklogAsync("shop", It.IsAny<CancellationToken>()), Times.Once);
+        return (cut, older, newer);
+    }
+
+    private static BacklogResult BacklogOf(params string[] identifiers) => new(
+        identifiers.Select(id => new BacklogIssue(id, $"Issue {id}", null, IsReady: true, [], IssueProviderConfigId: "github")).ToList(),
+        IsTruncated: false);
+
+    private static AngleSharp.Dom.IElement BacklogCard(IRenderedComponent<Work> cut) =>
+        cut.FindAll(".cockpit-card").First(card => card.QuerySelector("h2")?.TextContent.Trim() == "Provider backlog");
+
+    private static IEnumerable<string> BacklogNumbers(IRenderedComponent<Work> cut) =>
+        BacklogCard(cut).QuerySelectorAll("tbody tr td:first-child span.monitoring-mono").Select(s => s.TextContent);
+
+    [Fact]
+    public async Task Backlog_OlderAnswerArrivesLast_IsDropped()
+    {
+        var (cut, older, newer) = await RenderWithTwoWaitingBacklogRequestsAsync();
+
+        await cut.InvokeAsync(() => newer.SetResult(BacklogOf("77")));
+        await cut.InvokeAsync(() => older.SetResult(BacklogOf("11", "12")));
+        await cut.InvokeAsync(() => { }); // the older request's continuation has run
+
+        BacklogNumbers(cut).Should().Equal("#77");
+        BacklogCard(cut).QuerySelector(".cockpit-card-header span")!.TextContent.Should().Be("1 ready · 1 open");
+    }
+
+    [Fact]
+    public async Task Backlog_OlderAnswerArrivesFirst_KeepsChecking()
+    {
+        var (cut, older, newer) = await RenderWithTwoWaitingBacklogRequestsAsync();
+
+        await cut.InvokeAsync(() => older.SetResult(BacklogOf("11", "12")));
+        await cut.InvokeAsync(() => { }); // the older request's continuation has run
+
+        BacklogCard(cut).QuerySelector(".cockpit-card-header span")!.TextContent.Should().Be("checking…");
+        BacklogCard(cut).QuerySelector(".cockpit-empty")!.TextContent.Should().Be("Checking the provider backlog…");
+        BacklogNumbers(cut).Should().BeEmpty();
+
+        await cut.InvokeAsync(() => newer.SetResult(BacklogOf("77")));
+
+        BacklogNumbers(cut).Should().Equal("#77");
+    }
+
     // ── In-flight sort order (issue #4203) ────────────────────────────────────
 
     /// <summary>

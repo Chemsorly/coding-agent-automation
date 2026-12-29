@@ -404,6 +404,7 @@
     // Provider backlog is a LIVE query (issue provider + dependency checker) — loaded after first render.
     private BacklogResult _backlog = new([], IsTruncated: false);
     private bool _backlogLoading = true;
+    private int _backlogVersion;   // bumped by each LoadBacklogAsync; answers to requests sent before it are dropped
 
     /// <summary>Provider backlog card header: ready/open counts, or "checking…" while the live query runs.</summary>
     private string BacklogSummary
@@ -440,17 +441,20 @@
 
     private async Task LoadBacklogAsync()
     {
+        var version = ++_backlogVersion;
         _backlogLoading = true;
         await InvokeAsync(StateHasChanged);
         try
         {
-            _backlog = await BlockedIssues.GetBacklogAsync(State.SelectedProjectId, _cts.Token);
+            var backlog = await BlockedIssues.GetBacklogAsync(State.SelectedProjectId, _cts.Token);
+            if (version == _backlogVersion) _backlog = backlog;
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch { /* the service already degrades to empty on provider errors */ }
         finally
         {
-            _backlogLoading = false;
+            // A superseded load leaves "checking…" to the newer one.
+            if (version == _backlogVersion) _backlogLoading = false;
             try { await InvokeAsync(StateHasChanged); } catch (ObjectDisposedException) { /* Already disposed. */ }
         }
     }
