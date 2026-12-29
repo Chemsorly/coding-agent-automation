@@ -872,10 +872,10 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         provider.Verify(p => p.GetIssueAsync("15", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
-    // ── TryRecoverSingleIssueAsync exception / OCE handling ──────────────────────
+    // ── TrySwapToErrorAsync exception / OCE handling ──────────────────────
 
     /// <summary>
-    /// When TryRecoverSingleIssueAsync's inner swap fails (non-OCE), the sweep continues without throwing
+    /// When TrySwapToErrorAsync's inner swap fails (non-OCE), the sweep continues without throwing
     /// and recoveredCount is NOT incremented — the failure was swallowed but the swap did not apply.
     /// </summary>
     [Fact]
@@ -956,7 +956,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
-    /// Characterization test: OperationCanceledException from TryRecoverSingleIssueAsync propagates out of
+    /// Characterization test: OperationCanceledException from TrySwapToErrorAsync propagates out of
     /// ScanProviderAsync, but is caught by the outer sweep-level catch (Exception ex) in SweepOnceForTestAsync.
     /// The sweep therefore completes without throwing — cancellation is observed at the next
     /// ct.ThrowIfCancellationRequested() in the sweep loop, not from the label swap site itself.
@@ -992,16 +992,16 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         // the OCE, not that TrySwapLabelAsync itself propagated OCE (vs swallowing it). If TrySwapLabelAsync
         // were changed to swallow OCE (e.g., SwallowCancellation=true accidentally set), this test would
         // still pass. Consider adding a verify that SwapLabelAsync was called at all, and/or testing
-        // TryRecoverSingleIssueAsync in isolation to confirm OCE propagates before the outer sweep catch.
+        // TrySwapToErrorAsync in isolation to confirm OCE propagates before the outer sweep catch.
         await act.Should().NotThrowAsync(
-            "OCE from label swap propagates through TryRecoverSingleIssueAsync into ScanProviderAsync, " +
+            "OCE from label swap propagates through TrySwapToErrorAsync into ScanProviderAsync, " +
             "but is caught by the outer sweep-level catch — the sweep completes without throwing");
     }
 
     // ── recoveredCount correctness after contract fix ─────────────────────
 
     /// <summary>
-    /// Acceptance criterion: when TryRecoverSingleIssueAsync's inner swap fails non-fatally,
+    /// Acceptance criterion: when TrySwapToErrorAsync's inner swap fails non-fatally,
     /// recoveredCount must NOT be incremented. The issue was not recovered — only attempted.
     /// </summary>
     [Fact]
