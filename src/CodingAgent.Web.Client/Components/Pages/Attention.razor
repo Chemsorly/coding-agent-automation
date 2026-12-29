@@ -200,6 +200,8 @@
     private readonly CancellationTokenSource _cts = new();
     private bool _loading = true;
     private string? _error;
+    private int _loadVersion;      // bumped by each LoadAsync; answers to requests sent before it are dropped
+    private int _blockedVersion;   // the same for LoadBlockedIssuesAsync
     private List<Section> _sections = new();
     private IReadOnlyList<TriageListItem> _triages = [];
     private IReadOnlyList<McpServerProblem> _mcpProblems = [];
@@ -249,23 +251,27 @@
 
     private async Task LoadBlockedIssuesAsync()
     {
+        var version = ++_blockedVersion;
         _blockedLoading = true;
         await InvokeAsync(StateHasChanged);
         try
         {
-            _blockedIssues = await BlockedIssues.GetBlockedIssuesAsync(State.SelectedProjectId, _cts.Token);
+            var blocked = await BlockedIssues.GetBlockedIssuesAsync(State.SelectedProjectId, _cts.Token);
+            if (version == _blockedVersion) _blockedIssues = blocked;
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch { /* the service already degrades to empty on provider errors */ }
         finally
         {
-            _blockedLoading = false;
+            // A superseded load leaves "checking…" to the newer one.
+            if (version == _blockedVersion) _blockedLoading = false;
             try { await InvokeAsync(StateHasChanged); } catch (ObjectDisposedException) { /* Already disposed. */ }
         }
     }
 
     private async Task LoadAsync()
     {
+        var version = ++_loadVersion;
         _loading = true;
         _error = null;
         try
@@ -282,6 +288,7 @@
             // passing to Aggregate, or document that includeActive: false is the sole guard.
             var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, State.SelectedProjectId, Logger, _cts.Token);
             var attn = await AttentionAggregator.DropClosedIssuesAsync(AttentionAggregator.Aggregate(items, triages), RunHistory, Logger, _cts.Token);
+            if (version != _loadVersion) return;
             _triages = attn.TriagesNeedingYou;
             _mcpProblems = attn.McpServerProblems;
 
@@ -304,11 +311,13 @@
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
         {
-            _error = $"Failed to load attention items: {ex.Message}";
+            if (version == _loadVersion)
+                _error = $"Failed to load attention items: {ex.Message}";
         }
         finally
         {
-            _loading = false;
+            // A superseded load leaves "Loading…" to the newer one.
+            if (version == _loadVersion) _loading = false;
         }
     }
 
