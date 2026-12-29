@@ -32,8 +32,8 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
 
     private readonly PipelineRunLifecycleService _lifecycle;
 
-    /// <summary>Provider manager for the active run â€” stored for cancel-time label swap.</summary>
-    private PipelineProviderManager? _activeProviderManager;
+    /// <summary>Issue provider of the latest run, kept for the cancel-time label swap.</summary>
+    private IIssueProvider? _activeIssueProvider;
 
     /// <summary>The currently active run, or null if idle.</summary>
     public PipelineRun? ActiveRun => _lifecycle.ActiveRun;
@@ -100,23 +100,24 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
         var config = await _configStore.LoadPipelineConfigAsync(linkedCt);
 
         // Resolve provider configs
-        var providerManager = new PipelineProviderManager(_configStore, _providerFactory, _logger);
-        _activeProviderManager = providerManager;
-        var issueProviderConfig = await providerManager.ResolveProviderConfigAsync(
-            issueProviderId, ProviderKind.Issue, linkedCt);
-        var repoProviderConfig = await providerManager.ResolveProviderConfigAsync(
-            repoProviderId, ProviderKind.Repository, linkedCt);
-        var agentProviderConfig = await providerManager.ResolveProviderConfigAsync(
-            agentProviderId, ProviderKind.Agent, linkedCt);
+        var issueProviderConfig = await GetProviderConfigAsync(issueProviderId, ProviderKind.Issue, linkedCt);
+        var repoProviderConfig = await GetProviderConfigAsync(repoProviderId, ProviderKind.Repository, linkedCt);
+        var agentProviderConfig = await GetProviderConfigAsync(agentProviderId, ProviderKind.Agent, linkedCt);
 
         config = PipelineConfigurationResolver.ApplyBlacklistOverride(config, repoProviderConfig);
 
-        await providerManager.CreateCoreProvidersAsync(
-            issueProviderConfig, repoProviderConfig, agentProviderConfig, linkedCt);
-        var issueProvider = providerManager.ActiveIssueProvider!;
+        // The providers live for this run only: "await using" disposes them however the run ends
+        await using var issueProvider = _providerFactory.CreateIssueProvider(issueProviderConfig);
+        _activeIssueProvider = issueProvider;
+        await using var repoProvider = _providerFactory.CreateRepositoryProvider(repoProviderConfig);
+        await using var agentProvider = _providerFactory.CreateAgentProvider(agentProviderConfig);
 
-        if (!string.IsNullOrEmpty(brainProviderId))
-            await providerManager.CreateBrainProviderAsync(brainProviderId, linkedCt);
+        var brainProviderConfig = string.IsNullOrEmpty(brainProviderId)
+            ? null
+            : await _configStore.GetProviderConfigByIdAsync(brainProviderId, ProviderKind.Repository, linkedCt);
+        await using var brainProvider = brainProviderConfig is null
+            ? null
+            : _providerFactory.CreateRepositoryProvider(brainProviderConfig);
 
         var configuredModel = agentProviderConfig.Settings.GetValueOrDefault(
             ProviderSettingKeys.Model, "auto");
@@ -130,33 +131,25 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
             RepoProviderConfigId = repoProviderId,
             InitiatedBy = "test",
             AgentProviderConfigId = agentProviderId,
-            BrainProviderConfigId = providerManager.ActiveBrainProvider != null ? brainProviderId : null
+            BrainProviderConfigId = brainProvider != null ? brainProviderId : null
         });
-        run.RepositoryName = providerManager.ActiveRepoProvider!.RepositoryFullName;
+        run.RepositoryName = repoProvider.RepositoryFullName;
         run.ModelName = configuredModel;
         _lifecycle.ActiveRun = run;
 
-        var pipelineConfigId = await providerManager.CreatePipelineProviderAsync(pipelineProviderId, linkedCt);
-        if (pipelineConfigId is not null)
-            run.PipelineProviderConfigId = pipelineConfigId;
+        var pipelineProviderConfig = await GetPipelineProviderConfigAsync(pipelineProviderId, linkedCt);
+        await using var pipelineProvider = pipelineProviderConfig is null
+            ? null
+            : await _providerFactory.CreatePipelineProviderAsync(pipelineProviderConfig, linkedCt);
+        if (pipelineProviderConfig is not null)
+            run.PipelineProviderConfigId = pipelineProviderConfig.Id;
 
         try
         {
-            await providerManager.ValidateProvidersAsync(repoProviderConfig, agentProviderConfig, linkedCt);
             _lifecycle.NotifyChange();
 
-            try
-            {
-                var labelsOk = await issueProvider.InitializeAsync(AgentLabels.All, linkedCt);
-                if (!labelsOk)
-                    _logger.Warning("Pipeline {RunId} issue provider label creation partially failed", run.RunId);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                throw new InvalidOperationException($"Issue provider initialization failed: {ex.Message}", ex);
-            }
-
-            await ExecuteStepsAsync(run, issueProvider, providerManager, config, linkedCt);
+            var providers = new RunProviders(issueProvider, repoProvider, agentProvider, brainProvider, pipelineProvider);
+            await ExecuteStepsAsync(run, providers, config, linkedCt);
         }
         catch (Exception ex) when (ex is not InvalidOperationException || ActiveRun != null)
         {
@@ -182,13 +175,13 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
     {
         // Match production: swap label to agent:state:cancelled BEFORE lifecycle cancellation
         var run = ActiveRun;
-        if (run != null && _activeProviderManager?.ActiveIssueProvider != null)
+        if (run != null && _activeIssueProvider != null)
         {
             try
             {
                 await AgentLabelOperations.SwapAsync(
-                    (lbl, c) => _activeProviderManager.ActiveIssueProvider!.RemoveLabelAsync(run.IssueIdentifier, lbl, c),
-                    (lbl, c) => _activeProviderManager.ActiveIssueProvider!.AddLabelAsync(run.IssueIdentifier, lbl, c),
+                    (lbl, c) => _activeIssueProvider!.RemoveLabelAsync(run.IssueIdentifier, lbl, c),
+                    (lbl, c) => _activeIssueProvider!.AddLabelAsync(run.IssueIdentifier, lbl, c),
                     AgentLabels.Cancelled, CancellationToken.None);
             }
             catch { /* match production: swallow label failures */ }
@@ -196,26 +189,50 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
         await _lifecycle.CancelPipelineAsync();
     }
 
+    private async Task<ProviderConfig> GetProviderConfigAsync(string providerId, ProviderKind kind, CancellationToken ct)
+        => await _configStore.GetProviderConfigByIdAsync(providerId, kind, ct)
+           ?? throw new InvalidOperationException($"Provider config '{providerId}' of kind '{kind}' not found.");
+
+    /// <summary>The CI provider config with the given ID, or else the first configured one. Null when there is none.</summary>
+    private async Task<ProviderConfig?> GetPipelineProviderConfigAsync(string? pipelineProviderId, CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(pipelineProviderId))
+            return await GetProviderConfigAsync(pipelineProviderId, ProviderKind.Pipeline, ct);
+
+        var configs = await _configStore.LoadProviderConfigsAsync(ProviderKind.Pipeline, ct);
+        return configs is { Count: > 0 } ? configs[0] : null;
+    }
+
     private async Task ExecuteStepsAsync(
         PipelineRun run,
-        IIssueProvider issueProvider,
-        PipelineProviderManager providerManager,
+        RunProviders providers,
         PipelineConfiguration config,
         CancellationToken ct)
     {
-        IAgentIssueOperations issueOps = new IssueProviderAdapter(issueProvider, _logger);
+        // An agent gets the issue, the parsed issue and the comments with its job. This runner has no dispatcher,
+        // so it reads them itself.
+        var issue = await providers.Issue.GetIssueAsync(run.IssueIdentifier, ct);
+        run.IssueTitle = issue.Title;
+        run.IssueLabels = issue.Labels;
+        run.IsSubjectAuthorVerified = issue.IsAuthorVerified;
+        run.CommitType = ConventionalCommitTypes.Resolve(issue.Description, issue.Labels);
+        var parsedIssue = _issueParser.Parse(
+            issue.IsAuthorVerified ? issue.Description : AgentTextNormalizer.Normalize(issue.Description));
+        var issueComments = await providers.Issue.ListCommentsAsync(run.IssueIdentifier, ct);
+
+        IAgentIssueOperations issueOps = new IssueProviderAdapter(providers.Issue, _logger);
         PipelineStepContext? ctx = null;
 
-        var callbacks = new TestCallbacks(_lifecycle, run, providerManager, _prOrchestrator, _brainSync, () => ctx);
-        ctx = PipelineStepContext.ForOrchestrator(
+        var callbacks = new TestCallbacks(_lifecycle, run, providers, _prOrchestrator, _brainSync, () => ctx);
+        ctx = PipelineStepContext.ForAgent(
             services: new PipelineStepContextServices
             {
                 Run = run,
                 Config = config,
-                RepoProvider = providerManager.ActiveRepoProvider!,
-                AgentProvider = providerManager.ActiveAgentProvider!,
-                BrainProvider = providerManager.ActiveBrainProvider,
-                PipelineProvider = providerManager.ActivePipelineProvider,
+                RepoProvider = providers.Repository,
+                AgentProvider = providers.Agent,
+                BrainProvider = providers.Brain,
+                PipelineProvider = providers.Pipeline,
                 Cts = _lifecycle.CancellationTokenSource,
                 ConfigStore = _configStore,
                 Callbacks = callbacks,
@@ -227,10 +244,14 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
                 Logger = _logger,
                 QualityGateValidator = _qualityGateValidator
             },
-            issueProvider: issueProvider);
-        // An agent gets the reviewers the API resolved when it claimed the work (spec 053 DD7). This runner has no API,
-        // so it resolves the configured reviewers itself, as for a repository without stack labels.
-        ctx.PreResolvedReviewerConfigs = new ReviewerResolver().Resolve(await _configStore.LoadReviewerConfigsAsync(ct), []);
+            issue: issue,
+            parsedIssue: parsedIssue,
+            issueComments: issueComments,
+            // An agent gets the reviewers the API resolved when it claimed the work (spec 053 DD7). This runner has no API,
+            // so it resolves the configured reviewers itself, as for a repository without stack labels.
+            preResolvedReviewerConfigs: new ReviewerResolver().Resolve(await _configStore.LoadReviewerConfigsAsync(ct), []),
+            preResolvedQualityGateConfigs: null,
+            projectContext: null);
 
         var steps = BuildStepPipeline();
 
@@ -264,13 +285,11 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
         }
     }
 
-    private IReadOnlyList<IPipelineStep> BuildStepPipeline()
+    private static IReadOnlyList<IPipelineStep> BuildStepPipeline()
     {
         var steps = new List<IPipelineStep>
         {
-            new FetchIssueStep(_issueParser, new IssueImageExtractor()),
             new CloneRepositoryStep(),
-            new OrchestratorEnvironmentSetupStep(),
             new SyncBrainPreRunStep(),
         };
         steps.AddRange(PipelineStepFactory.CreateCoreImplementationSteps());
@@ -289,15 +308,23 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>The providers of one run.</summary>
+    private sealed record RunProviders(
+        IIssueProvider Issue,
+        IRepositoryProvider Repository,
+        IAgentProvider Agent,
+        IRepositoryProvider? Brain,
+        IPipelineProvider? Pipeline);
+
     /// <summary>
     /// Test-only IPipelineCallbacks implementation that delegates lifecycle operations
     /// to <see cref="PipelineRunLifecycleService"/> and provider operations to the
-    /// mocked providers via <see cref="PipelineProviderManager"/>.
+    /// mocked providers of the run.
     /// </summary>
     private sealed class TestCallbacks(
         PipelineRunLifecycleService lifecycle,
         PipelineRun run,
-        PipelineProviderManager providerManager,
+        RunProviders providers,
         PullRequestOrchestrator prOrchestrator,
         IBrainSyncService brainSync,
         Func<PipelineStepContext?> ctxAccessor) : IPipelineCallbacks
@@ -308,15 +335,15 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
         public Task AddRunToHistoryAsync(PipelineRun run) => lifecycle.AddRunToHistoryAsync(run, CancellationToken.None);
 
         public Task UpdateFileChangeStats(PipelineRun run)
-            => prOrchestrator.UpdateFileChangeStatsAsync(run, providerManager.ActiveRepoProvider!);
+            => prOrchestrator.UpdateFileChangeStatsAsync(run, providers.Repository);
 
         public async Task SwapAgentLabel(IssueIdentifier issueIdentifier, string label, CancellationToken ct)
         {
             try
             {
                 await AgentLabelOperations.SwapAsync(
-                    (lbl, c) => providerManager.ActiveIssueProvider!.RemoveLabelAsync(issueIdentifier, lbl, c),
-                    (lbl, c) => providerManager.ActiveIssueProvider!.AddLabelAsync(issueIdentifier, lbl, c),
+                    (lbl, c) => providers.Issue.RemoveLabelAsync(issueIdentifier, lbl, c),
+                    (lbl, c) => providers.Issue.AddLabelAsync(issueIdentifier, lbl, c),
                     label, ct);
             }
             catch { /* match production: swallow label failures */ }
@@ -327,7 +354,7 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
             try
             {
                 await AgentLabelOperations.RemoveAllAsync(
-                    (lbl, c) => providerManager.ActiveIssueProvider!.RemoveLabelAsync(issueIdentifier, lbl, c),
+                    (lbl, c) => providers.Issue.RemoveLabelAsync(issueIdentifier, lbl, c),
                     ct);
             }
             catch { /* match production: swallow label failures */ }
@@ -350,12 +377,12 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
                     {
                         Run = run,
                         IsDraft = isDraft,
-                        RepoProvider = providerManager.ActiveRepoProvider!,
+                        RepoProvider = providers.Repository,
                         Issue = ctxAccessor()?.Issue,
                         IssueComments = ctxAccessor()?.IssueComments,
                         Config = ctxAccessor()?.Config ?? new PipelineConfiguration(),
                         OnOutputLine = line => lifecycle.EmitOutputLine(line),
-                        IssueReference = providerManager.ActiveIssueProvider?.FormatIssueReference(run.IssueIdentifier)
+                        IssueReference = providers.Issue.FormatIssueReference(run.IssueIdentifier)
                     },
                     isRework: run.LinkedPullRequest != null,
                     ct: ct);
@@ -409,12 +436,12 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
                     {
                         Run = run,
                         IsDraft = isDraft,
-                        RepoProvider = providerManager.ActiveRepoProvider!,
+                        RepoProvider = providers.Repository,
                         Issue = ctxAccessor()?.Issue,
                         IssueComments = ctxAccessor()?.IssueComments,
                         Config = ctxAccessor()?.Config ?? new PipelineConfiguration(),
                         OnOutputLine = line => lifecycle.EmitOutputLine(line),
-                        IssueReference = providerManager.ActiveIssueProvider?.FormatIssueReference(run.IssueIdentifier)
+                        IssueReference = providers.Issue.FormatIssueReference(run.IssueIdentifier)
                     },
                     ct);
 
@@ -467,20 +494,16 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
 
             // Brain reflection + post-run sync (if brain provider configured and not read-only)
             var config = ctxAccessor()?.Config;
-            if (!isDraft && providerManager.ActiveBrainProvider != null && config?.BrainReadOnly != true)
+            if (!isDraft && providers.Brain != null && config?.BrainReadOnly != true)
             {
                 lifecycle.TransitionTo(run, PipelineStep.ReflectingOnRun);
                 try
                 {
-                    var agentProvider = providerManager.ActiveAgentProvider;
-                    if (agentProvider != null)
-                    {
-                        var evidenceMd = CodingAgent.Pipeline.Brain.BrainInboxComposer.RenderEvidence(run.BrainEvidence ?? new());
-                        var reflectionPrompt = PromptBuilder.BuildReflectionPrompt(run, evidenceMd, run.StackLabels, DateOnly.FromDateTime(DateTime.UtcNow), run.IssueTitle);
-                        await agentProvider.ExecuteAsync(
-                            new AgentRequest { Prompt = reflectionPrompt, WorkspacePath = run.WorkspacePath ?? "", UseResume = true },
-                            ct);
-                    }
+                    var evidenceMd = CodingAgent.Pipeline.Brain.BrainInboxComposer.RenderEvidence(run.BrainEvidence ?? new());
+                    var reflectionPrompt = PromptBuilder.BuildReflectionPrompt(run, evidenceMd, run.StackLabels, DateOnly.FromDateTime(DateTime.UtcNow), run.IssueTitle);
+                    await providers.Agent.ExecuteAsync(
+                        new AgentRequest { Prompt = reflectionPrompt, WorkspacePath = run.WorkspacePath ?? "", UseResume = true },
+                        ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 { /* non-fatal â€” match production behavior */ }
@@ -497,7 +520,7 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
                         SkillsCommit: null, SkillsFiles: []);
                     var composition = CodingAgent.Pipeline.Brain.BrainInboxComposer.Compose(
                         header, null, run.BrainEvidence ?? new(), null, new Dictionary<string, string>());
-                    await brainSync.WriteInboxAsync(run, providerManager.ActiveBrainProvider, relativePath, composition.Text, ct,
+                    await brainSync.WriteInboxAsync(run, providers.Brain, relativePath, composition.Text, ct,
                         config?.BrainPushMaxRetries ?? 3);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

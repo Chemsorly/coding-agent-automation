@@ -262,28 +262,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task StartPipeline_WithMissingIssueTitle_FailsWithInsufficientInfo()
-    {
-        _mockIssueProvider.Setup(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new IssueDetail { IsAuthorVerified = true, Identifier = "42", Title = "", Description = "Some description", Labels = Array.Empty<string>() });
-
-        var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
-        run.FailureReason.Should().Be("insufficient issue information");
-    }
-
-    [Fact]
-    public async Task StartPipeline_WithMissingDescription_FailsWithInsufficientInfo()
-    {
-        _mockIssueProvider.Setup(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new IssueDetail { IsAuthorVerified = true, Identifier = "42", Title = "Valid Title", Description = "", Labels = Array.Empty<string>() });
-
-        var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
-        run.FailureReason.Should().Be("insufficient issue information");
-    }
-
-    [Fact]
     public async Task StartPipeline_CompletesFullFlow()
     {
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
@@ -313,18 +291,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
         (await _service.GetRunHistoryAsync()).Should().HaveCount(1);
         (await _service.GetRunHistoryAsync())[0].ModelName.Should().Be("claude-opus-4.6");
-    }
-
-    [Fact]
-    public async Task StartPipeline_WhenIssueProviderThrows_FailsWithConnectivityError()
-    {
-        _mockIssueProvider.Setup(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("Connection refused"));
-
-        var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
-        run.FailureReason.Should().Contain("Failed to fetch issue");
-        run.FailureReason.Should().Contain("Connection refused");
     }
 
     [Fact]
@@ -383,19 +349,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
         _mockIssueProvider.Verify(
             p => p.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
-    }
-
-    [Fact]
-    public async Task StartPipeline_WhenListCommentsFails_RunsFreshAnalysis()
-    {
-        _mockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("API error"));
-
-        var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-
-        _mockAgentProvider.Verify(
-            p => p.ExecuteAsync(It.Is<AgentRequest>(r => r.Prompt.Contains("Analyze the codebase") && r.UseResume), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
-            Times.Once);
     }
 
     [Fact]
@@ -873,45 +826,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
     // --- Provider validation ---
 
     [Fact]
-    public async Task StartPipeline_ValidatesAllProvidersBeforeClone()
-    {
-        var callOrder = new List<string>();
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("IssueProvider.InitializeAsync")).ReturnsAsync(true);
-        _mockRepoProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("RepoProvider.ValidateAsync")).Returns(Task.CompletedTask);
-        _mockAgentProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("AgentProvider.ValidateAsync")).Returns(Task.CompletedTask);
-        _mockRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Callback(() => callOrder.Add("RepoProvider.CloneAsync")).Returns(Task.CompletedTask);
-
-        await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-
-        var lastValidateIndex = Math.Max(Math.Max(callOrder.IndexOf("IssueProvider.InitializeAsync"), callOrder.IndexOf("RepoProvider.ValidateAsync")), callOrder.IndexOf("AgentProvider.ValidateAsync"));
-        callOrder.IndexOf("RepoProvider.CloneAsync").Should().BeGreaterThan(lastValidateIndex);
-    }
-
-    [Theory]
-    [InlineData("Issue")]
-    [InlineData("Repository")]
-    [InlineData("Agent")]
-    public async Task StartPipeline_WhenProviderValidationFails_FailsWithClearErrorNamingProvider(string providerKind)
-    {
-        var failureMessage = $"Invalid credentials for {providerKind}";
-        switch (providerKind)
-        {
-            case "Issue":
-                _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
-                    .ThrowsAsync(new InvalidOperationException(failureMessage));
-                break;
-            case "Repository": _mockRepoProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException(failureMessage)); break;
-            case "Agent": _mockAgentProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException(failureMessage)); break;
-        }
-
-        var act = () => _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-        var ex = await act.Should().ThrowAsync<InvalidOperationException>();
-        ex.Which.Message.Should().Contain(failureMessage);
-        _service.ActiveRun!.CurrentStep.Should().Be(PipelineStep.Failed);
-        _mockRepoProvider.Verify(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
     public async Task StartPipeline_WhenNoPipelineProviderConfigured_SkipsPipelineProviderCreation()
     {
         _mockConfigStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
@@ -928,7 +842,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task StartPipeline_WhenPipelineProviderConfigured_ValidatesPipelineProvider()
+    public async Task StartPipeline_WhenPipelineProviderConfigured_CreatesPipelineProvider()
     {
         _mockConfigStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() });
@@ -936,7 +850,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
             .ReturnsAsync(new List<ProviderConfig> { new() { Id = "pipeline-1", Kind = ProviderKind.Pipeline, ProviderType = "GitHubActions", DisplayName = "CI" } });
 
         var mockPipelineProvider = new Mock<IPipelineProvider>();
-        mockPipelineProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         mockPipelineProvider.Setup(p => p.GetRunStatusAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Running, Jobs = new List<PipelineJobResult> { new() { Name = "build", State = PipelineRunState.Running } } });
         mockPipelineProvider.Setup(p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
@@ -944,74 +857,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
         _mockFactory.Setup(f => f.CreatePipelineProviderAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>())).ReturnsAsync(mockPipelineProvider.Object);
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-        mockPipelineProvider.Verify(p => p.ValidateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockFactory.Verify(f => f.CreatePipelineProviderAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>()), Times.Once);
         run.CurrentStep.Should().NotBe(PipelineStep.Failed);
-    }
-
-    [Fact]
-    public async Task StartPipeline_WhenPipelineProviderValidationFails_FailsWithClearError()
-    {
-        _mockConfigStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() });
-        _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Pipeline, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<ProviderConfig> { new() { Id = "pipeline-1", Kind = ProviderKind.Pipeline, ProviderType = "GitHubActions", DisplayName = "CI" } });
-
-        var mockPipelineProvider = new Mock<IPipelineProvider>();
-        mockPipelineProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("GitHub API returned 401"));
-        _mockFactory.Setup(f => f.CreatePipelineProviderAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>())).ReturnsAsync(mockPipelineProvider.Object);
-
-        var act = () => _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-        var ex = await act.Should().ThrowAsync<InvalidOperationException>();
-        ex.Which.Message.Should().Contain("Pipeline provider");
-        ex.Which.Message.Should().Contain("validation failed");
-        _service.ActiveRun!.CurrentStep.Should().Be(PipelineStep.Failed);
-    }
-
-    // --- Provider disposal ---
-
-    [Fact]
-    public async Task StartPipeline_DisposesPreviousProvidersBeforeCreatingNewOnes()
-    {
-        var firstIssueProvider = new Mock<IIssueProvider>();
-        var firstRepoProvider = new Mock<IRepositoryProvider>();
-        var firstAgentProvider = new Mock<IAgentProvider>();
-
-        firstIssueProvider.Setup(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>())).ReturnsAsync(new IssueDetail { IsAuthorVerified = true, Identifier = "42", Title = "Test", Description = "Desc", Labels = Array.Empty<string>() });
-        firstIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<IssueComment>());
-        firstIssueProvider.Setup(p => p.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((string?)null);
-        firstIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        firstRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        firstRepoProvider.Setup(p => p.CreateBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), It.IsAny<CancellationToken>())).ReturnsAsync("feature/auto-42-test");
-        firstRepoProvider.Setup(p => p.HasCommitsAheadAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        firstRepoProvider.Setup(p => p.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).ReturnsAsync(Array.Empty<FileChangeSummary>() as IReadOnlyList<FileChangeSummary>);
-        firstRepoProvider.Setup(p => p.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>())).ReturnsAsync(Array.Empty<string>() as IReadOnlyList<string>);
-        firstRepoProvider.Setup(p => p.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        firstRepoProvider.Setup(p => p.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>())).ReturnsAsync("https://github.com/test/pr/1");
-        firstAgentProvider.Setup(p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>())).ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
-        firstAgentProvider.Setup(p => p.EnsureSessionAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        firstAgentProvider.Setup(p => p.GetHealthStatus()).Returns(new AgentHealthStatus { IsExecuting = false });
-
-        _mockFactory.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(firstIssueProvider.Object);
-        _mockFactory.Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>())).Returns(firstRepoProvider.Object);
-        _mockFactory.Setup(f => f.CreateAgentProvider(It.IsAny<ProviderConfig>())).Returns(firstAgentProvider.Object);
-
-        // Run first pipeline to completion
-        await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-
-        var callOrder = new List<string>();
-        firstIssueProvider.Setup(p => p.DisposeAsync()).Callback(() => callOrder.Add("Dispose:Issue")).Returns(ValueTask.CompletedTask);
-        firstRepoProvider.Setup(p => p.DisposeAsync()).Callback(() => callOrder.Add("Dispose:Repository")).Returns(ValueTask.CompletedTask);
-        firstAgentProvider.Setup(p => p.DisposeAsync()).Callback(() => callOrder.Add("Dispose:Agent")).Returns(ValueTask.CompletedTask);
-
-        _mockFactory.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Callback(() => callOrder.Add("Create:Issue")).Returns(_mockIssueProvider.Object);
-        _mockFactory.Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>())).Callback(() => callOrder.Add("Create:Repository")).Returns(_mockRepoProvider.Object);
-        _mockFactory.Setup(f => f.CreateAgentProvider(It.IsAny<ProviderConfig>())).Callback(() => callOrder.Add("Create:Agent")).Returns(_mockAgentProvider.Object);
-
-        await _service.RunAsync("issue-1", "repo-1", "99", "agent-1", CancellationToken.None);
-
-        var lastDisposeIndex = new[] { "Dispose:Issue", "Dispose:Repository", "Dispose:Agent" }.Select(d => callOrder.IndexOf(d)).Max();
-        var firstCreateIndex = new[] { "Create:Issue", "Create:Repository", "Create:Agent" }.Select(c => callOrder.IndexOf(c)).Min();
-        firstCreateIndex.Should().BeGreaterThan(lastDisposeIndex);
     }
 
     // --- Risk Tier Tests ---
@@ -1293,38 +1140,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
         run.CodeReviewIterationsCompleted.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task StartPipeline_CallsInitializeAsync()
-    {
-        await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-
-        _mockIssueProvider.Verify(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task StartPipeline_InitializeAsyncLabelFailure_PipelineContinues()
-    {
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-
-        run.CurrentStep.Should().Be(PipelineStep.Completed);
-    }
-
-    [Fact]
-    public async Task StartPipeline_InitializeAsyncCredentialFailure_PipelineFails()
-    {
-        _mockIssueProvider.Setup(p => p.InitializeAsync(It.IsAny<IReadOnlySet<string>>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Authentication failed: installation token was rejected"));
-
-        var act = () => _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-
-        var ex = await act.Should().ThrowAsync<InvalidOperationException>();
-        ex.Which.Message.Should().Contain("Issue provider initialization failed");
-        _service.ActiveRun!.CurrentStep.Should().Be(PipelineStep.Failed);
     }
 
     [Fact]
@@ -1898,7 +1713,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         run.CurrentStep.Should().Be(PipelineStep.Completed);
 
-        outputLines.Should().Contain(l => l.StartsWith("🚀 Pipeline started"));
         outputLines.Should().Contain(l => l.StartsWith("📋 Cloning repository"));
         outputLines.Should().Contain(l => l.StartsWith("🌿 Creating branch"));
         outputLines.Should().Contain(l => l.StartsWith("🌿 Created branch"));
@@ -1907,17 +1721,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
         outputLines.Should().Contain(l => l.StartsWith("🏗️ Running quality gates"));
         outputLines.Should().Contain(l => l.StartsWith("🏗️ Quality gates:"));
         outputLines.Should().Contain(l => l.StartsWith("✅ Pipeline completed"));
-    }
-
-    [Fact]
-    public async Task PipelineEvents_StartMessage_ContainsIssueIdentifierAndTitle()
-    {
-        var outputLines = new List<string>();
-        _service.OnOutputLine += line => outputLines.Add(line);
-
-        await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
-
-        outputLines.Should().Contain(l => l.Contains("#42") && l.Contains("Test Issue"));
     }
 
     [Fact]
@@ -1937,8 +1740,8 @@ public class PipelineOrchestrationServiceTests : IDisposable
     [Fact]
     public async Task PipelineEvents_FailedRun_EmitsFailureMessage()
     {
-        _mockIssueProvider.Setup(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new IssueDetail { IsAuthorVerified = true, Identifier = "42", Title = "", Description = "desc", Labels = Array.Empty<string>() });
+        _mockRepoProvider.Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Connection refused"));
 
         var outputLines = new List<string>();
         _service.OnOutputLine += line => outputLines.Add(line);
