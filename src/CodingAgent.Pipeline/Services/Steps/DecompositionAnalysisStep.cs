@@ -93,7 +93,7 @@ public sealed class DecompositionAnalysisStep : IPipelineStep
                 },
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "decomposition",
+                phase: "decomposition_analysis",
                 ct: ct);
         }, "Agent execution", ct);
 
