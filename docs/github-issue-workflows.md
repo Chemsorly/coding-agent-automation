@@ -16,6 +16,7 @@ You add some `agent:*` labels to start or approve work. The pipeline sets the ot
 | Label | Color | Meaning |
 |-------|-------|---------|
 | `agent:next` | 🟢 Green | Issue or pull request is queued: an agent implements the issue, or reviews the pull request |
+| `agent:rework` | 🟢 Green | Pull request is queued: an agent makes the changes that its comments ask for (see [PR Rework](pr-review.md#pr-rework)) |
 | `agent:epic` | 🟣 Purple | Epic queued for decomposition analysis |
 | `agent:epic-approved` | 🟢 Green | Plan approved, queued for sub-issue creation |
 | `agent:triage` | 🔵 Teal | Problem report queued for a triage run |
@@ -101,7 +102,9 @@ If GitHub does not accept the change to ready for review, the pipeline tries onc
 2. **Pipeline** swaps label to `agent:state:error`, records the failure reason
 3. **User** can investigate via the web UI output log, fix the underlying issue, then remove `agent:state:error` and re-add `agent:next`
 
-## Flow 6: PR Rework
+## Flow 6: Issue Rework
+
+This flow is for the agent's own pull requests, through their issue. It does not find a pull request on any other branch. To have comments on any pull request applied, use [PR Rework](pr-review.md#pr-rework).
 
 1. **User** adds `agent:next` label to an issue that already has an open agent-created PR
 2. **Pipeline** detects the existing PR by matching the branch name pattern (`feature/auto-{issueNumber}-*`)

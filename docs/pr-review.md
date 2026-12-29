@@ -16,6 +16,37 @@ The pipeline records whether the PR's author is on the repository, by the rule i
 
 Before posting, the pipeline dismisses or collapses its earlier reviews, which it finds by the `<!-- agent:pr-review -->` marker. Only reviews and comments by verified authors match (see [Verified authors](github-issue-workflows.md#verified-authors)).
 
+## PR Rework
+
+A PR rework changes an open pull request. An agent makes the changes that its comments ask for and pushes them to its branch as new commits. It works on any pull request of the repository, also one that a person opened. The template needs `ImplementationEnabled`. The changes go through the quality gates and, when the template has a CI connection, through CI. This is not [issue rework](github-issue-workflows.md#flow-6-issue-rework), which starts from an issue.
+
+1. Comment on the pull request and say what to change.
+2. Add the `agent:rework` label to the pull request, or start the rework from the pull request drawer in the app.
+3. Wait. The pipeline picks up the labelled pull request on the next poll cycle and sets `agent:state:in-progress`. If a run on the pull request ended less than five minutes ago, the rework waits until the five minutes have passed.
+4. Read the comment the run posts on the pull request. It lists what the agent did about each request, how the run ended and the quality gate results. The pull request gets `agent:state:done` or `agent:state:error`.
+
+**Which comments count:**
+
+- Comments by people on the repository (see [Verified authors](github-issue-workflows.md#verified-authors)). When two disagree, the later one counts.
+- The `[CRITICAL]` and `[WARNING]` findings of the newest agent review, unless a person said otherwise.
+- Comments by unverified authors do not count, and neither do resolved threads.
+
+**A PR rework never:**
+
+- rebases the branch or merges the base branch into it
+- changes the title, the description or the draft state of the pull request
+- changes a pull request from a fork: the pipeline cannot push to it, so the run says so in a comment and ends
+
+**When it cannot finish:**
+
+- **No feedback.** No comment asks for a change: the run says so in a comment and ends with `agent:state:error`.
+- **Quality gates still fail after the retries.** Nothing more is pushed, and the run ends with `agent:state:error`. Commits that were pushed for CI stay on the branch.
+- **Merge conflicts.** With a CI connection, CI does not start for a pull request with conflicts. The run pushes its commits, says so and ends. It is not queued again: resolve the conflicts and add `agent:rework` again.
+
+`agent:rework` wins over `agent:next`: a review that `agent:next` queued and that still waits is cancelled for the rework. The request is lost if you add the label while a run works on the pull request, or while a review that you started by hand waits, because that run removes the label. The same happens if the queued review starts before the next poll cycle, or if the queue sweep is off. Add the label again after the run.
+
+To have a review's findings fixed, review with `agent:next`, then add `agent:rework`. To review the result again, remove `agent:state:done` and add `agent:next`.
+
 ## Workflow
 
 ```

@@ -315,7 +315,7 @@ List work items that are `Dispatched` or `Running` and were dispatched more than
 | `initiatedBy` | string? | Dispatch source from the payload (for example `loop:issue`, `manual`) |
 | `projectId` | GUID? | Owning project; null for work without a project |
 | `issueProviderConfigId` | string? | Tracker of the item; for a review, the repository. A consolidation or an operator triage has a fixed value |
-| `taskType` | string? | `Implementation`, `Review`, `Decomposition`, `Consolidation` or `Triage` |
+| `taskType` | string? | `Implementation`, `Review`, `Rework`, `Decomposition`, `Consolidation` or `Triage` |
 
 ---
 
@@ -560,6 +560,7 @@ The response is a JSON array of run summary objects. Each object includes run me
 |-------|---------|
 | `loop:issue` | Issue-implementation run dispatched by the polling loop |
 | `loop:review` | PR review run dispatched by the polling loop |
+| `loop:rework` | PR rework run dispatched by the polling loop for a pull request labelled `agent:rework` |
 | `loop:decomposition` | Epic decomposition run dispatched by the polling loop |
 | `loop:triage` | Triage of an `agent:triage` issue dispatched by the polling loop |
 | `manual` | Run dispatched manually from the UI |

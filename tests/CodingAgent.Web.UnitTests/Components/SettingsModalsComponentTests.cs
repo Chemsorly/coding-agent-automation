@@ -288,6 +288,28 @@ public class SettingsModalsComponentTests : BunitContext
     }
 
     [Fact]
+    public async Task SettingsModals_ConfigureLabelsModal_HintNamesTheLabelsAPersonAdds()
+    {
+        var component = RenderSettingsModals();
+        var config = new ProviderConfig
+        {
+            Id = "ip-1",
+            Kind = ProviderKind.Issue,
+            ProviderType = "GitHub",
+            DisplayName = "My Issues",
+            Settings = new Dictionary<string, string> { [ProviderSettingKeys.Owner] = "acme", [ProviderSettingKeys.Repo] = "webapp" }
+        };
+
+        await component.InvokeAsync(() => component.Instance.ShowConfigureLabels(config));
+
+        Assert.Equal(
+            "This creates the agent labels your pipelines need in the issue tracker. " +
+            "You add labels such as agent:next or agent:rework to start work. " +
+            "The pipeline sets the agent:state labels to show where it stands.",
+            component.Find(".form-hint-icon").GetAttribute("title"));
+    }
+
+    [Fact]
     public void SettingsModals_ConfigureLabelsModal_HasAccessibilityAttributes()
     {
         var component = RenderSettingsModals();
