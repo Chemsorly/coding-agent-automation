@@ -1355,6 +1355,138 @@ public sealed class ConfigEndpointTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task ReviewerConfigs_PutEmptyPrompt_Returns400_AndDoesNotStoreIt()
+    {
+        var config = new ReviewerConfiguration
+        {
+            Id = Guid.NewGuid().ToString(),
+            DisplayName = "Reviewer without instructions",
+            Agents = [new ReviewAgent { Name = "Correctness", Prompt = "" }]
+        };
+
+        using var response = await _admin.PutAsJsonAsync("/api/ui/settings/reviewer-configs", config, PipelineJsonOptions.Default);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<string>()).Should().Be("Agent #1 (Correctness): Prompt is required.");
+        await using var db = _factory.CreateDbContext();
+        (await db.ReviewerConfigs.AnyAsync(r => r.Id == Guid.Parse(config.Id)))
+            .Should().BeFalse("a refused reviewer must not be stored");
+    }
+
+    [Fact]
+    public async Task ConfigImport_InvalidReviewers_Returns400NamingThem_AndKeepsTheConfiguration()
+    {
+        var seededId = Guid.NewGuid();
+        var seeded = new ReviewerConfiguration
+        {
+            Id = seededId.ToString(),
+            DisplayName = "Stored before import",
+            Agents = [new ReviewAgent { Name = "Correctness", Prompt = "Review this." }]
+        };
+        using var seedResponse = await _admin.PutAsJsonAsync("/api/ui/settings/reviewer-configs", seeded, PipelineJsonOptions.Default);
+        seedResponse.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the reviewer must succeed");
+        var validId = Guid.NewGuid();
+
+        using var response = await PostReviewerBundleAsync(
+            ImportedReviewer(Guid.NewGuid(), "No prompt", new ReviewAgent { Name = "Correctness", Prompt = "  " }),
+            ImportedReviewer(validId, "Valid reviewer", new ReviewAgent { Name = "Correctness", Prompt = "Review this." }),
+            ImportedReviewer(Guid.NewGuid(), "No agents"));
+
+        (await RefusedImportMessageAsync(response)).Should().Be(
+            "Invalid reviewers: Reviewer 'No prompt': Agent #1 (Correctness): Prompt is required. " +
+            "Reviewer 'No agents': At least one agent is required.");
+        await using var db = _factory.CreateDbContext();
+        (await db.ReviewerConfigs.AnyAsync(r => r.Id == seededId)).Should().BeTrue("a refused import must not delete the configuration");
+        (await db.ReviewerConfigs.AnyAsync(r => r.Id == validId)).Should().BeFalse("a refused import must not store any of its reviewers");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("null")]
+    public async Task ConfigImport_ReviewerWithoutConfiguration_Returns400NamingIt(string? configuration)
+    {
+        using var response = await PostReviewerBundleAsync(
+            new NamedConfigDto { Id = Guid.NewGuid(), Name = "Empty reviewer", Configuration = configuration });
+
+        (await RefusedImportMessageAsync(response)).Should().Be(
+            "Invalid reviewers: Reviewer 'Empty reviewer' cannot be read: it has no configuration.");
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{invalid}")]
+    public async Task ConfigImport_ReviewerThatCannotBeRead_Returns400NamingIt(string configuration)
+    {
+        using var response = await PostReviewerBundleAsync(
+            new NamedConfigDto { Id = Guid.NewGuid(), Name = "Unreadable reviewer", Configuration = configuration });
+
+        (await RefusedImportMessageAsync(response)).Should()
+            .StartWith("Invalid reviewers: Reviewer 'Unreadable reviewer' cannot be read: ")
+            .And.NotContain("it has no configuration");
+    }
+
+    [Fact]
+    public async Task ConfigImport_ReviewerWithBlankName_Returns400NamingItById()
+    {
+        var reviewerId = Guid.NewGuid();
+
+        using var response = await PostReviewerBundleAsync(
+            ImportedReviewer(reviewerId, "  ", new ReviewAgent { Name = "Correctness", Prompt = "Review this." }));
+
+        (await RefusedImportMessageAsync(response)).Should().Be(
+            $"Invalid reviewers: Reviewer '{reviewerId}': Display Name is required.");
+    }
+
+    [Fact]
+    public async Task ConfigImport_NullReviewerEntry_Returns400()
+    {
+        using var response = await PostReviewerBundleAsync([null!]);
+
+        (await RefusedImportMessageAsync(response)).Should().Be(
+            "Invalid reviewers: A reviewer entry cannot be read: it is null.");
+    }
+
+    [Fact]
+    public async Task ConfigImport_ReviewerWithPascalCaseKeys_IsCheckedAsTheStoreReadsIt()
+    {
+        var id = Guid.NewGuid();
+        var reviewer = new NamedConfigDto
+        {
+            Id = id,
+            Name = "Edited export",
+            // Serialized without the camelCase policy, so every key starts with a capital letter.
+            Configuration = JsonSerializer.Serialize(new
+            {
+                Id = id.ToString(),
+                DisplayName = "Edited export",
+                Agents = new[] { new { Name = "Correctness", Prompt = "Review this." } }
+            })
+        };
+
+        using var response = await PostReviewerBundleAsync(reviewer);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await using var db = _factory.CreateDbContext();
+        (await db.ReviewerConfigs.AnyAsync(r => r.Id == id)).Should().BeTrue("the store can load this reviewer");
+    }
+
+    /// <summary>A bundle row as an export writes it: the row name is the reviewer's display name.</summary>
+    private static NamedConfigDto ImportedReviewer(Guid id, string displayName, params ReviewAgent[] agents) => new()
+    {
+        Id = id,
+        Name = displayName,
+        Configuration = JsonSerializer.Serialize(
+            new ReviewerConfiguration { Id = id.ToString(), DisplayName = displayName, Agents = agents },
+            PipelineJsonOptions.Default)
+    };
+
+    private Task<HttpResponseMessage> PostReviewerBundleAsync(params NamedConfigDto[] reviewers) =>
+        PostImportFileAsync(JsonSerializer.Serialize(
+            new ConfigBundle { ProviderConfigs = [], Projects = [], JobTemplates = [], ReviewerConfigs = [.. reviewers] },
+            CamelCaseEnumOptions));
+
     // ── Projects ──────────────────────────────────────────────────────────────────
 
     [Fact]

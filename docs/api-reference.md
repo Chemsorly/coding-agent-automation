@@ -489,6 +489,7 @@ curl -X POST \
 | Usage thresholds unreadable or invalid | `"Invalid usage thresholds: {details}"` (nothing is imported) |
 | Notification templates unreadable or invalid | `"Invalid notification templates: {details}"` (nothing is imported) |
 | A quality gate is unreadable, has a blank name, or has neither a compilation nor a test command | `"Invalid quality gates: {details}"` (names each gate; nothing is imported) |
+| A reviewer is unreadable, has a blank display name or no agents, or has an agent without a name or a prompt | `"Invalid reviewers: {details}"` (names each reviewer; nothing is imported) |
 | A project or template has a secret name that is not letters, digits and underscores starting with a letter or underscore, or a template has a setup step without a name or a command | `"Invalid secrets or setup steps: {details}"` (names each project and template; nothing is imported) |
 
 ---
