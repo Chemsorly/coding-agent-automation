@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -1307,5 +1308,312 @@ public sealed class PipelineLoopServiceQueueSweepTests : IAsyncDisposable
             It.IsAny<CancellationToken>()),
             Times.Once, "an item dispatched by the loop and no longer eligible must still be cancelled");
         CounterValue("pipeline.queue_sweep.skipped").Should().Be(0);
+    }
+
+    // ── Rework WorkItem — PR rework eligibility ───────────────────────────────
+
+    private static PullRequestSummary LabelledPr(int number, params string[] labels) => new()
+    {
+        Number = number,
+        Identifier = number.ToString(),
+        Title = $"PR {number}",
+        Description = "",
+        Labels = labels,
+        BranchName = $"feat/{number}",
+        TargetBranch = "main",
+        Url = "",
+        IsDraft = false
+    };
+
+    private static PipelineJobTemplate RepoTemplate() => new()
+    {
+        Id = "t-1",
+        Name = "T",
+        IssueProviderId = "ip-1",
+        RepoProviderId = "rp-1",
+        Enabled = true
+    };
+
+    /// <summary>The sweep client lists these items and accepts every cancel.</summary>
+    private void SetupPending(params PendingWorkItemDto[] items)
+    {
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(items);
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+    }
+
+    private void VerifyNothingCancelled() =>
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()), Times.Never);
+
+    private static Mock<IRepositoryProvider> CacheRepository(PipelineLoopService service, string repoProviderId = "rp-1")
+    {
+        var repository = new Mock<IRepositoryProvider>();
+        repository
+            .Setup(r => r.GetOpenPullRequestAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int number, CancellationToken _) => LabelledPr(number, AgentLabels.Rework));
+        service._cacheManager.RepoProviders[repoProviderId] = repository.Object;
+        return repository;
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_ReworkItemWhosePrLostTheLabel_IsCancelled()
+    {
+        var item = MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Rework);
+        SetupPending(item);
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EmptyEligibilityMap(), sweepEnabled: true,
+            CancellationToken.None, EligibilityMap("rp-1", "999"));
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            item.Id,
+            It.Is<WorkItemStatusUpdate>(u => u.Status == "Cancelled" && u.ErrorMessage == "PR no longer eligible for dispatch (queue sweep)"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(1);
+        // Only a cancelled review hands its pull request's rework request back.
+        repository.Verify(r => r.AddPrLabelAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_ReworkItemWhosePrKeepsTheLabel_Stays()
+    {
+        SetupPending(MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Rework));
+        var svc = CreateService(_sweepClientMock.Object);
+
+        // The review map does not list the PR: a rework is judged by the rework map only.
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            CancellationToken.None, EligibilityMap("rp-1", "101"));
+
+        VerifyNothingCancelled();
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SweepPendingWorkItemsAsync_ReworkItemWithoutAPollOfItsRepository_IsSkipped(bool passReworkMap)
+    {
+        SetupPending(MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Rework));
+        var svc = CreateService(_sweepClientMock.Object);
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            CancellationToken.None, passReworkMap ? EligibilityMap("rp-other") : null);
+
+        VerifyNothingCancelled();
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("agent:rework")]
+    [InlineData("Agent:Rework")]
+    public async Task SweepPendingWorkItemsAsync_WaitingReviewOfAPrWithBothLabels_IsCancelled_AndTheReworkRequestKept(
+        string reworkLabel)
+    {
+        var template = RepoTemplate();
+        var repository = new Mock<IRepositoryProvider>();
+        repository
+            .Setup(r => r.ListOpenPullRequestsAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PullRequestSummary>
+            {
+                Items = [LabelledPr(101, AgentLabels.Next, reworkLabel)],
+                Page = 1,
+                PageSize = PipelineConstants.DefaultPageSize,
+                HasMore = false
+            });
+        repository
+            .Setup(r => r.GetOpenPullRequestAsync(101, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(LabelledPr(101, AgentLabels.Next, reworkLabel));
+        var calls = new List<string>();
+        repository
+            .Setup(r => r.AddPrLabelAsync(101, AgentLabels.Rework, It.IsAny<CancellationToken>()))
+            .Callback(() => calls.Add("label"))
+            .Returns(Task.CompletedTask);
+        var item = MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review);
+        SetupPending(item);
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(item.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls.Add("cancel"))
+            .ReturnsAsync(true);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        svc._cacheManager.RepoProviders["rp-1"] = repository.Object;
+        var poller = new TemplatePoller(svc._cacheManager, _mockLogger.Object);
+        var (_, reviewQueue, _, _, _, _) = await poller.PollTemplateQueuesAsync(
+            [template], 1, new ConcurrentDictionary<string, ConfigStatusSnapshot>(),
+            _ => { }, _ => { }, () => { }, CancellationToken.None);
+        var reworkQueue = await poller.PollReworkQueuesAsync([template], 1, CancellationToken.None);
+
+        await svc.SweepPendingWorkItemsAsync(
+            EmptyEligibilityMap(),
+            PipelineLoopService.BuildPrEligibilityMap([template], reviewQueue),
+            sweepEnabled: true,
+            CancellationToken.None,
+            PipelineLoopService.BuildPrEligibilityMap([template], reworkQueue));
+
+        // Cancelling swaps the queue labels off the pull request, so the label goes back on afterwards.
+        calls.Should().Equal("cancel", "label");
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(WorkItemTaskType.Review, "999", true)]
+    [InlineData(WorkItemTaskType.Review, "101", false)]
+    [InlineData(WorkItemTaskType.Implementation, "101", true)]
+    public async Task SweepPendingWorkItemsAsync_PutsNoReworkLabelBack_Unless_ACancelledReviewHasAPendingRework(
+        WorkItemTaskType taskType, string reworkPr, bool cancelSucceeds)
+    {
+        var item = MakePendingItem("101", "rp-1", taskType: taskType);
+        SetupPending(item);
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(item.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(cancelSucceeds);
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+
+        await svc.SweepPendingWorkItemsAsync(EligibilityMap("rp-1"), EligibilityMap("rp-1"), sweepEnabled: true,
+            CancellationToken.None, EligibilityMap("rp-1", reworkPr));
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            item.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()), Times.Once);
+        repository.Verify(r => r.AddPrLabelAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_WhenTheReworkLabelCannotBePutBack_LogsIt_AndGoesOn()
+    {
+        var review = MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review);
+        var next = MakePendingItem("102", "rp-1", taskType: WorkItemTaskType.Review);
+        SetupPending(review, next);
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+        // A provider timeout is an OperationCanceledException too, with the loop's token still live.
+        var failure = new TaskCanceledException("timeout");
+        repository
+            .Setup(r => r.AddPrLabelAsync(101, AgentLabels.Rework, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            CancellationToken.None, EligibilityMap("rp-1", "101"));
+
+        _mockLogger.Verify(l => l.Warning(
+            failure,
+            "QueueSweep: could not put {Label} back on PR {PrIdentifier} of repository {RepoProviderId} — add it again to start the rework",
+            AgentLabels.Rework, "101", "rp-1"), Times.Once);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_WhenTheLoopStopsWhilePuttingTheLabelBack_TheWriteStillRuns()
+    {
+        SetupPending(MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review));
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+        using var cts = new CancellationTokenSource();
+        var labelTokens = new List<(bool Cancelled, bool CanBeCancelled)>();
+        repository
+            .Setup(r => r.AddPrLabelAsync(101, AgentLabels.Rework, It.IsAny<CancellationToken>()))
+            .Returns((int _, string _, CancellationToken token) =>
+            {
+                cts.Cancel();
+                labelTokens.Add((token.IsCancellationRequested, token.CanBeCanceled));
+                return Task.CompletedTask;
+            });
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            cts.Token, EligibilityMap("rp-1", "101"));
+
+        // The write has its own token with a time limit: the cancel already took the label off the pull request.
+        labelTokens.Should().Equal((false, true));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SweepPendingWorkItemsAsync_ReworkLabelRemovedOrPrClosedSinceThePoll_CancelsAndPutsNothingBack(
+        bool closed)
+    {
+        SetupPending(MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review));
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+        using var cts = new CancellationTokenSource();
+        repository
+            .Setup(r => r.GetOpenPullRequestAsync(101, cts.Token))
+            .ReturnsAsync(closed ? null : LabelledPr(101, AgentLabels.Next));
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            cts.Token, EligibilityMap("rp-1", "101"));
+
+        repository.Verify(r => r.GetOpenPullRequestAsync(101, cts.Token), Times.Once);
+        repository.Verify(r => r.AddPrLabelAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_WhenThePrCannotBeReadAgain_KeepsTheReview_AndGoesOn()
+    {
+        var unread = MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review);
+        var next = MakePendingItem("102", "rp-1", taskType: WorkItemTaskType.Review);
+        SetupPending(unread, next);
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+        // A provider timeout is an OperationCanceledException too, with the loop's token still live.
+        var failure = new TaskCanceledException("timeout");
+        repository
+            .Setup(r => r.GetOpenPullRequestAsync(101, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            CancellationToken.None, EligibilityMap("rp-1", "101"));
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            unread.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()), Times.Never);
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            next.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mockLogger.Verify(l => l.Warning(
+            failure,
+            "QueueSweep: could not read PR {PrIdentifier} of repository {RepoProviderId} — its waiting review is not cancelled this cycle",
+            "101", "rp-1"), Times.Once);
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_CancellationWhileReadingThePr_Propagates()
+    {
+        SetupPending(MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review));
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+        using var cts = new CancellationTokenSource();
+        repository
+            .Setup(r => r.GetOpenPullRequestAsync(101, cts.Token))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<PullRequestSummary?>(new OperationCanceledException(cts.Token));
+            });
+
+        var act = () => svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            cts.Token, EligibilityMap("rp-1", "101"));
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        VerifyNothingCancelled();
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_CancelledReviewOfARepositoryWithoutAReworkPoll_PutsNoLabelOn()
+    {
+        SetupPending(MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review));
+        var svc = CreateService(_sweepClientMock.Object);
+        var repository = CacheRepository(svc);
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), EligibilityMap("rp-1"), sweepEnabled: true,
+            CancellationToken.None, EligibilityMap("rp-other", "101"));
+
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(1);
+        repository.Verify(r => r.AddPrLabelAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

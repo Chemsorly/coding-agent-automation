@@ -29,14 +29,14 @@ When multiple WorkItems are pending and an agent becomes available, the Schedule
 | Dispatch Order | Run Type | Notes |
 |----------------|----------|-------|
 | 1st (highest) | Triage | [Triage](triage.md) runs |
-| 2nd | Review | PR review runs |
+| 2nd | Review | PR reviews and PR rework |
 | 3rd | Decomposition / DecompositionAnalysis | Both epic decomposition phases |
 | 4th | Implementation | Standard issue implementation |
 | 5th (lowest) | Consolidation | Brain consolidation runs and refactoring scans |
 
-Items that wait for something only an operator ends (a paused credential, a missing route, profile or job template, or a job template without a known tool; see [Agent Routing — Resolution Order](agent-routing.md#resolution-order)) sort behind all other pending items, so they never fill the dispatch window. A task type's tier is its position in the setting; it does not follow the `WorkItemTaskType` enum values (`Implementation=0, Review=1, Decomposition=2, Consolidation=3, Triage=4`). Within a tier, items with a higher `PriorityWeight` go first (manual dispatches get 100, closed-loop dispatches 0, and operators can change it on the Work page), then the oldest enqueue time.
+Items that wait for something only an operator ends (a paused credential, a missing route, profile or job template, or a job template without a known tool; see [Agent Routing — Resolution Order](agent-routing.md#resolution-order)) sort behind all other pending items, so they never fill the dispatch window. A task type's tier is its position in the setting; it does not follow the `WorkItemTaskType` enum values (`Implementation=0, Review=1, Decomposition=2, Consolidation=3, Triage=4, Rework=5`). A PR rework has no place of its own in the setting: it shares Review's. Within a tier, items with a higher `PriorityWeight` go first (manual dispatches get 100, closed-loop dispatches 0, and operators can change it on the Work page), then the oldest enqueue time.
 
-**Queue label check:** Right before the API creates the Job of an item the loop queued, when its route, the agent limits and the Kiro credential PVC allow the start, `QueueLabelGuard` reads the issue (a review: the pull request) and looks for the label that queued it: `agent:next`, `agent:epic`, `agent:epic-approved` or `agent:triage`.
+**Queue label check:** Right before the API creates the Job of an item the loop queued, when its route, the agent limits and the Kiro credential PVC allow the start, `QueueLabelGuard` reads the issue (a review or PR rework: the pull request) and looks for the label that queued it: `agent:next`, `agent:rework`, `agent:epic`, `agent:epic-approved` or `agent:triage`.
 
 - Label there, or `agent:state:in-progress` (left over when a requeue could not swap it back): the item starts.
 - Label gone, or the pull request no longer open: the item is cancelled and its run goes to the history as cancelled with the reason. No label is written and no notification is sent. The next item can start in the same dispatch cycle.
@@ -178,7 +178,7 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **Cancelled** | Terminal state — user cancelled the run |
 | **PrMerged** | Terminal state — the run's PR was merged while the run was active (found at run start by `CreateBranchStep` or during CI polling). The run ends Succeeded without further commits, and the label becomes `agent:state:done` |
 | **PrClosed** | Terminal state — the run's PR was closed without merging while the run was active. The run ends Cancelled, and the label becomes `agent:state:cancelled` |
-| **ConflictRestart** | Terminal-like state — PR branch became conflicted with main during CI polling (GitHub holds all CI checks in "Expected" state for dirty PRs). The pipeline terminates immediately without consuming a retry slot. `FinalLabel = agent:next` causes `PostCompletionBookkeepingAsync` to swap the issue label to `agent:next` automatically, re-queuing the run. If the PR was already marked ready, the re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. If the PR is still the early draft, the run closes it and starts again on a fresh branch. No human action required. |
+| **ConflictRestart** | Terminal-like state — PR branch became conflicted with main during CI polling (GitHub holds all CI checks in "Expected" state for dirty PRs). The pipeline terminates immediately without consuming a retry slot. `FinalLabel = agent:next` causes `PostCompletionBookkeepingAsync` to swap the issue label to `agent:next` automatically, re-queuing the run. If the PR was already marked ready, the re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. If the PR is still the early draft, the run closes it and starts again on a fresh branch. No human action required. A [PR rework](pr-review.md#pr-rework) is not queued again: its run ends Failed with the reason on the pull request. |
 
 When the workspace baseline fails, its failure lines are added to the code generation prompt with instructions to fix them as part of the change, or to report them in the PR description if they are clearly environmental. The baseline never stops the run.
 
@@ -283,7 +283,7 @@ stateDiagram-v2
 
 To re-queue an issue in closed-loop mode, add `agent:next`. The loop skips an issue that still carries `agent:state:error` or `agent:state:needs-refinement`, so remove that label as well; a leftover `agent:state:wont-do` or `agent:state:cancelled` does not stop it. A manual dispatch from the issue drawer works from any of these labels and replaces the old label with `agent:next` first; a re-dispatch from the run page leaves the label until the run starts.
 
-The `ip → next` conflict-restart transition is automatic and does not require human action. It fires when `PollCiWithNotStartedRetryAsync` detects a conflicted PR branch during CI polling. The re-dispatched run reworks a PR that was already marked ready (`RunMode.Rework`, rebased onto the base branch); a PR that is still the early draft is closed, and the run starts on a fresh branch. A run whose agent credential hit its quota or was rejected also returns to `agent:next` automatically, unless it continues on a fallback on the same job template; its work waits in the queue until the credential is resumed, or runs on its row's fallback (see [Agent Routing — Fallback Routes](agent-routing.md#fallback-routes)).
+The `ip → next` conflict-restart transition is automatic and does not require human action. It fires when `PollCiWithNotStartedRetryAsync` detects a conflicted PR branch during CI polling. The re-dispatched run reworks a PR that was already marked ready (`RunMode.Rework`, rebased onto the base branch); a PR that is still the early draft is closed, and the run starts on a fresh branch. A PR rework has no such transition: a conflict ends it, because it only adds commits to the branch, and the user adds `agent:rework` again after resolving the conflicts. A run whose agent credential hit its quota or was rejected also returns to `agent:next` automatically, unless it continues on a fallback on the same job template; its work waits in the queue until the credential is resumed, or runs on its row's fallback (see [Agent Routing — Fallback Routes](agent-routing.md#fallback-routes)).
 
 ## Housekeeping
 
@@ -467,6 +467,27 @@ stateDiagram-v2
 
 > **Note:** Infrastructure steps (EnsureAgentGitignore, WriteMcpConfig, WriteSteering) execute between Clone and CreateBranch but do not have dedicated `PipelineStep` enum values — they run transparently within the `CloningRepository` phase. WriteBrainSkills, which runs right after SyncBrainPreRun, likewise has no `PipelineStep` value of its own.
 
+### Rework Step Sequence
+
+A [PR rework](pr-review.md#pr-rework) run has no analysis, code review or pull request creation:
+
+| # | Step | Description |
+|---|------|-------------|
+| 1 | `CloneRepositoryStep` | Clone the repository to a fresh workspace |
+| 2 | `EnsureAgentGitignoreStep` | Ensure `.agent/` is in `.gitignore` |
+| 3 | `WriteMcpConfigStep` | Write MCP server configuration for the agent |
+| 4 | `WriteSteeringStep` | Write pipeline steering content to the workspace |
+| 5 | `RunEnvironmentSetupStep` | Set up the build environment |
+| 6 | `SyncBrainPreRunStep` | Sync brain repository if configured (non-fatal on failure) |
+| 7 | `WriteBrainSkillsStep` | Write (or remove) the brain skills steering file for the agent tool |
+| 8 | `DownloadIssueImagesStep` | Download images from the PR body and linked issues |
+| 9 | `PrepareReworkStep` | Write the PR, its comments and linked issues to files; end the run for a fork or when no comment asks for a change |
+| 10 | `CreateBranchStep` | Check out the PR branch, without a merge or rebase from base |
+| 11 | `VerifyBaselineStep` | Start the baseline build and tests |
+| 12 | `AwaitBaselineStep` | Wait for the baseline result |
+| 13 | `GenerateReworkStep` | The agent makes the changes the comments ask for; a run that changed nothing ends here |
+| 14 | `RunQualityGatesStep` | Run the quality gates and CI, push the changes and post the rework comment |
+
 ### PR Label Lifecycle
 
 PR review runs follow the same label lifecycle as implementation runs:
@@ -497,13 +518,21 @@ stateDiagram-v2
 
 Re-review is always explicitly triggered by the user (remove `agent:state:done`, re-add `agent:next`). New commits alone do NOT trigger re-review.
 
+A PR rework is triggered by `agent:rework`, also on a pull request that carries `agent:state:done`, `agent:state:error` or `agent:state:cancelled`:
+
+- **Dispatch**: `agent:rework` → `agent:state:in-progress`
+- **Success**: `agent:state:in-progress` → `agent:state:done`
+- **Failure** (no feedback, failing quality gates, merge conflicts): `agent:state:in-progress` → `agent:state:error`
+- **Cancellation**: `agent:state:in-progress` → `agent:state:cancelled`
+- **Quota used up or login rejected**: `agent:state:in-progress` → `agent:rework`; the rework is queued again
+
 ### Loop Mode Configuration
 
 Each `PipelineJobTemplate` has five independent toggles controlling which work types it processes:
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `ImplementationEnabled` | `bool` | `true` | Template polls for issues and dispatches implementation jobs |
+| `ImplementationEnabled` | `bool` | `true` | Template polls for issues and dispatches implementation jobs, and polls for PRs labelled `agent:rework` and dispatches PR rework |
 | `ReviewEnabled` | `bool` | `true` | Template polls for PRs and dispatches review jobs |
 | `DecompositionEnabled` | `bool` | `false` | Template polls for epics and dispatches decomposition jobs |
 | `HousekeepingEnabled` | `bool` | `false` | Template evaluates open agent PRs for branch updates, conflict rework, and stale branch cleanup |
@@ -552,7 +581,7 @@ When multiple work types are queued in the same poll cycle, the loop uses a prio
 | Priority | Work Type | Notes |
 |----------|-----------|-------|
 | 1 (highest) | Triage | `agent:triage` issues; no concurrency cap of its own, but counts toward the job template and all-agents limits |
-| 2 | Pull Requests (Review) | Dispatched each cycle |
+| 2 | Pull Requests (Review) | PR reviews and PR rework. A template's next rework goes before its next review |
 | 3 | Decomposition | Phase 1 and Phase 2 epics |
 | 4 | Issues (Implementation) | Dispatched last |
 
@@ -566,7 +595,8 @@ All active queues share the `ClosedLoopMaxRunsPerCycle` budget.
 - Queues are served in strict priority order. Only issues have a floor: when issues are waiting and the budget is at least 2, `MinIssueSlots` (default 1) slots of the cycle's budget are kept for them. Decomposition has no reserved slot.
 - PRs are processed in FIFO order (oldest `CreatedAt` first)
 - Draft PRs are included in review dispatch (a warning is shown in the UI)
-- PRs with `agent:state:error`, `agent:state:in-progress`, `agent:state:done`, or `agent:state:cancelled` labels are skipped
+- Reviews skip PRs with `agent:state:error`, `agent:state:in-progress`, `agent:state:done`, or `agent:state:cancelled`. A PR rework skips only PRs with `agent:state:in-progress`
+- When a template of the repository has `ImplementationEnabled`, a PR with both `agent:rework` and `agent:next` is queued for rework only
 - Decomposition dispatch is additionally gated by `MaxConcurrentDecompositions`
 
 ### Issue Dependency Tracking

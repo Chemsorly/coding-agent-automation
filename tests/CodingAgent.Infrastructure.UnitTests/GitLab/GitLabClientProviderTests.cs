@@ -1,3 +1,4 @@
+using System.Reflection;
 using AwesomeAssertions;
 using CodingAgent.Infrastructure.GitLab;
 using Moq;
@@ -156,6 +157,46 @@ public class GitLabClientProviderTests : IAsyncDisposable
 
         // All should return the same cached client (same token)
         clients.Should().AllSatisfy(c => c.Should().BeSameAs(clients[0]));
+    }
+
+    #endregion
+
+    #region Request limit
+
+    [Fact]
+    public void CreateRequestOptions_LimitsARequestToThirtySeconds()
+    {
+        var options = GitLabClientProvider.CreateRequestOptions();
+
+        options.HttpClientTimeout.Should().Be(TimeSpan.FromSeconds(30));
+        options.UserAgent.Should().Be(GitLabClientProvider.UserAgentValue);
+    }
+
+    [Fact]
+    public async Task GetClientAsync_RealClient_LimitsARequestToThirtySeconds()
+    {
+        await using var provider = new GitLabClientProvider("https://gitlab.example.com", "static-token");
+
+        var client = (GitLabClient)await provider.GetClientAsync(CancellationToken.None);
+
+        client.Options.HttpClientTimeout.Should().Be(TimeSpan.FromSeconds(30));
+        client.Options.UserAgent.Should().Be(GitLabClientProvider.UserAgentValue);
+    }
+
+    /// <summary>
+    /// The connection check builds its client in a private method and never returns it, so only reflection reaches its
+    /// options. The test sits here, beside the options both clients share.
+    /// </summary>
+    [Fact]
+    public void ValidationServiceClient_LimitsARequestToThirtySeconds()
+    {
+        var createClient = typeof(GitLabValidationService).GetMethod("CreateClient", BindingFlags.NonPublic | BindingFlags.Static);
+        createClient.Should().NotBeNull();
+
+        var client = (GitLabClient)createClient!.Invoke(null, ["https://gitlab.example.com", "token"])!;
+
+        client.Options.HttpClientTimeout.Should().Be(TimeSpan.FromSeconds(30));
+        client.Options.UserAgent.Should().Be(GitLabClientProvider.UserAgentValue);
     }
 
     #endregion

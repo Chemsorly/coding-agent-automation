@@ -124,10 +124,7 @@ public class GitLabValidationService
     }
 
     private static GitLabClient CreateClient(string apiUrl, string accessToken) =>
-        new(apiUrl, accessToken, new RequestOptions(retryCount: 0, retryInterval: TimeSpan.Zero)
-        {
-            UserAgent = "CodingAgentAutomation/1.0"
-        });
+        new(apiUrl, accessToken, GitLabClientProvider.CreateRequestOptions());
 
     /// <summary>
     /// Validates all input parameters for <see cref="ValidateAsync"/>.

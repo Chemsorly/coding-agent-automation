@@ -123,7 +123,7 @@ When External CI fails on a completed run, the pipeline may re-run CI once on un
 
 | Tag | Values | Description |
 |-----|--------|-------------|
-| `run_type` | `implementation`, `review`, `decomposition`, `decompositionanalysis`, `consolidation`, `triage` | Lowercase run type, from `PipelineRunEntity.RunType` (falls back to `WorkItemEntity.TaskType`) |
+| `run_type` | `implementation`, `review`, `rework`, `decomposition`, `decompositionanalysis`, `consolidation`, `triage` | Lowercase run type, from `PipelineRunEntity.RunType` (falls back to `WorkItemEntity.TaskType`) |
 | `outcome` | `cancelled`, `conflict_restart`, `needs_refinement`, `wont_do`, `requeued`, `pr_created`, `draft_pr`, `succeeded`, `timeout`, `failed` | Terminal run outcome — see [Outcome mapping](#outcome-mapping) |
 | `failure_reason` | `none`, `timeout`, `infrastructure_failure`, `agent_error`, `token_refresh_failure`, `exit_code_failure`, `quality_gate_exhausted`, `gate_rejected`, `provider_unavailable` | Snake-case `FailureReason`; `none` for every non-failure outcome |
 | `pipeline.project_name` | project display name | From the run's `PipelineRuns` row, or else the WorkItem's project. `unknown` only when neither resolves, which includes work that belongs to no project, such as the review of a global brain |
@@ -131,7 +131,7 @@ When External CI fails on a completed run, the pipeline may re-run CI once on un
 | `phase` | `analysis`, `analysis_review`, `codegen`, `review`, `quality_gate`, `acceptance_criteria`, `pr_description`, `reflection`, `decomposition`, `other` | One closed set for every `phase` tag and the `pipeline.phase` span attribute — see [Phase normalization](#phase-normalization) |
 | `provider` | `kiro`, `opencode`, `claude`, `unknown` | Agent provider; anything else is recorded as `unknown`. On `pipeline.run.outcomes` it is the tool of the pinned route |
 | `model` | model name, or `auto` | On `pipeline.run.tokens`, `pipeline.run.cost_usd`, `pipeline.run.agent_time` and `pipeline.run.agent_sessions`: the phase's own model when set, otherwise the run's pinned route model (`unknown` for work created before agent routing); on `pipeline.run.outcomes` the pinned route's model (`unknown` for work created before agent routing) |
-| `task_type` | `Implementation`, `Review`, `Decomposition`, `Triage`, `Consolidation` | On `pipeline.routing.refusals` and `pipeline.routing.fallbacks` |
+| `task_type` | `Implementation`, `Review`, `Rework`, `Decomposition`, `Triage`, `Consolidation` | On `pipeline.routing.refusals` and `pipeline.routing.fallbacks` |
 | `reason` | `no_route`, `profile_unavailable`, `no_tool`, `template_changed`, `config_collision` | On `pipeline.routing.refusals`. On `pipeline.routing.fallbacks` the values are `quota_exhausted`, `auth_failed`, `usage_threshold` and `manual` (only the first two for a switch inside a run). `workdistribution.dispatch.attempts` and `workdistribution.chat.launch_refusals` have their own `reason` sets |
 | `from_credential` / `to_credential` | `kiro`, `claude-subscription`, `claude-api-key`, `opencode`, `opencode:<backend>`, `unknown` | Only on `pipeline.routing.fallbacks` |
 | `credential` | `kiro`, `claude-subscription`, `claude-api-key`, `opencode`, `opencode:<backend>` | Only on `pipeline.agent_credential.*` |
@@ -663,6 +663,9 @@ All emitted by the agent pod.
 | `GateConfigGuard` | `pipeline.run_id`, `pipeline.pr.guard_result` | Quality-gate configuration check on the PR's changed files. A child of `CreatePullRequest`, or of the post-PR CI retry. |
 | `GeneratePrDescription` | `pipeline.run_id` | Agent-generated PR description |
 | `PostReviewFindings` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type` | Posting review findings to PR |
+| `PrepareRework` | `pipeline.run_id`, `pipeline.issue`, `pipeline.pr_number` | First step of a PR rework run (`agent:rework`): reads the pull request and its comments, and ends the run when it has nothing to do |
+| `GenerateRework` | `pipeline.run_id`, `pipeline.issue`, `pipeline.rework.changed` | The agent makes the changes the comments ask for |
+| `FinalizeRework` | `pipeline.run_id`, `pipeline.issue` | Pushes a PR rework's changes and posts its comment on the pull request |
 | `WritePrConversationContext` | `pipeline.run_id`, `pipeline.issue`, `pipeline.pr_number`, `pipeline.comments.total`, `pipeline.comments.unverified` | Writing PR conversation context to workspace |
 | `WriteLinkedIssueContext` | `pipeline.run_id`, `pipeline.issue`, `pipeline.linked_issues.count` | Writing an implementation run's linked issues to the workspace (only when there are any) |
 | `ExtractLinkedIssues` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Extracting linked issues from PR |
@@ -708,7 +711,7 @@ All emitted by the agent pod.
 |-----|--------|-------------|
 | `pipeline.run_id` | UUID | Unique identifier for the pipeline run |
 | `pipeline.issue` | string | Issue or PR identifier (e.g., `42`) |
-| `pipeline.run_type` | `Implementation`, `Review`, `DecompositionAnalysis`, `Decomposition`, `Triage` | Run type (**PascalCase** — differs from metric tags) |
+| `pipeline.run_type` | `Implementation`, `Review`, `Rework`, `DecompositionAnalysis`, `Decomposition`, `Triage` | Run type (**PascalCase** — differs from metric tags) |
 | `pipeline.final_step` | step name or `Cancelled` | Last step reached before completion |
 | `pipeline.agent_id` | Job name | Agent identity (`AGENT_ID`, the K8s Job name; the container hostname only when `AGENT_ID` is unset), on `ExecutePipeline` |
 | `pipeline.failure_reason` | `FailureReason` member name (e.g. `QualityGateExhausted`) | Set when the run ends without completing and a category is known (on `ExecutePipeline`) |

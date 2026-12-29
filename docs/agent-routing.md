@@ -38,7 +38,8 @@ counts too ("Global · Triage (fallback)").
 
 Settings → Agents → Routing. The table has a **Default** row and one row per task type: Implementation, PR review,
 Decomposition, Triage and Consolidation. The Default row is required; every other row either uses the default or names
-its own route. A route is a profile, a model and an effort:
+its own route. [PR rework](pr-review.md#pr-rework) writes code, so it has no row and uses the Implementation route. A
+route is a profile, a model and an effort:
 
 | Field | Values |
 |-------|--------|
@@ -259,8 +260,9 @@ profile's Auth Mode, and for OpenCode the backend of the route's model:
 
 A credential is **paused** when an agent reports that its quota is used up or its login was rejected (the pause lasts
 until the reset time the provider names, or until resumed), or when an operator pauses it. OpenCode names a reset time only in some quota messages (for example "Your limit resets at 2026-12-17T10:06:25Z"); without one the pause lasts until a person resumes it. Kiro names no reset time, so its quota pause ends at 00:00 UTC on the 1st of the next month, when Kiro's monthly credits renew. The run that hit the limit
-ends, its issue goes back to its queue label (`agent:next` for implementation, on the pull request for a review; `agent:epic` or
-`agent:epic-approved` for the two decomposition phases, `agent:triage` for a triage; a consolidation has no label), and
+ends, its issue goes back to its queue label (`agent:next` for implementation, on the pull request for a review; `agent:rework`
+on the pull request for a PR rework; `agent:epic` or `agent:epic-approved` for the two decomposition phases, `agent:triage`
+for a triage; a consolidation has no label), and
 the same work is queued again as a new work item that waits for the credential or runs on the row's
 [fallback](#fallback-routes); no draft PR is opened. A run whose fallback is on the same job template (Claude Code, or
 OpenCode with the same Base URL) continues in its pod instead. The paused credential is the one of the call that failed.

@@ -15,7 +15,7 @@ namespace CodingAgent.Pipeline.Services;
 /// <list type="bullet">
 ///   <item><description><c>DispatchScheduler.cs</c> — shared state, constructor, orchestration loop, nested types</description></item>
 ///   <item><description><c>DispatchScheduler.Issues.cs</c> — issue dispatch round methods</description></item>
-///   <item><description><c>DispatchScheduler.Reviews.cs</c> — PR review dispatch round methods</description></item>
+///   <item><description><c>DispatchScheduler.Reviews.cs</c> — PR review and PR rework dispatch round methods</description></item>
 ///   <item><description><c>DispatchScheduler.Decomposition.cs</c> — decomposition dispatch round methods</description></item>
 ///   <item><description><c>DispatchScheduler.Triage.cs</c> — triage dispatch round methods</description></item>
 ///   <item><description><c>DispatchScheduler.Helpers.cs</c> — shared dispatch helpers used by all round methods</description></item>
@@ -119,6 +119,12 @@ internal sealed partial class DispatchScheduler
         /// A project's triage executor also holds the triage issues of the project's epic tracker.
         /// </summary>
         public Dictionary<string, List<TriageCandidate>> TriageQueues { get; init; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Per-template queues of PRs labelled <c>agent:rework</c> to dispatch. A rework is pull request work: it
+        /// shares the PullRequests turn with the reviews and needs a template with ImplementationEnabled.
+        /// </summary>
+        public Dictionary<string, List<PullRequestSummary>> ReworkQueues { get; init; } = new(StringComparer.Ordinal);
 
         /// <summary>Callback to report current dispatch status string.</summary>
         public required Action<string> ReportStatus { get; init; }
@@ -440,7 +446,7 @@ internal sealed partial class DispatchScheduler
         if (currentTurn == DispatchTurn.PullRequests && eligibility.HasPrs)
         {
             var (progress, count, p, f) = await DispatchPrRoundAsync(
-                roundCtx, request.PrQueues, stoppingToken, ct);
+                roundCtx, request.PrQueues, request.ReworkQueues, stoppingToken, ct);
             prMadeProgress = progress; consumed += count; processed += p; failed += f;
         }
 
@@ -467,6 +473,7 @@ internal sealed partial class DispatchScheduler
         if (remaining > 0) return;
         var remainingItems = request.IssueQueues.Values.Sum(q => q.Count)
             + request.PrQueues.Values.Sum(q => q.Count)
+            + request.ReworkQueues.Values.Sum(q => q.Count)
             + request.DecompositionQueues.Values.Sum(q => q.Count)
             + request.TriageQueues.Values.Sum(q => q.Count);
         if (remainingItems > 0)
@@ -482,7 +489,8 @@ internal sealed partial class DispatchScheduler
         DispatchRoundRobinRequest request, int activeDecompositionCount)
     {
         var hasIssues = HasEligible(request.PollableTemplates, request.IssueQueues, t => t.ImplementationEnabled);
-        var hasPrs = HasEligible(request.PollableTemplates, request.PrQueues, t => t.ReviewEnabled);
+        var hasPrs = HasEligible(request.PollableTemplates, request.PrQueues, t => t.ReviewEnabled)
+            || HasEligible(request.PollableTemplates, request.ReworkQueues, t => t.ImplementationEnabled);
         var hasDecompItems = HasEligible(request.PollableTemplates, request.DecompositionQueues, t => t.DecompositionEnabled);
         var concurrencyResult = _eligibilityEvaluator.EvaluateConcurrencyLimit(
             activeCount: activeDecompositionCount,
