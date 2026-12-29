@@ -59,6 +59,8 @@ public static class JobCompletionMapper
             run.Metrics.PhaseBreakdown.Clear();
             foreach (var (phase, usage) in payload.PhaseBreakdown)
                 run.Metrics.PhaseBreakdown[phase] = ToPhaseUsage(usage);
+            run.CacheReadTokens = payload.PhaseBreakdown.Values.Sum(p => p.CacheReadTokens);
+            run.CacheWriteTokens = payload.PhaseBreakdown.Values.Sum(p => p.CacheWriteTokens);
         }
         if (payload.McpServers is not null)
             run.McpServers = payload.McpServers;
