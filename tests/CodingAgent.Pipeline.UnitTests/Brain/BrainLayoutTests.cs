@@ -50,6 +50,30 @@ public class BrainLayoutTests
         BrainLayout.TechnologySkillPath(label).Should().NotBeNull();
     }
 
+    // ── IsPipelineSteeringPath ────────────────────────────────────────
+
+    [Theory]
+    [InlineData(".kiro/steering/pipeline-project.md", true)]
+    [InlineData(".kiro/steering/pipeline-repo.md", true)]
+    [InlineData(".kiro/steering/pipeline-brain.md", true)]
+    [InlineData(".kiro/steering/Pipeline-Project.md", false)]
+    [InlineData(".kiro/steering/other.md", false)]
+    [InlineData(".kiro/steering/pipeline-project.md/x", false)]
+    [InlineData(".kiro/steering", false)]
+    [InlineData("pipeline-project.md", false)]
+    public void IsPipelineSteeringPath_ReturnsExpected(string path, bool expected)
+    {
+        BrainLayout.IsPipelineSteeringPath(path).Should().Be(expected);
+    }
+
+    [Fact]
+    public void IsPipelineSteeringPath_NullPath_Throws()
+    {
+        var act = () => BrainLayout.IsPipelineSteeringPath(null!);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
     // ── IsSkillPath ───────────────────────────────────────────────────
 
     [Theory]

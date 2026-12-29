@@ -1301,6 +1301,197 @@ public class BrainConsolidationExecutorTests
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // ── Steering of the project (issue #5136) ──────────────────────────────────────────────────
+
+    private static ConsolidationJobMessage CreateSteeringJob(string? projectSteering, string? repoSteering)
+    {
+        var job = CreateJob();
+        return new ConsolidationJobMessage
+        {
+            JobId = job.JobId,
+            Type = job.Type,
+            TemplateId = job.TemplateId,
+            TemplateName = job.TemplateName,
+            ProviderConfigs = job.ProviderConfigs,
+            PipelineConfiguration = job.PipelineConfiguration,
+            LastSuccessfulRunUtc = job.LastSuccessfulRunUtc,
+            ProjectSteeringContent = projectSteering,
+            RepoSteeringContent = repoSteering
+        };
+    }
+
+    /// <summary>
+    /// Runs a review that changes nothing. <paramref name="atFirstAgentCall"/> reads the workspace when the agent is
+    /// first called. The clone needs an empty folder, so nothing may be in the workspace before it.
+    /// </summary>
+    private async Task<(ConsolidationJobResult Result, List<string> Lines)> RunSteeringReviewAsync(
+        ConsolidationJobMessage job, AgentProviderType providerType, Action<string> atFirstAgentCall,
+        string? claudeRulesDirectory = null, string? openCodeDirectory = null, Action<string>? atClone = null)
+    {
+        var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var entriesAtClone = -1;
+        var calls = 0;
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, CancellationToken>((path, _) =>
+            {
+                entriesAtClone = Directory.Exists(path) ? Directory.GetFileSystemEntries(path).Length : 0;
+                // What the clone brings: the summary lets the review pass.
+                var summary = FullPath(path, AgentWorkspacePaths.BrainReviewSummaryFilePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(summary)!);
+                File.WriteAllText(summary, "{}");
+                atClone?.Invoke(path);
+            })
+            .Returns(Task.CompletedTask);
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new List<BrainPathChange>());
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>().AsReadOnly());
+        _mockAgentProvider.Setup(x => x.ProviderType).Returns(providerType);
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback(() =>
+            {
+                if (Interlocked.Increment(ref calls) == 1) atFirstAgentCall(workspacePath);
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        try
+        {
+            var executor = new BrainConsolidationExecutor(
+                _mockLogger.Object, _mockBrainUpdateService.Object, null, claudeRulesDirectory, openCodeDirectory);
+            var result = await executor.ExecuteAsync(
+                job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None, lines.Enqueue);
+            calls.Should().BePositive("the review has to reach the agent");
+            entriesAtClone.Should().Be(0, "the clone needs an empty folder");
+            return (result, [.. lines]);
+        }
+        finally
+        {
+            Directory.Delete(workspacePath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_KiroCli_WritesTheSteeringFilesAfterTheCloneAndBeforeTheAgent()
+    {
+        (string? Project, string? Repo) seen = default;
+
+        var (result, lines) = await RunSteeringReviewAsync(
+            CreateSteeringJob("project steering", "repository steering"), AgentProviderType.KiroCli,
+            workspace => seen = SteeringTestFiles.Read(Path.Combine(workspace, ".kiro", "steering")));
+
+        result.Success.Should().BeTrue();
+        seen.Project.Should().Contain("project steering").And.NotContain("repository steering");
+        seen.Repo.Should().Contain("repository steering").And.NotContain("project steering");
+        lines.Should().ContainSingle(l => l.Contains("pipeline steering"))
+            .Which.Should().Be("📋 Wrote pipeline steering (project+repo) to .kiro/steering/");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_KiroCliWithoutSteering_CreatesNoKiroFolder()
+    {
+        var kiroFolderSeen = true;
+
+        var (result, lines) = await RunSteeringReviewAsync(
+            CreateSteeringJob(null, null), AgentProviderType.KiroCli,
+            workspace => kiroFolderSeen = Directory.Exists(Path.Combine(workspace, ".kiro")));
+
+        result.Success.Should().BeTrue();
+        kiroFolderSeen.Should().BeFalse();
+        lines.Should().NotContain(l => l.Contains("pipeline steering"));
+    }
+
+    [Theory]
+    [InlineData(AgentProviderType.ClaudeCode, "claude-rules")]
+    [InlineData(AgentProviderType.OpenCode, "opencode")]
+    public async Task ExecuteAsync_SteeringOutsideTheWorkspace_IsWrittenIntoThePassedDirectory(
+        AgentProviderType providerType, string directoryName)
+    {
+        var root = Directory.CreateTempSubdirectory("brain-steering-").FullName;
+        try
+        {
+            var expectedDirectory = Path.Combine(root, directoryName);
+            (string? Project, string? Repo) seen = default;
+            var kiroFolderSeen = true;
+
+            // A brain review carries no repository steering.
+            var (result, lines) = await RunSteeringReviewAsync(
+                CreateSteeringJob("project steering", null), providerType,
+                workspace =>
+                {
+                    seen = SteeringTestFiles.Read(expectedDirectory);
+                    kiroFolderSeen = Directory.Exists(Path.Combine(workspace, ".kiro"));
+                },
+                claudeRulesDirectory: Path.Combine(root, "claude-rules"),
+                openCodeDirectory: Path.Combine(root, "opencode"));
+
+            result.Success.Should().BeTrue();
+            seen.Project.Should().Contain("project steering");
+            seen.Repo.Should().BeNull();
+            kiroFolderSeen.Should().BeFalse();
+            lines.Should().ContainSingle(l => l.Contains("pipeline steering"))
+                .Which.Should().Be($"📋 Wrote pipeline steering (project) to {expectedDirectory}");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>A long-lived agent runs many jobs: a global brain review must not see another project's steering.</summary>
+    [Theory]
+    [InlineData(AgentProviderType.ClaudeCode)]
+    [InlineData(AgentProviderType.OpenCode)]
+    public async Task ExecuteAsync_WithoutSteering_RemovesTheSteeringOfAnEarlierJob(AgentProviderType providerType)
+    {
+        var directory = Directory.CreateTempSubdirectory("brain-steering-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "pipeline-project.md"), "of another project");
+            File.WriteAllText(Path.Combine(directory, "pipeline-repo.md"), "of another repository");
+            (string? Project, string? Repo) seen = ("not read", "not read");
+
+            var (result, lines) = await RunSteeringReviewAsync(
+                CreateSteeringJob(null, null), providerType,
+                _ => seen = SteeringTestFiles.Read(directory),
+                claudeRulesDirectory: directory, openCodeDirectory: directory);
+
+            result.Success.Should().BeTrue();
+            seen.Project.Should().BeNull();
+            seen.Repo.Should().BeNull();
+            lines.Should().NotContain(l => l.Contains("pipeline steering"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SteeringCannotBeWritten_LogsAWarningAndGoesOn()
+    {
+        var job = CreateSteeringJob("project steering", null);
+
+        var (result, lines) = await RunSteeringReviewAsync(
+            job, AgentProviderType.KiroCli, _ => { },
+            // A file where the steering directory belongs makes the write fail.
+            atClone: workspace => File.WriteAllText(Path.Combine(workspace, ".kiro"), ""));
+
+        result.Success.Should().BeTrue();
+        lines.Should().NotContain(l => l.Contains("pipeline steering"));
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<Exception>(e => e is IOException),
+            It.Is<string>(t => t.Contains("failed to write steering files")),
+            "Brain consolidation",
+            job.JobId), Times.Once);
+    }
+
     private const string RepairHeader = "## Brain Review Repair";
 
     private const string AgentCall = "agent";

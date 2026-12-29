@@ -117,6 +117,11 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                 }
             });
 
+            WriteSteeringAndReport(
+                () => PipelineSteeringWriter.Write(agentProvider.ProviderType, workspacePath,
+                    job.ProjectSteeringContent, job.RepoSteeringContent, _claudeRulesDirectory, _openCodeDirectory),
+                agentProvider.ProviderType, _claudeRulesDirectory, _openCodeDirectory, job.JobId, onOutputLine);
+
             // 2b. Query open issues for deduplication context (before hotspot so refs can be passed to hotspot)
             var (issueContext, openIssueTitles, openIssues) = await TryBuildIssueContextAsync(issueProvider, job.JobId, ct);
 

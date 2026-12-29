@@ -730,6 +730,26 @@ public class HubMessageSerializationTests
         mcp2.AutoApprove.Should().BeEquivalentTo(new[] { "search_code" });
     }
 
+    /// <summary>The steering of the project and the repository survives on a consolidation job.</summary>
+    [Fact]
+    public void ConsolidationJobMessage_RoundTrip_PreservesTheSteering()
+    {
+        var original = new ConsolidationJobMessage
+        {
+            JobId = "job-1",
+            Type = ConsolidationRunType.RefactoringDetection,
+            ProviderConfigs = [],
+            PipelineConfiguration = new PipelineConfiguration(),
+            ProjectSteeringContent = "# Project steering",
+            RepoSteeringContent = "# Repository steering"
+        };
+
+        var deserialized = RoundTrip(original);
+
+        deserialized.ProjectSteeringContent.Should().Be("# Project steering");
+        deserialized.RepoSteeringContent.Should().Be("# Repository steering");
+    }
+
     /// <summary>
     /// Round-trip test for ConsolidationJobMessage with ALL properties populated.
     /// Verifies nested ProviderConfigs, PipelineConfiguration, and trace context survive.

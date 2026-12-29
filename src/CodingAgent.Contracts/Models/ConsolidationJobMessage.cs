@@ -86,4 +86,15 @@ public sealed class ConsolidationJobMessage
     /// </summary>
     [IgnoreMember]
     public IReadOnlyDictionary<string, string> AgentSecrets { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// The project's steering, written where the agent tool reads it before the consolidation agents run, as for
+    /// pipeline runs. Null for the review of a global brain.
+    /// </summary>
+    [Key(17)]
+    public string? ProjectSteeringContent { get; init; }
+
+    /// <summary>The repository's steering. Null for a brain review, which has no connection to the repository.</summary>
+    [Key(18)]
+    public string? RepoSteeringContent { get; init; }
 }

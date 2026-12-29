@@ -1,4 +1,3 @@
-using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services.Steps;
@@ -45,20 +44,12 @@ internal sealed class WriteSteeringStep : IPipelineStep
 
         try
         {
-            var workspacePath = context.Run.WorkspacePath!;
-
-            switch (providerType)
-            {
-                case AgentProviderType.KiroCli:
-                    WriteKiroSteeringFiles(workspacePath, context);
-                    break;
-                case AgentProviderType.ClaudeCode:
-                    WriteClaudeSteeringFiles(context);
-                    break;
-                default:
-                    WriteOpenCodeSteeringFiles(context);
-                    break;
-            }
+            var written = PipelineSteeringWriter.Write(
+                providerType, context.Run.WorkspacePath!, _job.ProjectSteeringContent, _job.RepoSteeringContent,
+                _claudeRulesDirectory, _openCodeDirectory);
+            if (written.Count > 0)
+                context.Callbacks.EmitOutputLine(
+                    PipelineSteeringWriter.DescribeWritten(written, providerType, _claudeRulesDirectory, _openCodeDirectory));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -68,53 +59,4 @@ internal sealed class WriteSteeringStep : IPipelineStep
 
         return Task.FromResult(StepResult.Continue);
     }
-
-    private void WriteKiroSteeringFiles(string workspacePath, PipelineStepContext context)
-    {
-        var steeringDir = Path.Combine(workspacePath, ".kiro", "steering");
-        Directory.CreateDirectory(steeringDir);
-
-        var written = new List<string>();
-
-        if (!string.IsNullOrEmpty(_job.ProjectSteeringContent))
-        {
-            var path = Path.Combine(workspacePath, AgentWorkspacePaths.KiroSteeringProjectFilePath);
-            File.WriteAllText(path, FormatKiroFile(_job.ProjectSteeringContent));
-            written.Add("project");
-        }
-
-        if (!string.IsNullOrEmpty(_job.RepoSteeringContent))
-        {
-            var path = Path.Combine(workspacePath, AgentWorkspacePaths.KiroSteeringRepoFilePath);
-            File.WriteAllText(path, FormatKiroFile(_job.RepoSteeringContent));
-            written.Add("repo");
-        }
-
-        context.Callbacks.EmitOutputLine($"📋 Wrote pipeline steering ({string.Join("+", written)}) to .kiro/steering/");
-    }
-
-    private void WriteClaudeSteeringFiles(PipelineStepContext context)
-    {
-        var written = ClaudeSteeringFiles.Write(_claudeRulesDirectory, _job.ProjectSteeringContent, _job.RepoSteeringContent);
-        if (written.Count > 0)
-            context.Callbacks.EmitOutputLine($"📋 Wrote pipeline steering ({string.Join("+", written)}) to {_claudeRulesDirectory}");
-    }
-
-    private void WriteOpenCodeSteeringFiles(PipelineStepContext context)
-    {
-        var written = OpenCodeSteeringFiles.Write(_openCodeDirectory, _job.ProjectSteeringContent, _job.RepoSteeringContent);
-        if (written.Count > 0)
-            context.Callbacks.EmitOutputLine($"📋 Wrote pipeline steering ({string.Join("+", written)}) to {_openCodeDirectory}");
-    }
-
-    internal static string FormatKiroFile(string content) =>
-        $"""
-        ---
-        inclusion: always
-        ---
-
-        <!-- Written by automation pipeline. Do not edit manually. -->
-
-        {content}
-        """;
 }

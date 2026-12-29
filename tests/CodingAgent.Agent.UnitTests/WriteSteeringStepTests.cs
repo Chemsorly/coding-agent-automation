@@ -238,6 +238,62 @@ public class WriteSteeringStepTests : IDisposable
         _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
     }
 
+    // ── Output and log lines ────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(AgentProviderType.KiroCli)]
+    [InlineData(AgentProviderType.ClaudeCode)]
+    [InlineData(AgentProviderType.OpenCode)]
+    public async Task ExecuteAsync_WithSteering_ReportsThePartsAndWhereTheyWent(AgentProviderType providerType)
+    {
+        var rulesDir = Path.Combine(_tempDir, "home-rules");
+        var step = new WriteSteeringStep(
+            CreateJob("project instructions", "repo instructions"),
+            claudeRulesDirectory: rulesDir, openCodeDirectory: OpenCodeDir);
+        var target = providerType switch
+        {
+            AgentProviderType.KiroCli => ".kiro/steering/",
+            AgentProviderType.ClaudeCode => rulesDir,
+            _ => OpenCodeDir
+        };
+
+        await step.ExecuteAsync(CreateContext(providerType), CancellationToken.None);
+
+        _mockCallbacks.Verify(c => c.EmitOutputLine($"📋 Wrote pipeline steering (project+repo) to {target}"), Times.Once);
+        _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_KiroCli_NoSteering_LogsThatItSkips()
+    {
+        var step = new WriteSteeringStep(CreateJob(null, null), _mockLogger.Object);
+
+        await step.ExecuteAsync(CreateContext(AgentProviderType.KiroCli), CancellationToken.None);
+
+        _mockLogger.Verify(
+            l => l.Debug("Pipeline {RunId} no steering content configured, skipping", "test-run"), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WriteFails_LogsAWarning()
+    {
+        // A file where the steering folder belongs makes the write fail
+        Directory.CreateDirectory(Path.Combine(_tempDir, ".kiro"));
+        File.WriteAllText(Path.Combine(_tempDir, ".kiro", "steering"), "not a folder");
+        var step = new WriteSteeringStep(CreateJob("content", null), _mockLogger.Object);
+
+        var result = await step.ExecuteAsync(CreateContext(AgentProviderType.KiroCli), CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        _mockLogger.Verify(
+            l => l.Warning(
+                It.IsAny<IOException>(),
+                "Pipeline {RunId} failed to write steering files to workspace, continuing without them",
+                "test-run"),
+            Times.Once);
+        _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+    }
+
     private PipelineStepContext CreateContext(AgentProviderType providerType)
     {
         var run = new PipelineRun
