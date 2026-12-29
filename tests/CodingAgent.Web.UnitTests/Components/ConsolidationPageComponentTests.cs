@@ -116,9 +116,11 @@ public class ConsolidationPageComponentTests : BunitContext
         DateTimeOffset? completedAt = null,
         DateTimeOffset? startedAt = null,
         bool running = false,
-        string brainId = "brain-1") => new()
+        string brainId = "brain-1",
+        Guid? workItemId = null) => new()
         {
             RunId = Guid.NewGuid().ToString(),
+            WorkItemId = workItemId,
             IssueIdentifier = $"{type}:{(templateId ?? "global")}",
             BrainProviderConfigId = brainId,
             IssueTitle = templateName ?? type.ToString(),
@@ -1604,5 +1606,264 @@ public class ConsolidationPageComponentTests : BunitContext
         Assert.Equal(
             $"{typeName} dispatch failed — check orchestrator logs for details.",
             cut.Find(".consolidation-status-message").TextContent.Trim());
+    }
+
+    // ═══ Issue #5128: a failed load keeps the last data and says so ═══
+
+    private const string TemplatesError = "The templates could not be loaded. The page tries again by itself.";
+    private const string HistoryError = "The run history could not be loaded completely. The page tries again by itself.";
+    private const string TemplatesErrorSelector = "[data-testid='consolidation-templates-error']";
+    private const string HistoryErrorSelector = "[data-testid='consolidation-history-error']";
+
+    /// <summary>One tick of the page's 15-second refresh, without waiting for the timer.</summary>
+    private static Task TickAsync(IRenderedComponent<Consolidation> cut) =>
+        cut.InvokeAsync(() => cut.FindComponent<CodingAgent.Web.Components.Shared.AutoRefresh>().Instance.OnTick.InvokeAsync());
+
+    private void SetupOverviewFailure() => _mockConsolidationClient
+        .Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
+        .ThrowsAsync(new HttpRequestException("unreachable"));
+
+    private void SetupHistoryFailure() => _mockRunHistoryClient
+        .Setup(s => s.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+        .ThrowsAsync(new HttpRequestException("unreachable"));
+
+    private static UiConsolidationOverview OneTemplateOverview() => new(
+        [new UiConsolidationTemplate("t1", "Test Template", SupportsBrainConsolidation: true, SupportsRefactoringDetection: false, BrainReadOnly: false)],
+        new Dictionary<string, string> { ["t1"] = "brain-1" });
+
+    private static PagedResult<PipelineRunSummary> HistoryPage(params PipelineRunSummary[] runs) =>
+        new() { Items = runs.ToList(), Page = 1, PageSize = 200, HasMore = false };
+
+    private static void AssertErrorLine(IRenderedComponent<Consolidation> cut, string selector, string text)
+    {
+        var line = cut.Find(selector);
+        line.TextContent.Should().Be(text);
+        line.GetAttribute("role").Should().Be("alert");
+        line.ClassName.Should().Be("consolidation-status-message consolidation-status-error");
+    }
+
+    [Fact]
+    public async Task FailedReload_KeepsTheCardsAndShowsAnError()
+    {
+        // The running brain review is shown on the card, and disables its button, only while the brain of
+        // the template is known. The overview answers that too.
+        RegisterServices(templates: [CreateTemplate()], runHistory: [CreateConsolidationRun(running: true)]);
+        var cut = Render<Consolidation>();
+        cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
+        cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
+        SetupOverviewFailure();
+
+        await TickAsync(cut);
+
+        AssertErrorLine(cut, TemplatesErrorSelector, TemplatesError);
+        cut.Find(TemplatesErrorSelector).NextElementSibling!.ClassName.Should().Be("consolidation-cards");
+        Card(cut, "Test Template").QuerySelector(".consolidation-status-running").Should().NotBeNull();
+        BrainButton(cut, "Test Template").HasAttribute("disabled").Should().BeTrue();
+        cut.FindAll(".monitoring-empty").Should().BeEmpty();
+        cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FailedFirstLoad_ShowsAnErrorInsteadOfTheEmptyText()
+    {
+        RegisterServices();
+        SetupOverviewFailure();
+
+        var cut = Render<Consolidation>();
+
+        AssertErrorLine(cut, TemplatesErrorSelector, TemplatesError);
+        cut.FindAll(".consolidation-cards").Should().BeEmpty();
+        // The run history loaded: that part is empty, not failed.
+        cut.FindAll(".monitoring-empty").Select(e => e.TextContent).Should().Equal("No consolidation runs yet.");
+        cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReloadAfterAFailure_RemovesTheError()
+    {
+        RegisterServices();
+        _mockConsolidationClient
+            .SetupSequence(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("unreachable"))
+            .ReturnsAsync(OneTemplateOverview());
+        _mockRunHistoryClient
+            .SetupSequence(s => s.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("unreachable"))
+            .ReturnsAsync(HistoryPage(CreateConsolidationRun()));
+        var cut = Render<Consolidation>();
+        cut.FindAll(TemplatesErrorSelector).Should().ContainSingle();
+        cut.FindAll(HistoryErrorSelector).Should().ContainSingle();
+
+        await TickAsync(cut);
+
+        cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
+        cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
+        cut.FindAll(".consolidation-card").Should().ContainSingle();
+        cut.FindAll(".monitoring-table tbody tr").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task FailedHistoryRequest_KeepsTheRowsAndShowsAnError()
+    {
+        RegisterServices(runHistory: [CreateConsolidationRun(summary: "first run"), CreateConsolidationRun(summary: "second run")]);
+        var cut = Render<Consolidation>();
+        SetupHistoryFailure();
+
+        await TickAsync(cut);
+
+        AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
+        cut.Find(HistoryErrorSelector).NextElementSibling!.ClassName.Should().Be("monitoring-table-wrap");
+        cut.FindAll(".consolidation-summary-cell").Select(c => c.TextContent).Should().Equal("first run", "second run");
+        cut.Markup.Should().NotContain("No consolidation runs yet.");
+        cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task FailedQueueRequest_ShowsTheHistoryError()
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+        var workItems = new Mock<IUiWorkItemClient>();
+        workItems
+            .SetupSequence(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new PendingWorkItemDto
+                {
+                    Id = Guid.NewGuid(),
+                    IssueIdentifier = "BrainConsolidation:brain-1",
+                    IssueProviderConfigId = "consolidation",
+                    TaskType = WorkItemTaskType.Consolidation,
+                    CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+                    AgentSelector = "",
+                    RetryCount = 0,
+                    TimeoutSeconds = 3600,
+                    ConsolidationType = ConsolidationRunType.BrainConsolidation,
+                }
+            ])
+            .ThrowsAsync(new HttpRequestException("unreachable"));
+        Services.AddSingleton(workItems.Object);
+        var cut = Render<Consolidation>();
+
+        await TickAsync(cut);
+
+        // The run history request succeeded both times; it must not hide the failed queue request.
+        AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
+        cut.FindAll(".monitoring-table tbody .consolidation-status-queued").Should().ContainSingle();
+        BrainButton(cut, "Test Template").HasAttribute("disabled").Should().BeTrue();
+        cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FailedFirstHistoryLoad_ShowsOnlyTheErrorLine()
+    {
+        RegisterServices();
+        SetupHistoryFailure();
+
+        var cut = Render<Consolidation>();
+
+        AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
+        cut.FindAll(".monitoring-table").Should().BeEmpty();
+        // The overview loaded: that part is empty, not failed.
+        cut.FindAll(".monitoring-empty").Select(e => e.TextContent).Should().Equal("No enabled templates configured.");
+        cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PendingReload_AfterAFailure_KeepsTheErrors()
+    {
+        RegisterServices();
+        SetupOverviewFailure();
+        SetupHistoryFailure();
+        var cut = Render<Consolidation>();
+        var overview = new TaskCompletionSource<UiConsolidationOverview>();
+        _mockConsolidationClient.Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>())).Returns(overview.Task);
+
+        // The page renders again while the reload waits for its first request.
+        var reload = TickAsync(cut);
+
+        reload.IsCompleted.Should().BeFalse();
+        _mockConsolidationClient.Verify(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        cut.FindAll(TemplatesErrorSelector).Should().ContainSingle();
+        cut.FindAll(HistoryErrorSelector).Should().ContainSingle();
+
+        overview.SetResult(OneTemplateOverview());
+        await reload;
+        cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PendingHistoryRequest_AfterAFailure_KeepsTheHistoryError()
+    {
+        RegisterServices();
+        SetupHistoryFailure();
+        var cut = Render<Consolidation>();
+        var history = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        _mockRunHistoryClient
+            .Setup(s => s.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(history.Task);
+
+        // The queue request has already succeeded here; the history request is still pending.
+        var reload = TickAsync(cut);
+
+        reload.IsCompleted.Should().BeFalse();
+        _mockRunHistoryClient.Verify(s => s.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        cut.FindAll(HistoryErrorSelector).Should().ContainSingle();
+        cut.Markup.Should().NotContain("No consolidation runs yet.");
+
+        history.SetResult(HistoryPage());
+        await reload;
+        cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
+        cut.Markup.Should().Contain("No consolidation runs yet.");
+    }
+
+    [Fact]
+    public async Task FailedQueueRequest_DropsTheKeptQueuedItemsThatTheHistoryShowsAsRuns()
+    {
+        static PendingWorkItemDto Queued(Guid id, int minutesAgo) => new()
+        {
+            Id = id,
+            IssueIdentifier = "BrainConsolidation:brain-1",
+            IssueProviderConfigId = "consolidation",
+            TaskType = WorkItemTaskType.Consolidation,
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo),
+            AgentSelector = "",
+            RetryCount = 0,
+            TimeoutSeconds = 3600,
+            ConsolidationType = ConsolidationRunType.BrainConsolidation,
+        };
+        var dispatched = Guid.NewGuid();
+        RegisterServices(templates: [CreateTemplate()]);
+        var workItems = new Mock<IUiWorkItemClient>();
+        workItems
+            .SetupSequence(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([Queued(dispatched, 2), Queued(Guid.NewGuid(), 1)])
+            .ThrowsAsync(new HttpRequestException("unreachable"))
+            .ThrowsAsync(new HttpRequestException("unreachable"));
+        Services.AddSingleton(workItems.Object);
+        var cut = Render<Consolidation>();
+        cut.FindAll(".monitoring-table tbody .consolidation-status-queued").Should().HaveCount(2);
+        var run = CreateConsolidationRun(summary: "dispatched run", workItemId: dispatched);
+        _mockRunHistoryClient
+            .SetupSequence(s => s.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HistoryPage(run))
+            .ThrowsAsync(new HttpRequestException("unreachable"));
+
+        await TickAsync(cut);
+
+        // The dispatched item shows as its run; the item the history does not know stays queued.
+        AssertOneQueuedRowAndTheDispatchedRun();
+
+        // With both requests failing, the dropped item does not come back.
+        await TickAsync(cut);
+
+        AssertOneQueuedRowAndTheDispatchedRun();
+
+        void AssertOneQueuedRowAndTheDispatchedRun()
+        {
+            cut.FindAll(".monitoring-table tbody tr").Should().HaveCount(2);
+            cut.FindAll(".monitoring-table tbody .consolidation-status-queued").Should().ContainSingle();
+            cut.FindAll(".consolidation-summary-cell").Select(c => c.TextContent).Should().Contain("dispatched run");
+            AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
+        }
     }
 }
