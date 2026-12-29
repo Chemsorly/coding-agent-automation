@@ -127,6 +127,8 @@ public sealed class FeedbackService
                 },
                 timeoutCts.Token);
 
+            run.AccumulateTokenUsage(agentResult, phase: "feedback");
+
             var responseText = string.Join("\n", agentResult.OutputLines);
             run.Feedback = ParseFeedbackFromResponse(responseText, outcome, DateTime.UtcNow);
         }

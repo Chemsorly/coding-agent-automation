@@ -674,6 +674,30 @@ public class DecompositionAnalysisStepCapWiringTests : IDisposable
         logEvent.Properties["AuthorVerified"].ToString().Should().Be("True");
     }
 
+    [Fact]
+    public async Task ExecuteAsync_BooksAnalysisSessionAndTokensUnderOnePhase()
+    {
+        WriteValidPlanFile();
+        _agentProvider
+            .Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = [],
+                Usage = new TokenUsage { InputTokens = 100, OutputTokens = 30 }
+            });
+        var context = BuildContext(maxSubIssues: 5);
+
+        var result = await new DecompositionAnalysisStep().ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        var breakdown = context.Run.Metrics.PhaseBreakdown;
+        breakdown.Should().ContainKey("decomposition_analysis");
+        breakdown["decomposition_analysis"].SessionCount.Should().Be(1);
+        breakdown["decomposition_analysis"].Tokens.Should().Be(130);
+        breakdown.Should().NotContainKey("decomposition");
+    }
+
     private void WriteValidPlanFile()
     {
         var planPath = Path.Combine(_workspacePath, AgentWorkspacePaths.DecompositionPlanFilePath);

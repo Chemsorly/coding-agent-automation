@@ -283,6 +283,62 @@ public class ReviewerConfigSectionComponentTests : BunitContext
         Assert.False(status.IsError);
     }
 
+    // ═══ Edit Flow ═══
+
+    [Theory]
+    [InlineData(null, "Correctness", "Review this.", "Display Name is required.")]
+    [InlineData("Stored", null, "Review this.", "Agent #1: Name is required.")]
+    [InlineData("Stored", "Correctness", null, "Agent #1 (Correctness): Prompt is required.")]
+    public async Task Section_FormSave_OfAStoredReviewerWithANullText_ShowsTheRuleMessage(
+        string? displayName, string? agentName, string? prompt, string expected)
+    {
+        _mockStore.Setup(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReviewerConfiguration>
+            {
+                new()
+                {
+                    Id = "rc-1",
+                    DisplayName = displayName!,
+                    Agents = new[] { new ReviewAgent { Name = agentName!, Prompt = prompt! } }
+                }
+            });
+        var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await cut.Find("button.btn-edit").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await cut.Find("button.btn-save").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        Assert.Equal(expected, cut.Find(".provider-form .status-error").TextContent);
+        _mockStore.Verify(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Section_FormSave_SavesTheTextsTrimmed()
+    {
+        _mockStore.Setup(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReviewerConfiguration>
+            {
+                new()
+                {
+                    Id = "rc-1",
+                    DisplayName = "  Stored  ",
+                    Agents = new[] { new ReviewAgent { Name = " Correctness ", Prompt = " Review this. " } }
+                }
+            });
+        ReviewerConfiguration? saved = null;
+        _mockStore.Setup(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()))
+            .Callback<ReviewerConfiguration, CancellationToken>((config, _) => saved = config)
+            .Returns(Task.CompletedTask);
+        var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await cut.Find("button.btn-edit").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await cut.Find("button.btn-save").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        Assert.NotNull(saved);
+        Assert.Equal("rc-1", saved.Id);
+        Assert.Equal("Stored", saved.DisplayName);
+        Assert.Equal(new ReviewAgent { Name = "Correctness", Prompt = "Review this." }, Assert.Single(saved.Agents));
+    }
+
     // ═══ Delete Flow ═══
 
     [Fact]
