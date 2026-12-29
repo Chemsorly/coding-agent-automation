@@ -370,6 +370,52 @@ public sealed class JobCompletionMapperTests
     }
 
     [Fact]
+    public void Apply_SumsTheCacheTokensOfThePhases()
+    {
+        var run = CreateRun();
+        // Stale values: the sums must replace them, not add to them
+        run.CacheReadTokens = 100;
+        run.CacheWriteTokens = 50;
+        var payload = new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Completed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            PhaseBreakdown = new Dictionary<string, PhaseUsagePayload>
+            {
+                ["codegen"] = new() { CacheReadTokens = 5000, CacheWriteTokens = 400 },
+                ["review_Correctness"] = new() { CacheReadTokens = 2000, CacheWriteTokens = 200 }
+            }
+        };
+
+        JobCompletionMapper.Apply(run, payload);
+
+        run.CacheReadTokens.Should().Be(7000);
+        run.CacheWriteTokens.Should().Be(600);
+        var summary = run.ToSummary();
+        summary.CacheReadTokens.Should().Be(7000);
+        summary.CacheWriteTokens.Should().Be(600);
+    }
+
+    [Fact]
+    public void Apply_NullPhaseBreakdown_KeepsTheCacheTokens()
+    {
+        var run = CreateRun();
+        run.CacheReadTokens = 7000;
+        run.CacheWriteTokens = 600;
+        var payload = new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Cancelled,
+            CompletedAt = DateTimeOffset.UtcNow,
+            PhaseBreakdown = null
+        };
+
+        JobCompletionMapper.Apply(run, payload);
+
+        run.CacheReadTokens.Should().Be(7000);
+        run.CacheWriteTokens.Should().Be(600);
+    }
+
+    [Fact]
     public void Apply_PhaseBreakdownReplacesExistingEntries()
     {
         var run = CreateRun();

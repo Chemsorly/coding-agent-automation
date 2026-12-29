@@ -322,6 +322,9 @@ public static class ConfigEndpoints
         IReviewerConfigStore store,
         CancellationToken ct)
     {
+        if (ReviewerConfigRules.Validate(config) is { } problem)
+            return TypedResults.BadRequest(problem);
+
         return await SaveAsync(() => store.SaveReviewerConfigAsync(config, ct));
     }
 
@@ -811,6 +814,10 @@ public static class ConfigEndpoints
         if (qualityGateErrors.Count > 0)
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid quality gates: {string.Join(" ", qualityGateErrors)}" }));
 
+        var reviewerErrors = ValidateImportedReviewers(bundle);
+        if (reviewerErrors.Count > 0)
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid reviewers: {string.Join(" ", reviewerErrors)}" }));
+
         var secretAndSetupStepErrors = ValidateImportedSecretsAndSetupSteps(bundle);
         if (secretAndSetupStepErrors.Count > 0)
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid secrets or setup steps: {string.Join(" ", secretAndSetupStepErrors)}" }));
@@ -892,6 +899,40 @@ public static class ConfigEndpoints
             catch (JsonException ex)
             {
                 errors.Add($"Quality gate '{name}' cannot be read: {ex.Message}");
+            }
+        }
+        return errors;
+    }
+
+    /// <summary>
+    /// The bundle's reviewers that cannot be read or that a save would refuse, each named. The reviewer is read with
+    /// the options the store loads it with.
+    /// </summary>
+    private static List<string> ValidateImportedReviewers(ConfigBundle bundle)
+    {
+        var errors = new List<string>();
+        foreach (var dto in bundle.ReviewerConfigs ?? [])
+        {
+            if (dto is null)
+            {
+                errors.Add("A reviewer entry cannot be read: it is null.");
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(dto.Name) ? dto.Id.ToString() : dto.Name;
+            try
+            {
+                var reviewer = string.IsNullOrWhiteSpace(dto.Configuration)
+                    ? null
+                    : JsonSerializer.Deserialize<ReviewerConfiguration>(dto.Configuration, PipelineJsonOptions.Lenient);
+                if (reviewer is null)
+                    errors.Add($"Reviewer '{name}' cannot be read: it has no configuration.");
+                else if (ReviewerConfigRules.Validate(reviewer) is { } problem)
+                    errors.Add($"Reviewer '{name}': {problem}");
+            }
+            catch (JsonException ex)
+            {
+                errors.Add($"Reviewer '{name}' cannot be read: {ex.Message}");
             }
         }
         return errors;
