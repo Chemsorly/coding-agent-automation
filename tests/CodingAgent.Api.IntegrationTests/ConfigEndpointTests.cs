@@ -1573,7 +1573,10 @@ public sealed class ConfigEndpointTests
     {
         var connection = new ProviderConfig
         {
-            Id = Guid.NewGuid().ToString(), DisplayName = repository, Kind = ProviderKind.Repository, ProviderType = ProviderTypes.GitHub,
+            Id = Guid.NewGuid().ToString(),
+            DisplayName = repository,
+            Kind = ProviderKind.Repository,
+            ProviderType = ProviderTypes.GitHub,
             Settings = new Dictionary<string, string> { [ProviderSettingKeys.Owner] = "acme", [ProviderSettingKeys.Repo] = repository }
         };
         (await _admin.PutAsJsonAsync("/api/ui/settings/provider-configs", connection, PipelineJsonOptions.Default))
