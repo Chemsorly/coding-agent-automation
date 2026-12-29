@@ -1620,4 +1620,68 @@ public class TokenVendingServiceTests
     }
 
     #endregion
+
+    #region TokenCacheKey isolates cache entries by private key
+
+    /// <summary>
+    /// Two configs that differ only in the private key must not share a cached token. Otherwise a wrong key goes
+    /// unnoticed as long as a token minted with another key is still cached.
+    /// </summary>
+    [Fact]
+    public async Task GenerateAgentTokenAsync_SameApp_DifferentPrivateKey_CacheEntriesAreIsolated()
+    {
+        var (service, handler) = CreateServiceWithNewTokenPerRequest();
+        var configWithKeyA = CreateRepoConfigWithValidKey(GenerateTestRsaPrivateKeyBase64());
+        var configWithKeyB = CreateRepoConfigWithValidKey(GenerateTestRsaPrivateKeyBase64());
+
+        var (tokenA, _) = await service.GenerateAgentTokenAsync(configWithKeyA, RepositoryTokenScope.Push, CancellationToken.None);
+        var (tokenB, _) = await service.GenerateAgentTokenAsync(configWithKeyB, RepositoryTokenScope.Push, CancellationToken.None);
+
+        handler.Protected().Verify(
+            "SendAsync", Times.Exactly(2), ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>());
+        service.CacheCount.Should().Be(2, "each private key must have its own cache entry");
+        tokenB.Should().NotBe(tokenA);
+    }
+
+    [Fact]
+    public async Task GenerateAgentTokenAsync_SamePrivateKey_UsesTheCachedToken()
+    {
+        var (service, handler) = CreateServiceWithNewTokenPerRequest();
+        var config = CreateRepoConfigWithValidKey(GenerateTestRsaPrivateKeyBase64());
+
+        var (first, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
+        var (second, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
+
+        handler.Protected().Verify(
+            "SendAsync", Times.Once(), ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>());
+        second.Should().Be(first);
+    }
+
+    /// <summary>A service whose mock GitHub answers every token request with a new token that is valid for an hour.</summary>
+    private (TokenVendingService Service, Mock<HttpMessageHandler> Handler) CreateServiceWithNewTokenPerRequest()
+    {
+        var requestCount = 0;
+        var mockHandler = new Mock<HttpMessageHandler>();
+        mockHandler.Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Returns<HttpRequestMessage, CancellationToken>((_, _) =>
+            {
+                requestCount++;
+                var expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToString("O");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent(
+                        JsonSerializer.Serialize(new { token = $"ghs_token_{requestCount}", expires_at = expiresAt }),
+                        System.Text.Encoding.UTF8,
+                        "application/json")
+                });
+            });
+
+        return (new TokenVendingService(_mockLogger.Object, new HttpClient(mockHandler.Object)), mockHandler);
+    }
+
+    #endregion
 }
