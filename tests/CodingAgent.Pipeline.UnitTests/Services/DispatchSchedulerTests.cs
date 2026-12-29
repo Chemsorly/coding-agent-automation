@@ -1760,9 +1760,17 @@ public class DispatchSchedulerTests
 
         var reworkPr = new PullRequestSummary
         {
-            Identifier = "7", Number = 7, Title = "Add the export", Description = "What it adds.", Labels = [],
-            BranchName = "feat/7", TargetBranch = "main", Url = "https://github.com/owner/repo/pull/7",
-            Author = "a-person", IsAuthorVerified = true, IsDraft = false
+            Identifier = "7",
+            Number = 7,
+            Title = "Add the export",
+            Description = "What it adds.",
+            Labels = [],
+            BranchName = "feat/7",
+            TargetBranch = "main",
+            Url = "https://github.com/owner/repo/pull/7",
+            Author = "a-person",
+            IsAuthorVerified = true,
+            IsDraft = false
         };
 
         var result = await _scheduler.DispatchFairRoundRobinAsync(
