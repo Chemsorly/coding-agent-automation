@@ -49,7 +49,10 @@ public class TokenVendingServiceTests
     {
         var owned = new ProviderConfig
         {
-            Id = "repo-1", Kind = ProviderKind.Repository, ProviderType = ProviderTypes.GitLab, DisplayName = "Shop",
+            Id = "repo-1",
+            Kind = ProviderKind.Repository,
+            ProviderType = ProviderTypes.GitLab,
+            DisplayName = "Shop",
             OwnerProjectId = "0a620000-0000-4000-8000-000000000001",
             Settings = new Dictionary<string, string> { [ProviderSettingKeys.AccessToken] = "glpat", [ProviderSettingKeys.ProjectId] = "42" }
         };
@@ -59,9 +62,15 @@ public class TokenVendingServiceTests
         var prepared = await service.PrepareAgentConfigsAsync([owned, agent], owned.Id, RepositoryTokenScope.Push, CancellationToken.None);
         var message = JobAssignmentMessageFactory.BuildJobAssignmentMessage(Guid.NewGuid(), new JobDistributionRequest
         {
-            IssueIdentifier = new IssueIdentifier("42"), IssueProviderConfigId = "issues-1", RepoProviderConfigId = owned.Id,
-            InitiatedBy = "test", TaskType = WorkItemTaskType.Implementation, AgentSelector = "kiro", TimeoutSeconds = 60,
-            AgentProviderConfigId = agent.Id, ProviderConfigs = prepared
+            IssueIdentifier = new IssueIdentifier("42"),
+            IssueProviderConfigId = "issues-1",
+            RepoProviderConfigId = owned.Id,
+            InitiatedBy = "test",
+            TaskType = WorkItemTaskType.Implementation,
+            AgentSelector = "kiro",
+            TimeoutSeconds = 60,
+            AgentProviderConfigId = agent.Id,
+            ProviderConfigs = prepared
         });
 
         var json = JsonSerializer.Serialize(message, new JsonSerializerOptions(JsonSerializerDefaults.Web));
