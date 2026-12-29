@@ -2745,6 +2745,59 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
+    /// The sweep logs one line for an orphaned issue: Warning when a completion got lost (Succeeded or
+    /// Cancelled), Information otherwise. The level follows the status, not the label: a Succeeded run
+    /// whose FinalLabel is agent:state:error still lost its completion. The swap fails here so that its
+    /// warning shows the operation name.
+    /// </summary>
+    [Theory]
+    [InlineData(WorkItemStatus.Succeeded, AgentLabels.Error, LogEventLevel.Warning, AgentLabels.Error)]
+    [InlineData(WorkItemStatus.Cancelled, null, LogEventLevel.Warning, AgentLabels.Cancelled)]
+    [InlineData(WorkItemStatus.Failed, null, LogEventLevel.Information, AgentLabels.Error)]
+    [InlineData(null, null, LogEventLevel.Information, AgentLabels.Error)]
+    public async Task Sweep_OrphanedIssue_LogsStatusAndLabelAtTheLevelOfTheOutcome(
+        WorkItemStatus? status, string? finalLabel, LogEventLevel expectedLevel, string expectedLabel)
+    {
+        var issue = new IssueSummary
+        {
+            Identifier = "7201",
+            Title = "Orphaned issue",
+            Labels = [AgentLabels.InProgress]
+        };
+
+        WireProviders(BuildProvider(issue).Object, EmptyProvider().Object);
+
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(status is null
+                ? null
+                : new WorkItemLatestOutcome { Status = status.Value, FinalLabel = finalLabel });
+        _mockLabelService
+            .Setup(l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
+                It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Provider down"));
+
+        var (service, sink) = CreateServiceWithCapture();
+        await service.SweepOnceForTestAsync(CancellationToken.None);
+
+        var labelEvents = sink.Events.Where(e => e.Properties.ContainsKey("Label")).ToList();
+        var recovery = labelEvents.Should().ContainSingle(e => !e.Properties.ContainsKey("Context")).Subject;
+        recovery.Level.Should().Be(expectedLevel);
+        ((ScalarValue)recovery.Properties["Identifier"]).Value.Should().Be("7201");
+        ((ScalarValue)recovery.Properties["ProviderId"]).Value.Should().Be("provider-1");
+        ((ScalarValue)recovery.Properties["Status"]).Value.Should().Be(status);
+        ((ScalarValue)recovery.Properties["Label"]).Value.Should().Be(expectedLabel);
+
+        var swapFailure = labelEvents.Should().ContainSingle(e => e.Properties.ContainsKey("Context")).Subject;
+        ((ScalarValue)swapFailure.Properties["Context"]).Value.Should()
+            .Be("OrphanedLabelRecovery.TryRecoverSingleIssueAsync");
+    }
+
+    /// <summary>
     /// When GetLatestOutcomeAsync throws (API unreachable), the sweep must skip the issue
     /// rather than swapping to agent:state:error — fail-safe to avoid false positives.
     /// </summary>
