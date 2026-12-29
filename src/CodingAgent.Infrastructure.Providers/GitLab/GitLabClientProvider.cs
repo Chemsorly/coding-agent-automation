@@ -128,17 +128,23 @@ internal sealed class GitLabClientProvider : IAsyncDisposable
     }
 
     /// <summary>
+    /// The options of every GitLab client: no retries of its own (Polly is the sole retry controller) and at most 30 seconds
+    /// per request. The library's default is 5 minutes, which one server that does not answer would cost every project.
+    /// </summary>
+    internal static RequestOptions CreateRequestOptions() =>
+        new(retryCount: 0, retryInterval: TimeSpan.Zero)
+        {
+            UserAgent = UserAgentValue,
+            HttpClientTimeout = TimeSpan.FromSeconds(30)
+        };
+
+    /// <summary>
     /// Creates a new <see cref="GitLabClient"/> with retry disabled (Polly is the sole retry controller)
     /// and a custom user agent.
     /// </summary>
     private static GitLabClient CreateClient(string apiUrl, string token)
     {
-        var options = new RequestOptions(retryCount: 0, retryInterval: TimeSpan.Zero)
-        {
-            UserAgent = UserAgentValue
-        };
-
-        return new GitLabClient(apiUrl, token, options);
+        return new GitLabClient(apiUrl, token, CreateRequestOptions());
     }
 
     /// <inheritdoc />
