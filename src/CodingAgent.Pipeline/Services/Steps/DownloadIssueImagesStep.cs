@@ -94,7 +94,7 @@ public sealed class DownloadIssueImagesStep : IPipelineStep
         var images = new List<ImageReference>();
         var extractor = new IssueImageExtractor();
 
-        // Issue images (pre-extracted by orchestrator's FetchIssueStep)
+        // Issue images (pre-extracted by the dispatcher)
         if (context.Issue?.Images is { Count: > 0 } issueImages)
             images.AddRange(issueImages);
 

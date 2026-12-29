@@ -900,11 +900,6 @@ public partial class LayerBoundaryTests
             // GET /api/work-items/counts-by-status). No allowlist entry is needed — the scanner
             // cannot discover a type that no longer exists in src/.
 
-            // Spec 047: LoopStatusPollingService is registered in the WebUI via AddHostedService
-            // with a cast: AddHostedService(sp => (LoopStatusPollingService)sp.GetRequiredService<ILoopStatusService>()).
-            // The T4 scanner does not detect the cast pattern — service is actively registered.
-            "LoopStatusPollingService",
-
             // WorkItemDispatchService — DELETED in issue #2547 (post-cutover teardown of the API
             // dispatch loop). The Scheduler-side WorkItemDispatchLoop is the sole dispatcher.
             // "WorkItemDispatchService", // DELETED — do not add back

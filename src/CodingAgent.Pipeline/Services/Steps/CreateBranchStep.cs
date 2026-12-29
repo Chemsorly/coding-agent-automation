@@ -143,7 +143,7 @@ public sealed class CreateBranchStep : IPipelineStep
         if (context.Issue is null)
         {
             context.Logger.Error("Issue must be fetched before creating a branch (RunId={RunId})", context.Run.RunId);
-            throw new InvalidOperationException("Issue must be fetched before creating a branch. Ensure FetchIssueStep runs before CreateBranchStep.");
+            throw new InvalidOperationException("Issue must be fetched before creating a branch. Ensure the step context carries the issue.");
         }
 
         context.Callbacks.EmitOutputLine("🌿 Creating branch...");

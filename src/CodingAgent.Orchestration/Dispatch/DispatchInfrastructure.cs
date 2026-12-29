@@ -380,7 +380,7 @@ public class DispatchInfrastructure
                 issueComments = IssueCommentCaps.TakeFirstPerKind(allComments, maxCommentsPerKind);
         }
 
-        // Extract images from body + comments (mirrors FetchIssueStep pattern).
+        // Extract images from body + comments.
         // Non-fatal: a malformed attachment must not permanently block dispatch.
         IReadOnlyList<ImageReference> images = [];
         try

@@ -146,6 +146,98 @@ public class AgentProviderResolverTests
         mockAgentProvider.Verify(p => p.DisposeAsync(), Times.Once());
     }
 
+    // ── ResolveAsync — Failing Validation Disposes Every Created Provider ──
+
+    [Fact]
+    public async Task ResolveAsync_RepositoryValidationFails_DisposesAllProvidersAndThrows()
+    {
+        var providers = new AllProviders();
+        var failure = new HttpRequestException("Repository validation failed");
+        providers.Repository.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        await AssertThrowsAndDisposesAllAsync(providers, failure);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AgentValidationFails_DisposesAllProvidersAndThrows()
+    {
+        var providers = new AllProviders();
+        var failure = new HttpRequestException("Agent validation failed");
+        providers.Agent.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        await AssertThrowsAndDisposesAllAsync(providers, failure);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_PipelineValidationFails_DisposesAllProvidersAndThrows()
+    {
+        var providers = new AllProviders();
+        var failure = new HttpRequestException("CI validation failed");
+        providers.Pipeline.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        await AssertThrowsAndDisposesAllAsync(providers, failure);
+    }
+
+    /// <summary>Resolves a job that uses all four providers and checks that the failure leaves none behind.</summary>
+    private async Task AssertThrowsAndDisposesAllAsync(AllProviders providers, Exception failure)
+    {
+        var resolver = new AgentProviderResolver(_mockLogger.Object);
+        var repoConfig = Config("repo-1", ProviderKind.Repository);
+        var brainConfig = Config("brain-1", ProviderKind.Repository);
+        var agentConfig = Config("agent-1", ProviderKind.Agent);
+        var pipelineConfig = Config("pipeline-1", ProviderKind.Pipeline);
+
+        var factory = new Mock<IProviderFactory>();
+        factory.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(providers.Repository.Object);
+        factory.Setup(f => f.CreateRepositoryProvider(brainConfig)).Returns(providers.Brain.Object);
+        factory.Setup(f => f.CreateAgentProvider(agentConfig)).Returns(providers.Agent.Object);
+        factory.Setup(f => f.CreatePipelineProviderAsync(pipelineConfig, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(providers.Pipeline.Object);
+
+        var job = new JobAssignmentMessage
+        {
+            JobId = "test-job-validation-fail",
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test", Description = "", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "repo-1",
+            AgentProviderConfigId = "agent-1",
+            BrainProviderConfigId = "brain-1",
+            PipelineProviderConfigId = "pipeline-1",
+            PipelineConfiguration = new PipelineConfiguration(),
+            ProviderConfigs = [repoConfig, brainConfig, agentConfig, pipelineConfig],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test-user"
+        };
+
+        var act = () => resolver.ResolveAsync(job, factory.Object, factory.Object, repoConfig, agentConfig, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.Should().BeSameAs(failure);
+        providers.Repository.Verify(p => p.DisposeAsync(), Times.Once());
+        providers.Agent.Verify(p => p.DisposeAsync(), Times.Once());
+        providers.Brain.Verify(p => p.DisposeAsync(), Times.Once());
+        providers.Pipeline.Verify(p => p.DisposeAsync(), Times.Once());
+    }
+
+    private static ProviderConfig Config(string id, ProviderKind kind) => new()
+    {
+        Id = id,
+        Kind = kind,
+        ProviderType = "GitHub",
+        DisplayName = id,
+        Settings = new Dictionary<string, string>()
+    };
+
+    private sealed class AllProviders
+    {
+        public Mock<IRepositoryProvider> Repository { get; } = new();
+        public Mock<IAgentProvider> Agent { get; } = new();
+        public Mock<IRepositoryProvider> Brain { get; } = new();
+        public Mock<IPipelineProvider> Pipeline { get; } = new();
+    }
+
     // TODO: Add a test where additionalRepoProviders have been created (via ProjectContext with
     // DecompositionAnalysis run type) and a subsequent ValidateAsync call fails, verifying that
     // all additional repo providers are also disposed in the catch block.

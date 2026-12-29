@@ -6,7 +6,7 @@ namespace CodingAgent.Pipeline.Models;
 /// <summary>
 /// Groups the 17 service/orchestrator parameters shared by all
 /// <see cref="Services.Steps.PipelineStepContext"/> factory methods to satisfy S107.
-/// Passed to <c>ForOrchestrator</c>, <c>ForAgent</c>, and <c>CreateBase</c>.
+/// Passed to <c>ForAgent</c> and <c>CreateBase</c>.
 /// </summary>
 public sealed record PipelineStepContextServices
 {

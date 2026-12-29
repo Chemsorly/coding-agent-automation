@@ -47,7 +47,7 @@ internal static class AgentStepPipelineBuilder
 
     /// <summary>
     /// Builds the ordered step pipeline for agent-side execution.
-    /// Skips FetchIssueStep (issue data comes from job assignment) and adds MCP config step.
+    /// Issue data comes from the job assignment, so no step fetches it. Adds the MCP config step.
     /// </summary>
     internal static IReadOnlyList<IPipelineStep> BuildAgentStepPipeline(
         JobAssignmentMessage job, OrchestratorProxy proxy, ProviderConfig repoConfig)
