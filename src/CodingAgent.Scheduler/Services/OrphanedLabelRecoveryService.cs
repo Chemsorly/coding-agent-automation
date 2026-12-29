@@ -7,6 +7,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog;
+using Serilog.Events;
 using ILogger = Serilog.ILogger;
 
 namespace CodingAgent.Scheduler.Services;
@@ -400,9 +401,7 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         }
 
         // A cancelled review is not an error: same label as the normal path, as for issues.
-        var label = latest?.Status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled
-            ? CompletionOutcomeResolver.ResolveAgentLabel(latest.Status, latest.FinalLabel) ?? AgentLabels.Error
-            : AgentLabels.Error;
+        var label = LabelForLatestOutcome(latest);
         _logger.Information(
             "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:state:in-progress and no active review — swapping to {Label}",
             pr.Identifier, repoProviderId, label);
@@ -546,51 +545,27 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
             return false;
         }
 
-        if (latest?.Status == WorkItemStatus.Succeeded)
-        {
-            // ResolveAgentLabel uses the same swap-target allow-list as every other completion
-            // path (agent:generated is rejected) and falls back to agent:state:done for Succeeded.
-            var label = CompletionOutcomeResolver.ResolveAgentLabel(
-                WorkItemStatus.Succeeded, latest.FinalLabel) ?? AgentLabels.Done;
-            _logger.Warning(
-                "Orphaned label recovery: issue {Identifier} on provider {ProviderId} has a Succeeded work item but no terminal label — swapping to {Label}",
-                issue.Identifier, providerConfigId, label);
-            return await _labelService.TrySwapLabelAsync(
-                providerConfigId, issue.Identifier, label, LabelTargetKind.Issue,
-                _logger, "OrphanedLabelRecovery.TryRecoverSingleIssueAsync", ct);
-        }
-
-        if (latest?.Status == WorkItemStatus.Cancelled)
-            return await TrySwapCancelledLabelAsync(issue, providerConfigId, latest, ct);
-
-        // Genuinely orphaned — swap to agent:state:error.
-        _logger.Information(
-            "Orphaned label recovery: issue {Identifier} on provider {ProviderId} is orphaned — swapping to agent:state:error",
-            issue.Identifier, providerConfigId);
-        return await TrySwapToErrorAsync(issue, providerConfigId, ct);
-    }
-
-    private async Task<bool> TrySwapToErrorAsync(
-        IssueSummary issue, string providerConfigId, CancellationToken ct)
-    {
+        var label = LabelForLatestOutcome(latest);
+        // A succeeded or cancelled work item here means that its completion got lost.
+        var level = latest?.Status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled
+            ? LogEventLevel.Warning
+            : LogEventLevel.Information;
+        _logger.Write(level,
+            "Orphaned label recovery: issue {Identifier} on provider {ProviderId} has no active run and no terminal label (latest work item: {Status}) — swapping to {Label}",
+            issue.Identifier, providerConfigId, latest?.Status, label);
         return await _labelService.TrySwapLabelAsync(
-            providerConfigId, issue.Identifier, AgentLabels.Error, LabelTargetKind.Issue,
-            _logger, "OrphanedLabelRecovery.TrySwapToErrorAsync", ct);
+            providerConfigId, issue.Identifier, label, LabelTargetKind.Issue,
+            _logger, "OrphanedLabelRecovery.TryRecoverSingleIssueAsync", ct);
     }
 
-    private async Task<bool> TrySwapCancelledLabelAsync(
-        IssueSummary issue, string providerConfigId, WorkItemLatestOutcome latest, CancellationToken ct)
-    {
-        // A cancelled run (Work page cancel, PR closed without merge) is not an error: same label as the normal path.
-        var cancelledLabel = CompletionOutcomeResolver.ResolveAgentLabel(
-            WorkItemStatus.Cancelled, latest.FinalLabel) ?? AgentLabels.Cancelled;
-        _logger.Warning(
-            "Orphaned label recovery: issue {Identifier} on provider {ProviderId} has a Cancelled work item but no terminal label — swapping to {Label}",
-            issue.Identifier, providerConfigId, cancelledLabel);
-        return await _labelService.TrySwapLabelAsync(
-            providerConfigId, issue.Identifier, cancelledLabel, LabelTargetKind.Issue,
-            _logger, "OrphanedLabelRecovery.TrySwapCancelledLabelAsync", ct);
-    }
+    /// <summary>
+    /// The label for work that carries agent:state:in-progress but has no active run: the one the normal completion path sets
+    /// for a succeeded or cancelled work item, agent:state:error for everything else.
+    /// </summary>
+    private static string LabelForLatestOutcome(WorkItemLatestOutcome? latest) =>
+        latest?.Status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled
+            ? CompletionOutcomeResolver.ResolveAgentLabel(latest.Status, latest.FinalLabel) ?? AgentLabels.Error
+            : AgentLabels.Error;
 
     // ── Dual-label sweep (Passes 2, 3, 4) ────────────────────────────────
 
