@@ -186,7 +186,7 @@ Hub-completed runs (where the agent's SignalR connection reports terminal status
 | `reflection` | `reflection` |
 | `decomposition`, `decomposition_*` | `decomposition` |
 | `{phase}_fallback` (calls of a phase paid another way after an in-run switch between the Claude subscription and the API key) | the value of `{phase}` |
-| anything else, empty, null (incl. `unknown` from older agents, `cleanup`, and the triage phases `triage`, `triage_review`, `triage_refinement`, which `run_type=triage` already separates) | `other` |
+| anything else, empty, null (incl. `unknown` from older agents, `cleanup`, the run feedback call `feedback`, and the triage phases `triage`, `triage_review`, `triage_refinement`, which `run_type=triage` already separates) | `other` |
 
 #### Counting events exactly
 

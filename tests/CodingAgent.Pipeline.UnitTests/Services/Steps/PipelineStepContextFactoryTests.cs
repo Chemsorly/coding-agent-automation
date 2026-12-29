@@ -8,8 +8,7 @@ using Moq;
 namespace CodingAgent.Pipeline.UnitTests.Services.Steps;
 
 /// <summary>
-/// Characterization tests for <see cref="PipelineStepContext.ForOrchestrator"/> and
-/// <see cref="PipelineStepContext.ForAgent"/> factory methods.
+/// Characterization tests for the <see cref="PipelineStepContext.ForAgent"/> factory method.
 /// Verifies that all parameters are correctly forwarded and site-specific properties are set.
 /// Uses non-null/non-default values for all parameters to detect behavioral divergences.
 /// </summary>
@@ -50,61 +49,10 @@ public class PipelineStepContextFactoryTests
     private readonly Serilog.ILogger _logger = new Serilog.LoggerConfiguration().CreateLogger();
     private readonly PullRequestOrchestrator _prOrchestrator;
     private readonly Mock<IQualityGateValidator> _qualityGateValidator = new();
-    private readonly Mock<IIssueProvider> _issueProvider = new();
 
     public PipelineStepContextFactoryTests()
     {
         _prOrchestrator = new PullRequestOrchestrator(_logger);
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // ForOrchestrator tests
-    // ──────────────────────────────────────────────────────────────────────────
-
-    [Fact]
-    public void ForOrchestrator_SetsAllSharedProperties_Correctly()
-    {
-        var ctx = PipelineStepContext.ForOrchestrator(
-            services: BuildServices(),
-            issueProvider: _issueProvider.Object);
-
-        ctx.Run.Should().BeSameAs(_run);
-        ctx.Config.Should().BeSameAs(_config);
-        ctx.RepoProvider.Should().BeSameAs(_repoProvider.Object);
-        ctx.AgentProvider.Should().BeSameAs(_agentProvider.Object);
-        ctx.BrainProvider.Should().BeSameAs(_brainProvider.Object);
-        ctx.PipelineProvider.Should().BeSameAs(_pipelineProvider.Object);
-        ctx.Cts.Should().BeSameAs(_cts);
-        ctx.ConfigStore.Should().BeSameAs(_configStore.Object);
-        ctx.Callbacks.Should().BeSameAs(_callbacks.Object);
-        ctx.IssueOps.Should().BeSameAs(_issueOps.Object);
-        ctx.AgentExecution.Should().BeSameAs(_agentExecution.Object);
-        ctx.QualityGates.Should().BeSameAs(_qualityGates.Object);
-        ctx.BrainSync.Should().BeSameAs(_brainSync.Object);
-        ctx.PrOrchestrator.Should().BeSameAs(_prOrchestrator);
-        ctx.Logger.Should().BeSameAs(_logger);
-        ctx.QualityGateValidator.Should().BeSameAs(_qualityGateValidator.Object);
-    }
-
-    [Fact]
-    public void ForOrchestrator_SetsIssueProvider()
-    {
-        var ctx = BuildOrchestratorContext();
-
-        ctx.IssueProvider.Should().BeSameAs(_issueProvider.Object);
-    }
-
-    [Fact]
-    public void ForOrchestrator_DoesNotSetAgentSpecificProperties()
-    {
-        var ctx = BuildOrchestratorContext();
-
-        ctx.Issue.Should().BeNull();
-        ctx.ParsedIssue.Should().BeNull();
-        ctx.IssueComments.Should().BeNull();
-        ctx.PreResolvedReviewerConfigs.Should().BeNull();
-        ctx.PreResolvedQualityGateConfigs.Should().BeNull();
-        ctx.ProjectContext.Should().BeNull();
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -229,11 +177,6 @@ public class PipelineStepContextFactoryTests
             Logger = _logger,
             QualityGateValidator = _qualityGateValidator.Object
         };
-
-    private PipelineStepContext BuildOrchestratorContext() =>
-        PipelineStepContext.ForOrchestrator(
-            services: BuildServices(),
-            issueProvider: _issueProvider.Object);
 
     private PipelineStepContext BuildAgentContext(
         IssueDetail? issue = null,

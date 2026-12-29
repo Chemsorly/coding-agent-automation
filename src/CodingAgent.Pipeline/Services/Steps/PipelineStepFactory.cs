@@ -2,14 +2,14 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Single source of truth for the shared core pipeline step sequences.
-/// Both <see cref="PipelineOrchestrationService"/> and <c>LocalPipelineExecutor</c>
+/// Both <c>AgentStepPipelineBuilder</c> (the agent) and <c>TestPipelineRunner</c> (the tests)
 /// use this factory to avoid drift in the step ordering.
 /// </summary>
 public static class PipelineStepFactory
 {
     /// <summary>
     /// Returns the core implementation step sequence shared by all implementation pipelines.
-    /// Callers prepend their environment-specific prefix (FetchIssue, Clone, WriteMcpConfig, etc.)
+    /// Callers prepend their environment-specific prefix (Clone, WriteMcpConfig, etc.)
     /// before these steps.
     /// </summary>
     /// <remarks>

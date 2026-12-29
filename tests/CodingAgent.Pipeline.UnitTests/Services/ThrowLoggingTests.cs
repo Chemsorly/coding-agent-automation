@@ -202,95 +202,6 @@ public class ThrowLoggingTests : IDisposable
             It.IsAny<string>()), Times.AtLeastOnce);
     }
 
-    // â”€â”€â”€ PipelineProviderManager: ResolveProviderConfigAsync not found â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-    [Fact]
-    public async Task ProviderManager_ResolveNotFound_LogsErrorBeforeThrow()
-    {
-        var mockConfigStore = new Mock<IConfigurationStore>();
-        var mockFactory = new Mock<IProviderFactory>();
-        var logger = new Mock<Serilog.ILogger>();
-
-        mockConfigStore.Setup(s => s.GetProviderConfigByIdAsync(It.IsAny<string>(), It.IsAny<ProviderKind>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ProviderConfig?)null);
-
-        var manager = new PipelineProviderManager(mockConfigStore.Object, mockFactory.Object, logger.Object);
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => manager.ResolveProviderConfigAsync("missing-id", ProviderKind.Repository, CancellationToken.None));
-
-        ex.Message.Should().Contain("not found");
-        logger.Verify(l => l.Error(
-            It.Is<string>(msg => msg.Contains("not found")),
-            It.IsAny<string>(), It.IsAny<ProviderKind>()), Times.Once);
-    }
-
-    // â”€â”€â”€ PipelineProviderManager: ValidateProvidersAsync repo validation fails â”€â”€â”€
-
-    [Fact]
-    public async Task ProviderManager_RepoValidationFails_LogsErrorBeforeThrow()
-    {
-        var mockConfigStore = new Mock<IConfigurationStore>();
-        var mockFactory = new Mock<IProviderFactory>();
-        var logger = new Mock<Serilog.ILogger>();
-
-        var mockRepo = new Mock<IRepositoryProvider>();
-        mockRepo.Setup(r => r.ValidateAsync(It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new Exception("connection refused"));
-
-        var mockAgent = new Mock<IAgentProvider>();
-
-        var manager = new PipelineProviderManager(mockConfigStore.Object, mockFactory.Object, logger.Object);
-        typeof(PipelineProviderManager).GetProperty("ActiveRepoProvider")!.SetValue(manager, mockRepo.Object);
-        typeof(PipelineProviderManager).GetProperty("ActiveAgentProvider")!.SetValue(manager, mockAgent.Object);
-
-        var repoConfig = new ProviderConfig { Id = "repo-1", ProviderType = "git", DisplayName = "Repo", Kind = ProviderKind.Repository };
-        var agentConfig = new ProviderConfig { Id = "agent-1", ProviderType = "kiro", DisplayName = "Agent", Kind = ProviderKind.Agent };
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => manager.ValidateProvidersAsync(repoConfig, agentConfig, CancellationToken.None));
-
-        ex.Message.Should().Contain("validation failed");
-        logger.Verify(l => l.Error(
-            It.IsAny<Exception>(),
-            It.Is<string>(msg => msg.Contains("validation failed")),
-            It.IsAny<string>()), Times.Once);
-    }
-
-    // â”€â”€â”€ PipelineProviderManager: ValidateProvidersAsync agent validation fails â”€â”€
-
-    [Fact]
-    public async Task ProviderManager_AgentValidationFails_LogsErrorBeforeThrow()
-    {
-        var mockConfigStore = new Mock<IConfigurationStore>();
-        var mockFactory = new Mock<IProviderFactory>();
-        var logger = new Mock<Serilog.ILogger>();
-
-        var mockRepo = new Mock<IRepositoryProvider>();
-        mockRepo.Setup(r => r.ValidateAsync(It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var mockAgent = new Mock<IAgentProvider>();
-        mockAgent.Setup(a => a.ValidateAsync(It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new Exception("agent not reachable"));
-
-        var manager = new PipelineProviderManager(mockConfigStore.Object, mockFactory.Object, logger.Object);
-        typeof(PipelineProviderManager).GetProperty("ActiveRepoProvider")!.SetValue(manager, mockRepo.Object);
-        typeof(PipelineProviderManager).GetProperty("ActiveAgentProvider")!.SetValue(manager, mockAgent.Object);
-
-        var repoConfig = new ProviderConfig { Id = "repo-1", ProviderType = "git", DisplayName = "Repo", Kind = ProviderKind.Repository };
-        var agentConfig = new ProviderConfig { Id = "agent-1", ProviderType = "kiro", DisplayName = "Agent", Kind = ProviderKind.Agent };
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => manager.ValidateProvidersAsync(repoConfig, agentConfig, CancellationToken.None));
-
-        ex.Message.Should().Contain("Agent provider");
-        logger.Verify(l => l.Error(
-            It.IsAny<Exception>(),
-            It.Is<string>(msg => msg.Contains("validation failed")),
-            It.IsAny<string>()), Times.Once);
-    }
-
     // â”€â”€â”€ PipelineStepContext: BuildAgentPhaseContext with null Issue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     [Fact]
@@ -343,26 +254,6 @@ public class ThrowLoggingTests : IDisposable
         ex.Message.Should().Contain("Issue must be fetched");
         logger.Verify(l => l.Error(
             It.Is<string>(msg => msg.Contains("Issue must be fetched")),
-            It.IsAny<string>()), Times.Once);
-    }
-
-    // â”€â”€â”€ FetchIssueStep: null IssueProvider â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-    [Fact]
-    public async Task FetchIssueStep_NullIssueProvider_LogsErrorBeforeThrow()
-    {
-        var logger = new Mock<Serilog.ILogger>();
-        var context = CreateMinimalStepContext(logger.Object);
-        // IssueProvider is null by default in CreateMinimalStepContext
-
-        var step = new FetchIssueStep(new IssueDescriptionParser(), new IssueImageExtractor());
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => step.ExecuteAsync(context, CancellationToken.None));
-
-        ex.Message.Should().Contain("FetchIssueStep requires an IssueProvider");
-        logger.Verify(l => l.Error(
-            It.Is<string>(msg => msg.Contains("IssueProvider")),
             It.IsAny<string>()), Times.Once);
     }
 

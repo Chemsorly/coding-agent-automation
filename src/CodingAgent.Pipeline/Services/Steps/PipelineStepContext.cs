@@ -12,7 +12,7 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// <remarks>
 /// <para>
 /// <b>Intentionally mutable:</b> This class is not a record or immutable object because it
-/// accumulates state across pipeline steps during execution. Early steps (e.g., <c>FetchIssueStep</c>)
+/// accumulates state across pipeline steps during execution. Early steps (e.g., <c>DownloadIssueImagesStep</c>)
 /// populate properties that later steps (e.g., <c>AnalyzeCodeStep</c>, <c>GenerateCodeStep</c>) consume.
 /// The mutable design avoids reconstructing the entire context after each step completes.
 /// </para>
@@ -22,18 +22,6 @@ public sealed class PipelineStepContext
     // ──────────────────────────────────────────────────────────────────────────
     // Factory Methods
     // ──────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Creates a <see cref="PipelineStepContext"/> for orchestrator-side execution.
-    /// Issue data is NOT pre-populated — <c>FetchIssueStep</c> populates it later.
-    /// </summary>
-    public static PipelineStepContext ForOrchestrator(
-        PipelineStepContextServices services,
-        IIssueProvider issueProvider)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        return CreateBase(services, issueProvider: issueProvider, projectContext: null);
-    }
 
     /// <summary>
     /// Creates a <see cref="PipelineStepContext"/> for agent-side execution.
@@ -194,20 +182,20 @@ public sealed class PipelineStepContext
     // Mutable state set by earlier steps, read by later steps
 
     /// <summary>
-    /// The fetched issue detail. Set by <c>FetchIssueStep</c> during pipeline execution.
+    /// The fetched issue detail. Set by <see cref="ForAgent"/>; <c>ExtractLinkedIssuesStep</c> sets it for a review run.
     /// Read by <c>AnalyzeCodeStep</c>, <c>GenerateCodeStep</c>, <c>ReviewCodeStep</c>, and <c>RunQualityGatesStep</c>.
     /// </summary>
     public IssueDetail? Issue { get; set; }
 
     /// <summary>
     /// The parsed issue (extracted acceptance criteria, description sections, etc.).
-    /// Set by <c>FetchIssueStep</c> during pipeline execution.
+    /// Set by <see cref="ForAgent"/>; <c>ExtractLinkedIssuesStep</c> sets it for a review run.
     /// Read by <c>AnalyzeCodeStep</c>, <c>GenerateCodeStep</c>, and <c>ReviewCodeStep</c>.
     /// </summary>
     public ParsedIssue? ParsedIssue { get; set; }
 
     /// <summary>
-    /// Comments on the issue, capped at 50. Set by <c>FetchIssueStep</c> during pipeline execution.
+    /// Comments on the issue, capped at 50. Set by <see cref="ForAgent"/>.
     /// Read by <c>AnalyzeCodeStep</c> (to detect existing analysis) and <c>CreatePullRequest</c> operations.
     /// </summary>
     public IReadOnlyList<IssueComment>? IssueComments { get; set; }

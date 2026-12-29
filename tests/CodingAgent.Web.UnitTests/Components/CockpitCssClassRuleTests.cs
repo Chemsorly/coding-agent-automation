@@ -10,6 +10,23 @@ namespace CodingAgent.Web.UnitTests.Components;
 
 public class CockpitCssClassRuleTests
 {
+    // These names are hooks for tests or scripts, or mark markup that needs no style of its own.
+    private static readonly HashSet<string> ClassesWithoutARule = new(StringComparer.Ordinal)
+    {
+        "credential-usage-label",
+        "drawer-label-filter",
+        "fleet-work-cell",
+        "project-group",
+        "project-group-header",
+        "project-review",
+        "projects-actions-cell",
+        "reload",
+        "runs-duration-cell",
+        "secret-key-readonly",
+        "secret-value-masked",
+        "template-move-select",
+    };
+
     [Theory]
     [InlineData("step-running")]
     [InlineData("summary-failure-callout")]
@@ -133,6 +150,44 @@ public class CockpitCssClassRuleTests
         var wrap = cut.Find("[data-testid='model-lists-section'] > .monitoring-table-wrap");
         Assert.Equal("model-lists-table", Assert.Single(wrap.Children).GetAttribute("data-testid"));
     }
+
+    [Fact]
+    public void EveryLiteralClass_HasARule()
+    {
+        var src = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(FindCss("app.css"))!, "..", "..", ".."));
+        string[] projects = [Path.Combine(src, "CodingAgent.Web.Client"), Path.Combine(src, "CodingAgent.Web")];
+
+        var styled = projects.SelectMany(project => SourceFiles(project, "*.razor.css"))
+            .Append(FindCss("app.css"))
+            .Append(FindCss("cockpit.css"))
+            .Select(file => Regex.Replace(File.ReadAllText(file), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline))
+            // Selectors only, the text before a "{": a URL in a declaration would otherwise count as a class.
+            .SelectMany(css => Regex.Matches(css, @"[^{};]+(?=\{)"))
+            .SelectMany(selector => Regex.Matches(selector.Value, @"\.(?<name>-?[A-Za-z_][\w-]*)"))
+            .Select(match => match.Groups["name"].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        // An attribute with an "@" is built at run time and stays out.
+        var used = projects.SelectMany(project => SourceFiles(project, "*.razor"))
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"(?<![\w-])class=""(?<names>[^""@]*)""")
+                .SelectMany(match => match.Groups["names"].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+                .Select(name => (Name: name, File: Path.GetRelativePath(src, file))))
+            .ToList();
+        Assert.NotEmpty(used);
+
+        var missing = used
+            .Where(use => !styled.Contains(use.Name) && !ClassesWithoutARule.Contains(use.Name))
+            .GroupBy(use => use.Name, StringComparer.Ordinal)
+            .OrderBy(uses => uses.Key, StringComparer.Ordinal)
+            .Select(uses => $"{uses.Key} ({uses.First().File})")
+            .ToList();
+        Assert.True(missing.Count == 0, $"Classes without a CSS rule: {string.Join(", ", missing)}");
+    }
+
+    private static IEnumerable<string> SourceFiles(string project, string pattern) =>
+        Directory.EnumerateFiles(project, pattern, SearchOption.AllDirectories)
+            .Where(file => !Path.GetRelativePath(project, file).Split(Path.DirectorySeparatorChar)
+                .Any(folder => folder is "bin" or "obj"));
 
     private static string FindCss(string fileName)
     {

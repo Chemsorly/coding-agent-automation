@@ -1,4 +1,5 @@
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
 
 <section class="settings-section">
     <h2>Reviewers</h2>
@@ -240,49 +241,29 @@
     {
         _formError = null;
 
-        if (string.IsNullOrWhiteSpace(_form.DisplayName))
-        {
-            _formError = "Display Name is required.";
-            return;
-        }
-
-        if (_form.Agents.Count == 0)
-        {
-            _formError = "At least one agent is required.";
-            return;
-        }
-
-        for (var i = 0; i < _form.Agents.Count; i++)
-        {
-            var agent = _form.Agents[i];
-            if (string.IsNullOrWhiteSpace(agent.Name))
-            {
-                _formError = $"Agent #{i + 1}: Name is required.";
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(agent.Prompt))
-            {
-                _formError = $"Agent #{i + 1} ({agent.Name}): Prompt is required.";
-                return;
-            }
-        }
-
         var labels = ParseLabels(_form.MatchLabels);
+        // A stored reviewer can hold a null name or prompt, which the edit form takes over as it is.
         var agents = _form.Agents.Select(a => new ReviewAgent
         {
-            Name = a.Name.Trim(),
-            Prompt = a.Prompt.Trim()
+            Name = (a.Name ?? "").Trim(),
+            Prompt = (a.Prompt ?? "").Trim()
         }).ToList();
 
         var config = new ReviewerConfiguration
         {
             Id = _editingConfig?.Id ?? Guid.NewGuid().ToString(),
-            DisplayName = _form.DisplayName.Trim(),
+            DisplayName = (_form.DisplayName ?? "").Trim(),
             MatchLabels = labels,
             Agents = agents,
             Enabled = _form.Enabled,
             ExecutionOrder = _form.ExecutionOrder
         };
+
+        if (ReviewerConfigRules.Validate(config) is { } problem)
+        {
+            _formError = problem;
+            return;
+        }
 
         try
         {
