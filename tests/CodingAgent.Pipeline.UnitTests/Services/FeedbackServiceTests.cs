@@ -744,6 +744,64 @@ public class FeedbackServiceTests
             Times.Once);
     }
 
+    [Fact]
+    public async Task CollectFeedback_BooksTheUsageOfTheCall()
+    {
+        var run = BuildMinimalRun();
+        run.TotalTokens = 1000;
+        run.TotalCost = 0.50m;
+
+        await CollectFromAnswerWithUsageAsync(run, """{"harness":{"category":"compilation failure"}}""");
+
+        run.Feedback!.Harness.Category.Should().Be("compilation failure");
+        run.TotalTokens.Should().Be(1130);
+        run.TotalCost.Should().Be(0.75m);
+        run.Metrics.PhaseBreakdown["feedback"].Tokens.Should().Be(130);
+        run.Metrics.PhaseBreakdown["feedback"].Cost.Should().Be(0.25m);
+    }
+
+    [Fact]
+    public async Task CollectFeedback_UnreadableAnswer_StillBooksTheUsage()
+    {
+        var run = BuildMinimalRun();
+
+        await CollectFromAnswerWithUsageAsync(run, "The run went badly, but here is no JSON.");
+
+        run.Feedback!.Harness.StuckReason.Should().Be("Agent did not produce structured feedback");
+        run.TotalTokens.Should().Be(130);
+        run.TotalCost.Should().Be(0.25m);
+        run.Metrics.PhaseBreakdown["feedback"].Tokens.Should().Be(130);
+        run.Metrics.PhaseBreakdown["feedback"].Cost.Should().Be(0.25m);
+    }
+
+    /// <summary>Collects failure feedback from an agent that gives this answer and reports 130 tokens for 0.25.</summary>
+    private async Task CollectFromAnswerWithUsageAsync(PipelineRun run, string answer)
+    {
+        var agentProvider = new Mock<IAgentProvider>();
+        agentProvider
+            .Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = [answer],
+                Usage = new TokenUsage { InputTokens = 100, OutputTokens = 30 },
+                Cost = 0.25m
+            });
+
+        await _sut.CollectFeedbackCoreAsync(
+            new FeedbackCollectionRequest
+            {
+                Run = run,
+                AgentProvider = agentProvider.Object,
+                HistoryService = null,
+                PromptFactory = _ => "test prompt",
+                Outcome = FeedbackOutcome.Failure,
+                FeedbackTimeoutSeconds = 30,
+                EmitOutputLine = _ => { }
+            },
+            CancellationToken.None);
+    }
+
     private static PipelineRun BuildMinimalRun() => new()
     {
         RunId = "collect-core-test",
