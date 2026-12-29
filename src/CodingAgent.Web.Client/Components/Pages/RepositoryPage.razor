@@ -870,8 +870,10 @@ else
 
     private async Task DispatchFromIssueDrawer(IssueSummary issue)
     {
-        var (_, error, _) = await PageService.DispatchFromIssueDrawerAsync(issue);
+        ShowSuccess(null);
+        var (_, error, message) = await PageService.DispatchFromIssueDrawerAsync(issue);
         if (error is not null) _errorMessage = error;
+        else ShowSuccess(message);
         await InvokeAsync(StateHasChanged);
     }
 
@@ -882,15 +884,19 @@ else
 
     private async Task DispatchFromPrDrawer(PullRequestSummary pr)
     {
-        var (_, error, _) = await PageService.DispatchFromPrDrawerAsync(pr);
+        ShowSuccess(null);
+        var (_, error, message) = await PageService.DispatchFromPrDrawerAsync(pr);
         if (error is not null) _errorMessage = error;
+        else ShowSuccess(message);
         await InvokeAsync(StateHasChanged);
     }
 
     private async Task DispatchReworkFromPrDrawer(PullRequestSummary pr)
     {
-        var (_, error, _) = await PageService.DispatchReworkFromPrDrawerAsync(pr);
+        ShowSuccess(null);
+        var (_, error, message) = await PageService.DispatchReworkFromPrDrawerAsync(pr);
         if (error is not null) _errorMessage = error;
+        else ShowSuccess(message);
         await InvokeAsync(StateHasChanged);
     }
 
@@ -901,8 +907,10 @@ else
 
     private async Task DispatchFromEpicDrawer(IssueSummary issue)
     {
-        var (_, error, _) = await PageService.DispatchFromEpicDrawerAsync(issue);
+        ShowSuccess(null);
+        var (_, error, message) = await PageService.DispatchFromEpicDrawerAsync(issue);
         if (error is not null) _errorMessage = error;
+        else ShowSuccess(message);
         await InvokeAsync(StateHasChanged);
     }
 

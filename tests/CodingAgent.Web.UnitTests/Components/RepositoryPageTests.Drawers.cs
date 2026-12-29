@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using AwesomeAssertions;
 using Bunit;
 using CodingAgent.Contracts.Ui;
@@ -11,6 +12,7 @@ using CodingAgent.Web.UnitTests.Auth;
 using CodingAgent.Web.UnitTests.TestUtilities;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace CodingAgent.Web.UnitTests.Components;
@@ -23,6 +25,8 @@ public partial class RepositoryPageTests
     public enum DrawerKind { Issues, PullRequests, Epics }
 
     public enum DrawerAction { ToggleLabel, ClearLabels, NextPage, PrevPage }
+
+    public enum DispatchAction { Issue, Review, Rework, Epic }
 
     private const string OpenDrawerSelector = ".dispatch-drawer.open";
     private const string LabelSelector = ".dispatch-drawer.open .drawer-label-filter button.sidebar-label";
@@ -324,17 +328,60 @@ public partial class RepositoryPageTests
         _dispatch.VerifyNoOtherCalls();
     }
 
+    // ── Messages after a dispatch ──
+
+    [Theory]
+    [InlineData(DispatchAction.Issue)]
+    [InlineData(DispatchAction.Review)]
+    [InlineData(DispatchAction.Rework)]
+    [InlineData(DispatchAction.Epic)]
+    public void ASuccessfulDispatch_ShowsTheMessageOfTheService(DispatchAction action)
+    {
+        _dispatch.Setup(DispatchCall(action)).ReturnsAsync($"⏳ Queued by {action}");
+        var cut = RenderWithDrawers(time: new FakeTimeProvider());
+
+        Dispatch(cut, action);
+
+        SuccessToasts(cut).Should().Equal($"⏳ Queued by {action}");
+        ErrorToasts(cut).Should().BeEmpty();
+        _dispatch.Verify(DispatchCall(action), Times.Once);
+        _dispatch.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(DispatchAction.Issue)]
+    [InlineData(DispatchAction.Review)]
+    [InlineData(DispatchAction.Rework)]
+    [InlineData(DispatchAction.Epic)]
+    public void AFailedDispatchAfterASuccessfulOne_ShowsTheErrorAndNoSuccessMessage(DispatchAction action)
+    {
+        var second = new TaskCompletionSource<string>();
+        _dispatch.SetupSequence(DispatchCall(action))
+            .ReturnsAsync("Queued.")
+            .Returns(second.Task);
+        var cut = RenderWithDrawers(time: new FakeTimeProvider()); // the success message does not fade on its own
+        Dispatch(cut, action);
+        SuccessToasts(cut).Should().Equal("Queued.");
+
+        Dispatch(cut, action);
+        SuccessToasts(cut).Should().BeEmpty(); // already while the second dispatch is pending
+        second.SetException(new InvalidOperationException("already running"));
+
+        cut.WaitForAssertion(() => ErrorToasts(cut).Should().Equal("already running"));
+        SuccessToasts(cut).Should().BeEmpty();
+    }
+
     // ── Helpers ──
 
     /// <summary>
     /// Renders the page with the real drawer services. They are registered after the mocks of
     /// <see cref="RegisterServices"/>, so they win, and as singletons, as DispatchDrawers is one there.
     /// </summary>
-    private IRenderedComponent<RepositoryPage> RenderWithDrawers(PipelineProject? project = null)
+    private IRenderedComponent<RepositoryPage> RenderWithDrawers(PipelineProject? project = null, TimeProvider? time = null)
     {
         SetupLists();
         Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
-        RegisterServices(SetupConfigClient(MakePage(DrawerTemplate, project)), SetupSettingsClient());
+        RegisterServices(SetupConfigClient(MakePage(DrawerTemplate, project)), SetupSettingsClient(), time: time);
         Services.AddSingleton(_browse.Object);
         Services.AddSingleton(_dispatch.Object);
         Services.AddSingleton<IIssueDrawerService, IssueDrawerService>();
@@ -403,6 +450,30 @@ public partial class RepositoryPageTests
         cut.Find($"[data-testid='{button}']").Click();
         cut.WaitForElement(LabelSelector);
     }
+
+    // Dispatches item 8. The issue and epic drawers close after a success and are opened again for the next
+    // dispatch; the pull request drawer stays open.
+    private static void Dispatch(IRenderedComponent<RepositoryPage> cut, DispatchAction action)
+    {
+        var (drawer, row, button) = action switch
+        {
+            DispatchAction.Issue => (DrawerKind.Issues, "issue-row-8", "dispatch-issue-btn"),
+            DispatchAction.Review => (DrawerKind.PullRequests, "pr-row-8", "dispatch-pr-btn"),
+            DispatchAction.Rework => (DrawerKind.PullRequests, "pr-row-8", "dispatch-pr-rework-btn"),
+            _ => (DrawerKind.Epics, "epic-row-8", "dispatch-epic-btn"),
+        };
+        if (cut.FindAll(OpenDrawerSelector).Count == 0) Open(cut, drawer);
+        cut.Find($"[data-testid='{row}']").Click();
+        cut.Find($"[data-testid='{button}']").Click();
+    }
+
+    private static Expression<Func<IUiDispatchClient, Task<string>>> DispatchCall(DispatchAction action) => action switch
+    {
+        DispatchAction.Issue => d => d.DispatchIssueAsync(TestTemplateId, "8", CancellationToken.None),
+        DispatchAction.Review => d => d.DispatchPullRequestAsync(TestTemplateId, 8, CancellationToken.None),
+        DispatchAction.Rework => d => d.DispatchPullRequestReworkAsync(TestTemplateId, 8, CancellationToken.None),
+        _ => d => d.DispatchEpicAsync(TestTemplateId, "8", CancellationToken.None),
+    };
 
     private static void ClickLabel(IRenderedComponent<RepositoryPage> cut, string label) =>
         cut.FindAll(LabelSelector).Single(b => b.TextContent.Trim() == label).Click();
