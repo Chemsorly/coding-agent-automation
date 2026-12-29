@@ -185,8 +185,13 @@ public class WorkItemExecutorRouterTests
             Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
         var repository = new ProviderConfig
         {
-            Id = "repo-1", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "Repo", RepositoryRole = RepositoryRole.Work,
-            Settings = new Dictionary<string, string>(), Secrets = new Dictionary<string, string> { ["SHARED"] = "from-repository", ["REPO"] = "repository-only" }
+            Id = "repo-1",
+            Kind = ProviderKind.Repository,
+            ProviderType = "GitHub",
+            DisplayName = "Repo",
+            RepositoryRole = RepositoryRole.Work,
+            Settings = new Dictionary<string, string>(),
+            Secrets = new Dictionary<string, string> { ["SHARED"] = "from-repository", ["REPO"] = "repository-only" }
         };
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation) with
         {
@@ -198,7 +203,9 @@ public class WorkItemExecutorRouterTests
 
         captured!.AgentSecrets.Should().BeEquivalentTo(new Dictionary<string, string>
         {
-            ["SHARED"] = "from-repository", ["REPO"] = "repository-only", ["PROJECT"] = "project-only"
+            ["SHARED"] = "from-repository",
+            ["REPO"] = "repository-only",
+            ["PROJECT"] = "project-only"
         });
     }
 
