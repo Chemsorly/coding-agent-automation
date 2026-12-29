@@ -33,13 +33,20 @@
     <!-- Per-Template Cards -->
     <section class="settings-section">
         <div class="cockpit-card-header"><h2><Icon Name="clipboard-list" Size="16" /> Template Consolidation</h2></div>
+        @if (_templatesFailed)
+        {
+            <div class="consolidation-status-message consolidation-status-error" role="alert" data-testid="consolidation-templates-error">The templates could not be loaded. The page tries again by itself.</div>
+        }
         @if (_isLoading)
         {
             <div class="monitoring-empty">Loading...</div>
         }
         else if (_templates.Count == 0)
         {
-            <div class="monitoring-empty">No enabled templates configured.</div>
+            @if (!_templatesFailed)
+            {
+                <div class="monitoring-empty">No enabled templates configured.</div>
+            }
         }
         else
         {
@@ -149,13 +156,20 @@
     <!-- Run History -->
     <section class="settings-section">
         <div class="cockpit-card-header"><h2><Icon Name="scroll" Size="16" /> Run History (@(_isLoading ? "…" : _historyRows.Count.ToString()))</h2></div>
+        @if (_historyFailed)
+        {
+            <div class="consolidation-status-message consolidation-status-error" role="alert" data-testid="consolidation-history-error">The run history could not be loaded completely. The page tries again by itself.</div>
+        }
         @if (_isLoading)
         {
             <div class="monitoring-empty">Loading...</div>
         }
         else if (_historyRows.Count == 0)
         {
-            <div class="monitoring-empty">No consolidation runs yet.</div>
+            @if (!_historyFailed)
+            {
+                <div class="monitoring-empty">No consolidation runs yet.</div>
+            }
         }
         else
         {
@@ -249,11 +263,16 @@
     // running state shown for a template are those of its brain. Keyed by template id, all templates.
     private IReadOnlyDictionary<string, string> _brainByTemplate = new Dictionary<string, string>(StringComparer.Ordinal);
     private IReadOnlyList<PipelineRunSummary> _runHistory = [];
+    private IReadOnlyList<PendingWorkItemDto> _queued = [];
     private IReadOnlyList<HistoryRow> _historyRows = [];
     private bool _anyRunCancellable;
     private string? _statusMessage;
     private bool _statusIsError;
     private bool _isLoading = true;
+
+    // A failed request keeps the data of the last successful one; these say that it is old or missing.
+    private bool _templatesFailed;
+    private bool _historyFailed;
 
     // Auto-start counters — loaded after first render so they do not block the initial page display.
     private UiConsolidationAutoCounters? _autoCounters;
@@ -298,25 +317,27 @@
             var overview = await ConsolidationApi.GetOverviewAsync();
             _templates = overview.Templates;
             _brainByTemplate = overview.BrainProviderByTemplate;
+            _templatesFailed = false;
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Failed to load templates for consolidation page");
-            _templates = [];
-            _brainByTemplate = new Dictionary<string, string>(StringComparer.Ordinal);
+            _templatesFailed = true;
         }
 
         // Queued consolidation items come from the work-item queue, the same source the Work page uses.
         // Their own try/catch keeps a queue failure from hiding the run history.
-        IReadOnlyList<PendingWorkItemDto> queued;
+        // Both requests fill the history table. _historyFailed is assigned once, after both, so a successful
+        // history request does not hide a failed queue request.
+        var historyFailed = false;
         try
         {
-            queued = await WorkItems.GetPendingAsync(maxResults: 200, taskType: WorkItemTaskType.Consolidation) ?? [];
+            _queued = await WorkItems.GetPendingAsync(maxResults: 200, taskType: WorkItemTaskType.Consolidation) ?? [];
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Failed to load queued consolidation items from the work-item queue");
-            queued = [];
+            historyFailed = true;
         }
 
         try
@@ -327,18 +348,27 @@
                     RunType: PipelineRunType.Consolidation),
                 CancellationToken.None);
             _runHistory = result.Items;
+
+            // historyFailed is true here only if the queue request failed. A kept queued item that the new
+            // history shows as a run has left the queue; keeping it would hide that run as "Queued".
+            if (historyFailed)
+            {
+                var runWorkItemIds = _runHistory.Select(r => r.WorkItemId).ToHashSet();
+                _queued = _queued.Where(q => !runWorkItemIds.Contains(q.Id)).ToList();
+            }
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Failed to load consolidation run history from pipeline-run read path");
-            _runHistory = [];
+            historyFailed = true;
         }
+        _historyFailed = historyFailed;
 
         // Queued rows first, then run rows whose WorkItemId is not already shown as queued (issue #4435).
-        var queuedIds = queued.Select(q => q.Id).ToHashSet();
-        var rows = new List<HistoryRow>(queued.Count + _runHistory.Count);
+        var queuedIds = _queued.Select(q => q.Id).ToHashSet();
+        var rows = new List<HistoryRow>(_queued.Count + _runHistory.Count);
 
-        foreach (var item in queued)
+        foreach (var item in _queued)
         {
             rows.Add(new HistoryRow(
                 WorkItemId: item.Id,
