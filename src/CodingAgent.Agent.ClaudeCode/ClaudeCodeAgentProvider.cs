@@ -451,6 +451,11 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         startInfo.Environment["DISABLE_AUTOUPDATER"] = "1";
         // Pods are thrown away after the run, and the pipeline has its own memory (the brain).
         startInfo.Environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
+        // The pipeline goes on when the agent's turn ends, so a command left in the background is cut off.
+        // Commands run in the foreground instead, with time for a cold build.
+        startInfo.Environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1";
+        startInfo.Environment["BASH_DEFAULT_TIMEOUT_MS"] = "600000";
+        startInfo.Environment["BASH_MAX_TIMEOUT_MS"] = "3600000";
         return startInfo;
     }
 
