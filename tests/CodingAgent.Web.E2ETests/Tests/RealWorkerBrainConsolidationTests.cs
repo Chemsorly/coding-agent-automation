@@ -7,6 +7,7 @@ using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.E2ETests.Fakes;
 using CodingAgent.Web.E2ETests.Infrastructure;
 using CodingAgent.Web.TestUtilities;
+using LibGit2Sharp;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CodingAgent.Web.E2ETests.Tests;
@@ -25,21 +26,6 @@ namespace CodingAgent.Web.E2ETests.Tests;
 /// otherwise archive or rewrite files and add commits that the assertions do not name. The adversarial review is off,
 /// and the diff-summary call that follows the review script is unscripted: it returns exit 0 without a diff file, which
 /// skips the review.
-/// </para>
-///
-/// <para>
-/// Issue #4102 also expects the history outcome to carry the push details, but a review run's outcome does not: the
-/// executor returns <c>reviewOutcome ?? new BrainConsolidationOutcome { PushAttempts, BaseBranch, PushedCommitSha, … }</c>,
-/// and a parsed review summary always yields <c>reviewOutcome</c>. Measured against the product, with the assertions
-/// written as the issue states them:
-/// <list type="bullet">
-///   <item>scenario 1: <c>PushAttempts</c> expected 1, observed 0; <c>BaseBranch</c> expected "main", observed null;
-///         <c>PushedCommitSha</c> expected the tip of <c>main</c> in the bare repository, observed null</item>
-///   <item>scenario 2: <c>PushAttempts</c> expected 2, observed 0</item>
-/// </list>
-/// Those assertions are left out, not changed to the observed values. The tests assert what reached the brain
-/// repository and, for the history outcome, only the review count (<c>Appended</c>). The merge of scenario 2 still shows:
-/// a non-fast-forward push that was not merged would end the run Failed with "Push failed".
 /// </para>
 /// </summary>
 [Trait("Category", "E2E")]
@@ -102,14 +88,12 @@ public sealed class RealWorkerBrainConsolidationTests : HeadlessE2ETestBase
         // The review commit message also shows that validation did not refuse the review.
         provider.RemoteCommitMessages("main")[0].Should().Be(BrainLayout.ReviewCommitMessage(workItemId.ToString()));
 
-        // TODO [WARNING] Scenarios 1 and 2 omit the history assertions the issue requires (PushAttempts is 1 / 2,
-        // BaseBranch is "main", PushedCommitSha is the tip of main in the bare repo); only Appended is asserted. A review
-        // run's outcome carries no push details (BrainConsolidationExecutor returns reviewOutcome ?? new
-        // BrainConsolidationOutcome { PushAttempts, ... }), so the issue's rule applies: the PR description names the
-        // expected and observed values. Restore the assertions if the product exposes push details for review runs.
         var run = await WaitForHistoryAsync(r => r.IssueIdentifier == ScopeKey);
         run.BrainConsolidationOutcome.Should().NotBeNull();
         run.BrainConsolidationOutcome!.Promoted.Should().Be(1);
+        run.BrainConsolidationOutcome.PushAttempts.Should().Be(1);
+        run.BrainConsolidationOutcome.BaseBranch.Should().Be("main");
+        run.BrainConsolidationOutcome.PushedCommitSha.Should().Be(RemoteMainTip(brain));
     }
 
     // ── 2: another run pushed meanwhile ─────────────────────────────────────────────
@@ -154,9 +138,10 @@ public sealed class RealWorkerBrainConsolidationTests : HeadlessE2ETestBase
         // The merge resets to the remote and recommits the review with the review commit message on top of the other run.
         messages[0].Should().Be(BrainLayout.ReviewCommitMessage(workItemId.ToString()));
 
-        // TODO [WARNING] Scenario 2 omits PushAttempts == 2, so nothing here names the non-fast-forward retry: a
-        // regression that drops the retry but still lands both sets of changes would not be caught by name. A review run's
-        // outcome carries no push attempts (observed 0, expected 2); restore the assertion if the product exposes them.
+        // The first push is rejected as a non-fast-forward, so the review lands on the second attempt.
+        var run = await WaitForHistoryAsync(r => r.IssueIdentifier == ScopeKey);
+        run.BrainConsolidationOutcome.Should().NotBeNull();
+        run.BrainConsolidationOutcome!.PushAttempts.Should().Be(2);
     }
 
     // ── 3: a read-only brain is refused ─────────────────────────────────────────────
@@ -198,6 +183,12 @@ public sealed class RealWorkerBrainConsolidationTests : HeadlessE2ETestBase
         ["general/SKILL.md"] = SeedSkill,
         [OldInbox] = $"{BrainLayout.InboxMarker}\nold lesson\n"
     });
+
+    private static string RemoteMainTip(BrainRepoFixture brain)
+    {
+        using var repo = new Repository(brain.RemotePath);
+        return repo.Branches["main"].Tip.Sha;
+    }
 
     /// <summary>
     /// Saves the brain's repository config (its role must be Brain: the worker looks it up by role) and a template that
