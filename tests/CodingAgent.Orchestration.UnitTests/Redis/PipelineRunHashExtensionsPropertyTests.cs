@@ -639,19 +639,6 @@ public class PipelineRunHashExtensionsPropertyTests
         restored.ReviewPrAuthor.Should().Be("alice");
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ToHashEntries_FromHash_PreservesIsEpicCheck(bool isEpicCheck)
-    {
-        var run = MakeMinimalRun();
-        run.IsEpicCheck = isEpicCheck;
-
-        var restored = PipelineRunHashExtensions.FromHash(run.ToHashEntries())!;
-
-        restored.IsEpicCheck.Should().Be(isEpicCheck);
-    }
-
     // ── Guard: every writable PipelineRun property must be stored or explicitly excluded ──
 
     // Not in the hash on purpose. Add a property here only with a reason.

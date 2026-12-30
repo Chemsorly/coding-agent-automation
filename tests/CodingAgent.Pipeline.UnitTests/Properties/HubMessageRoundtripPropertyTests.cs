@@ -503,19 +503,6 @@ public class HubMessageRoundtripPropertyTests
         AssertSameEpicScope(deserialized.EpicScope, original.EpicScope!);
     }
 
-    /// <summary>JobAssignmentMessage IsEpicCheck roundtrip — verifies Key(52) survives serialization.</summary>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void JobAssignmentMessage_IsEpicCheck_SurvivesRoundTrip(bool isEpicCheck)
-    {
-        var original = AssignmentWithEpicScope() with { IsEpicCheck = isEpicCheck };
-
-        var deserialized = RoundTrip(original);
-
-        deserialized.IsEpicCheck.Should().Be(isEpicCheck);
-    }
-
     private static JobAssignmentMessage AssignmentWithEpicScope() => new()
     {
         JobId = "job-epic-test",

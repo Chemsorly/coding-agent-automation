@@ -19,15 +19,7 @@ public enum TriageVerdict
 
     /// <summary>An existing issue or triage already covers the problem.</summary>
     [JsonStringEnumMemberName("duplicate")]
-    Duplicate,
-
-    /// <summary>An epic check found goals of the epic that the code does not, or only partly, meet.</summary>
-    [JsonStringEnumMemberName("gaps_found")]
-    GapsFound,
-
-    /// <summary>An epic check found every goal of the epic met.</summary>
-    [JsonStringEnumMemberName("goals_met")]
-    GoalsMet
+    Duplicate
 }
 
 /// <summary>How sure the agent is of its root cause.</summary>
@@ -88,19 +80,6 @@ public enum TriageChainKind
     RootCause
 }
 
-/// <summary>How far the code meets one goal of an epic.</summary>
-public enum EpicGoalState
-{
-    [JsonStringEnumMemberName("met")]
-    Met,
-
-    [JsonStringEnumMemberName("partly")]
-    Partly,
-
-    [JsonStringEnumMemberName("missing")]
-    Missing
-}
-
 /// <summary>
 /// What one triage attempt produced. The agent writes it to
 /// <see cref="AgentWorkspacePaths.TriageResultFilePath"/>; the pipeline renders the tracker comment and the
@@ -136,9 +115,6 @@ public sealed record TriageResult
 
     /// <summary>For <see cref="TriageVerdict.Inconclusive"/>: what the agent needs from a person.</summary>
     public IReadOnlyList<TriageQuestion> Questions { get; init; } = [];
-
-    /// <summary>For an epic check: every goal the epic states, and whether the code meets it.</summary>
-    public IReadOnlyList<EpicGoal> Goals { get; init; } = [];
 
     public IReadOnlyList<TriageDraft> Drafts { get; init; } = [];
 }
@@ -223,16 +199,4 @@ public sealed record TriageDraft
 
     /// <summary>Set by the validator when it changed the draft (for example an unknown repository).</summary>
     public string? Warning { get; init; }
-}
-
-/// <summary>One goal of an epic, as an epic check judged it.</summary>
-public sealed record EpicGoal
-{
-    public required string Text { get; init; }
-    public EpicGoalState State { get; init; } = EpicGoalState.Missing;
-
-    /// <summary>What meets the goal, or what is missing.</summary>
-    public string? Explanation { get; init; }
-
-    public IReadOnlyList<string> EvidenceIds { get; init; } = [];
 }

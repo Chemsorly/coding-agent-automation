@@ -122,7 +122,6 @@ public static class PipelineRunFactory
 
         run.ProjectId = request.ProjectId?.ToString();
         run.ProjectName = request.ProjectName;
-        run.IsEpicCheck = request.IsEpicCheck;
         ApplyRoute(run, request.Route);
 
         return run;

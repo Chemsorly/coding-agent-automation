@@ -185,9 +185,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     private async Task RestoreQueueLabelAsync(PipelineRun? run, RequeueTarget target, CancellationToken ct)
     {
         const string caller = "RunLifecycleManager.RequeueRunAsync";
-        // A run rebuilt from its work item after a state loss does not carry the epic check flag, so the target's flag
-        // (from the stored request) counts too.
-        if (QueueLabels.For(run?.RunType ?? target.RunType, run?.IsEpicCheck == true || target.IsEpicCheck) is not { } queueLabel)
+        if (QueueLabels.For(run?.RunType ?? target.RunType) is not { } queueLabel)
             return;
         if (run is not null)
         {
