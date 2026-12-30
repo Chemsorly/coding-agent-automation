@@ -195,7 +195,9 @@ public class TemplateBrowseServiceTests
             .ReturnsAsync(new PagedResult<PullRequestSummary>
             {
                 Items = [new PullRequestSummary { Identifier = "5", Number = 5, Title = "PR 5", BranchName = "feat/x", TargetBranch = "main", Url = "http://x", Description = "", Labels = [], IsDraft = false }],
-                Page = 1, PageSize = 15, HasMore = false,
+                Page = 1,
+                PageSize = 15,
+                HasMore = false,
             });
         _factory.Setup(f => f.CreateRepositoryProvider(Repository)).Returns(repository.Object);
 
