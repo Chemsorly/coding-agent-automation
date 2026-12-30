@@ -2,6 +2,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Api.IntegrationTests.AgentRouting;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Pipeline;
@@ -44,9 +45,23 @@ public sealed class ProviderFailureHandlerTests
             .ReturnsAsync([AgentRoutingTestData.Profile()]);
     }
 
-    private ProviderFailureHandler Handler(Serilog.ILogger? logger = null) =>
-        new(_db, _transitions, _pauses, _lifecycle.Object, new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>(), Connections.JobConnectionCheckTests.AllowsAll(), Connections.JobConnectionCheckTests.FreeLock()),
+    private ProviderFailureHandler Handler(
+        Serilog.ILogger? logger = null, CredentialPauseStore? pauses = null, ConnectionLock? storeLock = null) =>
+        new(_db, _transitions, pauses ?? _pauses, _lifecycle.Object,
+            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>(), Connections.JobConnectionCheckTests.AllowsAll(),
+                storeLock ?? Connections.JobConnectionCheckTests.FreeLock()),
             _profiles.Object, _time, logger ?? Serilog.Core.Logger.None);
+
+    /// <summary>A lock provider that answers every acquire with <paramref name="acquire"/>.</summary>
+    private static Mock<IDistributedLockProvider> Locks(Func<string, CancellationToken, Task<IAsyncDisposable>> acquire)
+    {
+        var locks = new Mock<IDistributedLockProvider>();
+        locks.Setup(l => l.AcquireAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(acquire);
+        return locks;
+    }
+
+    private CredentialPauseStore PauseStore(Mock<IDistributedLockProvider> locks) =>
+        new(_db, locks.Object, _time, Serilog.Core.Logger.None);
 
     private WorkItemStatusTransitionService StatusService(IProviderFailureHandler? handler) =>
         new(_transitions, _lifecycle.Object, NullLogger<WorkItemStatusTransitionService>.Instance, _db, handler);
@@ -187,17 +202,26 @@ public sealed class ProviderFailureHandlerTests
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Fact]
-    public async Task WhenEndingTheRunFails_TheWorkIsStillQueuedAgain()
+    // #5168: a dependency's own timeout can surface as a cancellation. After the swap it is a failure like any other.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenEndingTheRunFails_TheWorkIsStillQueuedAgain(bool asCancellation)
     {
         var item = await SeedRunningAsync();
+        Exception failure = asCancellation
+            ? new TaskCanceledException("label service timed out")
+            : new InvalidOperationException("label service down");
         _lifecycle.Setup(l => l.RequeueRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<RequeueTarget>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("label service down"));
+            .ThrowsAsync(failure);
+        var events = new List<LogEvent>();
 
-        var handled = await Handler().HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+        var handled = await Handler(AgentRoutingTestSupport.Logger(events)).HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
 
         handled.Should().BeTrue();
         (await AllAsync()).Should().ContainSingle(w => w.Id != item.Id && w.Status == WorkItemStatus.Pending);
+        events.Should().Contain(e => e.Level == LogEventLevel.Error
+            && e.RenderMessage().Contains("Ending the run of work item", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -524,8 +548,10 @@ public sealed class ProviderFailureHandlerTests
         secondRequeued.HoldText.Should().Contain("; fallback Kiro paused");
     }
 
-    [Fact]
-    public async Task Requeue_WhenThePausesCannotBeRead_IsStillQueued_WithTheFailuresOwnPause_Spec061S10()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Requeue_WhenThePausesCannotBeRead_IsStillQueued_WithTheFailuresOwnPause_Spec061S10(bool asCancellation)
     {
         await using (var db = _db.CreateDbContext())
         {
@@ -538,14 +564,12 @@ public sealed class ProviderFailureHandlerTests
             });
             await db.SaveChangesAsync();
         }
-        var lockFails = new Mock<CodingAgent.Infrastructure.Locking.IDistributedLockProvider>();
-        lockFails.Setup(l => l.AcquireAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("advisory lock timed out"));
-        var failingPauses = new CredentialPauseStore(_db, lockFails.Object, _time, Serilog.Core.Logger.None);
+        Exception failure = asCancellation
+            ? new TaskCanceledException("advisory lock timed out")
+            : new TimeoutException("advisory lock timed out");
+        var lockFails = Locks((_, _) => Task.FromException<IAsyncDisposable>(failure));
         var events = new List<LogEvent>();
-        var handler = new ProviderFailureHandler(_db, _transitions, failingPauses, _lifecycle.Object,
-            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>(), Connections.JobConnectionCheckTests.AllowsAll(), Connections.JobConnectionCheckTests.FreeLock()), _profiles.Object, _time,
-            AgentRoutingTestSupport.Logger(events));
+        var handler = Handler(AgentRoutingTestSupport.Logger(events), PauseStore(lockFails));
         var item = await SeedRunningAsync();
 
         var handled = await handler.HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
@@ -556,8 +580,113 @@ public sealed class ProviderFailureHandlerTests
         requeued.HoldText.Should().StartWith("Kiro paused — quota used up");
         _lifecycle.Verify(l => l.RequeueRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<RequeueTarget>(),
             It.IsAny<CancellationToken>()), Times.Once);
+        events.Should().Contain(e => e.Level == LogEventLevel.Error
+            && e.RenderMessage().Contains("Pausing credential", StringComparison.Ordinal));
         events.Should().Contain(e => e.Level == LogEventLevel.Warning
             && e.RenderMessage().Contains("Active credential pauses cannot be read", StringComparison.Ordinal));
         lockFails.Verify(l => l.AcquireAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    // ── #5168: the caller's token ends at the swap ───────────────────────────────
+
+    // The agent aborts an attempt and its retry loses the swap, so nothing after the swap may see the caller's token.
+    [Fact]
+    public async Task WhenTheCallerCancelsAfterTheItemFailed_TheWorkIsStillQueuedAgain_AndTheRunEnded()
+    {
+        var item = await SeedRunningAsync();
+        using var caller = new CancellationTokenSource();
+        var gate = new AgentRoutingTestSupport.SemaphoreLockProvider();
+        // The pause's lock is the first thing taken after the item became Failed.
+        var pauses = PauseStore(Locks(async (name, token) =>
+        {
+            await caller.CancelAsync();
+            return await gate.AcquireAsync(name, token);
+        }));
+
+        var handled = await Handler(pauses: pauses).HandleAsync(item.Id, Job, Quota(), caller.Token);
+
+        handled.Should().BeTrue();
+        caller.IsCancellationRequested.Should().BeTrue();
+        var items = await AllAsync();
+        items.Should().HaveCount(2);
+        items.Single(w => w.Id == item.Id).Status.Should().Be(WorkItemStatus.Failed);
+        var requeued = items.Single(w => w.Id != item.Id);
+        requeued.Status.Should().Be(WorkItemStatus.Pending);
+        requeued.RetryCount.Should().Be(2);
+        requeued.PriorityWeight.Should().Be(7);
+        requeued.OriginalEnqueuedAt.Should().Be(Enqueued);
+        (await _pauses.LoadAsync(AgentCredentials.Kiro, CancellationToken.None)).Should().NotBeNull();
+        _lifecycle.Verify(l => l.RequeueRunAsync(new RunId(item.Id.ToString()), It.IsAny<string>(), It.IsAny<RequeueTarget>(),
+            It.Is<CancellationToken>(t => !t.CanBeCanceled)), Times.Once);
+    }
+
+    [Fact]
+    public async Task WhenCreatingTheNewItemFailsOnce_TheRetryQueuesItOnce_EvenForACallerThatLeft()
+    {
+        var item = await SeedRunningAsync();
+        using var caller = new CancellationTokenSource();
+        var attempts = 0;
+        var storeLock = new ConnectionLock(Locks(async (_, _) =>
+        {
+            if (++attempts > 1)
+                return Mock.Of<IAsyncDisposable>();
+            await caller.CancelAsync();
+            throw new TimeoutException("the connection lock timed out");
+        }).Object, TimeProvider.System);
+        var events = new List<LogEvent>();
+
+        var handled = await Handler(AgentRoutingTestSupport.Logger(events), storeLock: storeLock)
+            .HandleAsync(item.Id, Job, Quota(), caller.Token);
+
+        handled.Should().BeTrue();
+        attempts.Should().Be(2);
+        (await AllAsync()).Should().ContainSingle(w => w.Id != item.Id && w.Status == WorkItemStatus.Pending);
+        events.Should().ContainSingle(e => e.Level == LogEventLevel.Warning
+            && e.RenderMessage().Contains("(attempt 1 of 3)", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, 1, LogEventLevel.Warning, "(attempt 1 of 3)")]
+    [InlineData(3, 0, LogEventLevel.Error, "could not be queued again")]
+    public async Task WhenCreatingTheNewItemIsCancelledByADependency_ItIsRetried_AndGivingUpEndsTheRun(
+        int failures, int queued, LogEventLevel level, string logged)
+    {
+        var item = await SeedRunningAsync();
+        var attempts = 0;
+        var storeLock = new ConnectionLock(Locks((_, _) => ++attempts > failures
+            ? Task.FromResult(Mock.Of<IAsyncDisposable>())
+            : Task.FromException<IAsyncDisposable>(new TaskCanceledException("the connection check timed out"))).Object,
+            TimeProvider.System);
+        var events = new List<LogEvent>();
+
+        var handled = await Handler(AgentRoutingTestSupport.Logger(events), storeLock: storeLock)
+            .HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+
+        handled.Should().BeTrue();
+        attempts.Should().Be(Math.Min(failures + 1, 3));
+        (await AllAsync()).Count(w => w.Id != item.Id).Should().Be(queued);
+        events.Should().Contain(e => e.Level == level && e.RenderMessage().Contains(logged, StringComparison.Ordinal));
+        _lifecycle.Verify(l => l.RequeueRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<RequeueTarget>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // The other side of the boundary: a caller that leaves before the swap changes nothing.
+    [Fact]
+    public async Task WhenTheCallerCancelsBeforeTheSwap_NothingChanges()
+    {
+        var item = await SeedOpencodeRunningAsync();
+        using var caller = new CancellationTokenSource();
+        // The profiles are read before the swap, for the credential of the failed call.
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => caller.Cancel())
+            .ReturnsAsync([AgentRoutingTestData.Profile("profile-oc", "opencode")]);
+
+        var act = () => Handler().HandleAsync(
+            item.Id, Job, Quota() with { Model = "inferx/deepseek-v4.1" }, caller.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        (await AllAsync()).Should().ContainSingle().Which.Status.Should().Be(WorkItemStatus.Running);
+        (await _pauses.LoadAllAsync(CancellationToken.None)).Should().BeEmpty();
+        _lifecycle.VerifyNoOtherCalls();
     }
 }

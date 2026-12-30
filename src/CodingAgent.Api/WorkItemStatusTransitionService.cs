@@ -88,7 +88,8 @@ public sealed partial class WorkItemStatusTransitionService
     /// <param name="request">The incoming status request from the agent.</param>
     /// <param name="ct">Request-scoped cancellation token. It applies until the status is saved: the run's cleanup and
     /// the telemetry after that get <see cref="CancellationToken.None"/>, so they finish when the caller disconnects.
-    /// A provider failure report gets this token throughout.</param>
+    /// For a provider failure report it applies until the handler has ended the item
+    /// (<see cref="IProviderFailureHandler.HandleAsync"/>).</param>
     /// <param name="awaitTelemetry">
     /// When <c>true</c>, the telemetry task is awaited before returning. Used by integration
     /// tests that assert metric side-effects synchronously. Production callers never pass this.

@@ -964,6 +964,7 @@
             // Seed CompletedAtOffset so the model shows the real duration
             // instead of continuing to use DateTimeOffset.UtcNow after the run finishes.
             _model.CompletedAtOffset = _run.CompletedAtOffset;
+            ReplacePhaseBreakdown(_model, _run);
         }
 
         await LoadDiagnosisAsync();
@@ -1142,8 +1143,19 @@
         model.ConsolidationTemplateName = summary.ConsolidationTemplateName;
         model.RefactoringScanOutcome = summary.RefactoringScanOutcome;
         model.BrainConsolidationOutcome = summary.BrainConsolidationOutcome;
+        ReplacePhaseBreakdown(model, summary);
 
         return model;
+    }
+
+    // The sidebar tells a skipped RCA review from the phases of the run. Only the summary has them, and it is null
+    // for a run without phase data: a RunStateSnapshot carries none.
+    private static void ReplacePhaseBreakdown(RunSidebarModel model, PipelineRunSummary summary)
+    {
+        model.PhaseBreakdown.Clear();
+        if (summary.PhaseBreakdown is not { } phases) return;
+        foreach (var (phase, usage) in phases)
+            model.PhaseBreakdown[phase] = usage;
     }
 
     // Applies a live RunStateSnapshot to the sidebar view model (both on construct and on update).
