@@ -195,7 +195,9 @@ public class TemplateBrowseServiceTests
             .ReturnsAsync(new PagedResult<PullRequestSummary>
             {
                 Items = [new PullRequestSummary { Identifier = "5", Number = 5, Title = "PR 5", BranchName = "feat/x", TargetBranch = "main", Url = "http://x", Description = "", Labels = [], IsDraft = false }],
-                Page = 1, PageSize = 15, HasMore = false,
+                Page = 1,
+                PageSize = 15,
+                HasMore = false,
             });
         _factory.Setup(f => f.CreateRepositoryProvider(Repository)).Returns(repository.Object);
 
@@ -262,6 +264,17 @@ public class TemplateBrowseServiceTests
         labels.Should().Equal("backend");
         TemplateBrowseService.EpicTrackerOf(Browse(project)).Should().Be("epic-ip");
         TemplateBrowseService.EpicTrackerOf(Browse(new PipelineProject { Id = "p-2", Name = "Q" })).Should().Be("ip-1");
+    }
+
+    [Fact]
+    public async Task ListEpicLabels_LeavesOutTheStateLabelOfEpics()
+    {
+        _issues.Setup(p => p.ListRepositoryLabelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["agent:state:epic", "Agent:State:Epic", "agent:state:in-progress", "backend"]);
+
+        var labels = await Service().ListEpicLabelsAsync(Browse(), CancellationToken.None);
+
+        labels.Should().Equal("agent:state:in-progress", "backend");
     }
 
     [Fact]

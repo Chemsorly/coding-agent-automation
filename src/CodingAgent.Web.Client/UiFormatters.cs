@@ -105,7 +105,7 @@ public static class UiFormatters
         AgentLabels.NeedsRefinement => "label-agent-refinement",
         AgentLabels.Epic => "label-agent-epic",
         AgentLabels.EpicApproved => "label-agent-epic-approved",
-        AgentLabels.EpicCheck => "label-agent-epic-check",
+        AgentLabels.EpicInProgress => "label-agent-state-epic",
         AgentLabels.Triage => "label-agent-triage",
         AgentLabels.Review => "label-agent-review",
         AgentLabels.Rework => "label-agent-next",
