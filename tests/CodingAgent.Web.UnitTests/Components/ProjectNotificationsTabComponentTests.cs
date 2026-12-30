@@ -254,9 +254,16 @@ public class ProjectNotificationsTabComponentTests : BunitContext
         cut.WaitForAssertion(() =>
             _mockStore.Verify(s => s.GetProjectByIdAsync(ProjectId, It.IsAny<CancellationToken>()), Times.Exactly(2)));
 
+        // Secrets builds on the project the page holds. It is saved first: a Settings save puts the draft's notifications
+        // into that project.
+        cut.FindAll(".tab-btn").First(b => b.TextContent.Trim() == "Secrets").Click();
+        cut.FindAll("button.btn-save").Single(b => b.TextContent.Trim() == "Save Secrets").Click();
+        cut.WaitForAssertion(() => Assert.Equal(2, saves.Count));
+        Assert.Equal(savedId, Assert.Single(saves[^1].Notifications!.Destinations).Id);
+
         cut.FindAll(".tab-btn").First(b => b.TextContent.Trim() == "Settings").Click();
         cut.FindAll("button.btn-save").Single(b => b.TextContent.Trim() == "Save Settings").Click();
-        cut.WaitForAssertion(() => Assert.Equal(2, saves.Count));
+        cut.WaitForAssertion(() => Assert.Equal(3, saves.Count));
 
         var savedDestination = Assert.Single(saves[^1].Notifications!.Destinations);
         Assert.Equal(savedId, savedDestination.Id);

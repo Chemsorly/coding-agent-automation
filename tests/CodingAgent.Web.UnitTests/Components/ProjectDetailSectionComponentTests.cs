@@ -241,7 +241,7 @@ public class ProjectDetailSectionComponentTests : BunitContext
     [Fact]
     public async Task ProjectAdmin_SaveSecrets_KeepsOperatorOnlyFieldsFromStoredProject()
     {
-        // Req 6: preservation block in SaveSecretsAsync must use the reload's values.
+        // Req 6: the secrets save must use the reload's operator-only values.
         var initialLoad = new PipelineProject
         {
             Id = "p1",
@@ -288,7 +288,7 @@ public class ProjectDetailSectionComponentTests : BunitContext
     [Fact]
     public async Task ProjectAdmin_SaveSettings_KeepsOperatorOnlyFieldsFromStoredProject()
     {
-        // Req 6: preservation block in SaveSettingsAsync must use the reload's values.
+        // Req 6: the settings save must use the reload's operator-only values.
         var initialLoad = new PipelineProject
         {
             Id = "p1",
@@ -337,7 +337,7 @@ public class ProjectDetailSectionComponentTests : BunitContext
     [Fact]
     public async Task ProjectAdmin_SaveMcpServers_KeepsOperatorOnlyFieldsFromStoredProject()
     {
-        // Req 6: preservation block in SaveMcpServersAsync must use the reload's values.
+        // Req 6: the MCP servers save must use the reload's operator-only values.
         var initialLoad = new PipelineProject
         {
             Id = "p1",
@@ -384,7 +384,7 @@ public class ProjectDetailSectionComponentTests : BunitContext
     [Fact]
     public async Task ProjectAdmin_SaveProjectReview_KeepsOperatorOnlyFieldsFromStoredProject()
     {
-        // Req 6: preservation block in SaveProjectReviewAsync must use the reload's values.
+        // Req 6: the project review save must use the reload's operator-only values.
         // Project Review tab only shows for non-default projects.
         var initialLoad = new PipelineProject
         {

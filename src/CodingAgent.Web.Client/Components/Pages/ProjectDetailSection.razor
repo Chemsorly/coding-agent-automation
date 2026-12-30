@@ -129,6 +129,9 @@
     private string _description = "";
     private bool _enabled = true;
     private string? _epicIssueProviderId;
+    // The tracker the server stores. A project admin changes it on its own route, so it can be newer than _project's
+    // when the project save after it failed.
+    private string? _storedEpicTracker;
 
     // Steering
     private string? _steeringContent;
@@ -263,6 +266,7 @@
         _description = _project.Description ?? "";
         _enabled = _project.Enabled;
         _epicIssueProviderId = _project.EpicIssueProviderId;
+        _storedEpicTracker = _project.EpicIssueProviderId;
 
         // Populate secrets
         _secrets = _project.Secrets?.Select(kv => new SecretRowsEditor.SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
@@ -382,14 +386,14 @@
 
     // A project admin gets only what the project owns, and of any other tracker its name.
     private bool StoredEpicTrackerIsGlobal =>
-        !string.IsNullOrEmpty(_project.EpicIssueProviderId) && OwnedConnections().All(c => c.Id != _project.EpicIssueProviderId);
+        !string.IsNullOrEmpty(_storedEpicTracker) && OwnedConnections().All(c => c.Id != _storedEpicTracker);
 
     /// <summary>The trackers the project owns, for the global admin also the global ones, and the stored one whatever it is.</summary>
     private List<ConnectionOption> EpicTrackerOptions()
     {
         var known = Access.IsAdmin ? _issueProviders : OwnedConnections().Where(c => c.Kind == ProviderKind.Issue);
         var options = known.Where(c => c.OwnerProjectId is null || ConnectionUseRules.IsOwnedBy(c, ProjectId)).Select(ConnectionOption.Of).ToList();
-        if (_project.EpicIssueProviderId is { Length: > 0 } stored && options.TrueForAll(o => o.Id != stored))
+        if (_storedEpicTracker is { Length: > 0 } stored && options.TrueForAll(o => o.Id != stored))
         {
             var name = _issueProviders.FirstOrDefault(c => c.Id == stored)?.DisplayName ?? _connections?.EpicTrackerName ?? stored;
             options.Add(new ConnectionOption(stored, name, false));
@@ -576,53 +580,49 @@
         await OnShowStatus.InvokeAsync((done, false));
     }
 
-    private async Task SaveOverviewAsync()
+    /// <summary>
+    /// The flow behind every save button. <c>_project</c> takes the new values only after the API accepted them: the other
+    /// tabs build their save from it, so a refused edit must not stay there.
+    /// </summary>
+    /// <param name="action">The name of the save in the permission check.</param>
+    /// <param name="build">Returns the project to store; runs after the permission check.</param>
+    /// <param name="done">The message after the project was stored.</param>
+    /// <param name="afterSave">Runs after <c>_project</c> took the stored project.</param>
+    private async Task SaveAsync(
+        string action, Func<Task<PipelineProject>> build, string done, Func<PipelineProject, Task>? afterSave = null)
     {
+        var projectId = ProjectId;
         try
         {
-            await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveOverview");
+            await Guard.DemandAsync(AccessRole.Admin, projectId, action);
 
-            var toSave = _project with
-            {
-                Name = _name,
-                Description = string.IsNullOrWhiteSpace(_description) ? null : _description,
-            };
+            var toSave = await build();
 
             // Preserve operator-only fields when the caller is a project admin (not a global admin).
             if (!Access.IsAdmin)
             {
-                // The project save keeps the stored epic tracker, so a project admin changes it on its own route. First,
-                // because it can be refused, and then nothing of the page is stored.
-                if (!string.Equals(_epicIssueProviderId ?? "", _project.EpicIssueProviderId ?? "", StringComparison.Ordinal))
-                    await Connections.SetEpicTrackerAsync(ProjectId, string.IsNullOrEmpty(_epicIssueProviderId) ? null : _epicIssueProviderId);
-
-                var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
-                if (stored is null)
+                var preserved = await ApplyProjectAdminPreservationAsync(toSave);
+                if (preserved is null)
                 {
                     await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
                     return;
                 }
 
-                toSave = toSave with
-                {
-                    Enabled = stored.Enabled,
-                    EpicIssueProviderId = stored.EpicIssueProviderId,
-                    BrainReadOnly = stored.BrainReadOnly,
-                    BrainConsolidationReviewEnabled = stored.BrainConsolidationReviewEnabled,
-                };
-            }
-            else
-            {
-                toSave = toSave with
-                {
-                    Enabled = _enabled,
-                    EpicIssueProviderId = string.IsNullOrEmpty(_epicIssueProviderId) ? null : _epicIssueProviderId,
-                };
+                toSave = preserved;
             }
 
-            _project = toSave;
-            await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await ShowSavedAsync("Project overview saved.");
+            await ConfigClient.SaveProjectAsync(toSave, CancellationToken.None);
+
+            // Another project may have been opened during the save; its own load fills the page.
+            if (projectId == ProjectId)
+            {
+                _project = toSave;
+                _storedEpicTracker = toSave.EpicIssueProviderId;
+                if (afterSave is not null)
+                    await afterSave(toSave);
+            }
+
+            await ShowSavedAsync(done);
         }
         catch (AccessDeniedException)
         {
@@ -632,160 +632,91 @@
         {
             await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
         }
+    }
+
+    private Task SaveOverviewAsync() => SaveAsync("SaveOverview", BuildOverviewAsync, "Project overview saved.");
+
+    private async Task<PipelineProject> BuildOverviewAsync()
+    {
+        // Built before any await: another project may be opened while the tracker is stored.
+        var toSave = _project with
+        {
+            Name = _name,
+            Description = string.IsNullOrWhiteSpace(_description) ? null : _description,
+        };
+        var tracker = string.IsNullOrEmpty(_epicIssueProviderId) ? null : _epicIssueProviderId;
+
+        if (Access.IsAdmin)
+            return toSave with { Enabled = _enabled, EpicIssueProviderId = tracker };
+
+        // The project save keeps the stored epic tracker, so a project admin changes it on its own route. First,
+        // because it can be refused, and then nothing of the page is stored.
+        if (!string.Equals(tracker ?? "", _storedEpicTracker ?? "", StringComparison.Ordinal))
+        {
+            var projectId = ProjectId;
+            await Connections.SetEpicTrackerAsync(projectId, tracker);
+            // Stored now, even if the project save fails.
+            if (projectId == ProjectId)
+                _storedEpicTracker = tracker;
+        }
+
+        return toSave;
     }
 
     private async Task SaveSecretsAsync()
     {
         if (!ValidateSecrets()) return;
 
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveSecrets");
-
-            var toSave = _project with { Secrets = BuildSecretsDictionary() };
-
-            // Preserve operator-only fields when the caller is a project admin (not a global admin).
-            if (!Access.IsAdmin)
-            {
-                var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
-                if (stored is null)
-                {
-                    await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
-                    return;
-                }
-
-                toSave = toSave with
-                {
-                    Enabled = stored.Enabled,
-                    EpicIssueProviderId = stored.EpicIssueProviderId,
-                    BrainReadOnly = stored.BrainReadOnly,
-                    BrainConsolidationReviewEnabled = stored.BrainConsolidationReviewEnabled,
-                };
-            }
-
-            _project = toSave;
-            await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await ShowSavedAsync("Project secrets saved.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
-        }
+        await SaveAsync("SaveSecrets", () => Task.FromResult(_project with { Secrets = BuildSecretsDictionary() }), "Project secrets saved.");
     }
 
-    private async Task SaveProjectReviewAsync()
+    private Task SaveProjectReviewAsync() => SaveAsync(
+        "SaveProjectReview", () => Task.FromResult(BuildProjectReview()), "Project review saved.", saved =>
+        {
+            _draft = _draft with { ProjectReviewEnabled = saved.ProjectReviewEnabled, ProjectReviewers = saved.ProjectReviewers };
+            return Task.CompletedTask;
+        });
+
+    private PipelineProject BuildProjectReview()
     {
-        try
+        // The default instructions are stored as empty, so a project follows later changes to them
+        var prompt = IsDefaultReviewPrompt ? "" : _projectReviewPrompt.Trim();
+        var name = _project.ProjectReviewers.FirstOrDefault()?.Name is { } existing && !string.IsNullOrWhiteSpace(existing)
+            ? existing
+            : PipelineConfigurationDefaults.DefaultProjectReviewerName;
+        return _project with
         {
-            await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveProjectReview");
-
-            // The default instructions are stored as empty, so a project follows later changes to them
-            var prompt = IsDefaultReviewPrompt ? "" : _projectReviewPrompt.Trim();
-            var name = _project.ProjectReviewers.FirstOrDefault()?.Name is { } existing && !string.IsNullOrWhiteSpace(existing)
-                ? existing
-                : PipelineConfigurationDefaults.DefaultProjectReviewerName;
-            var updated = _project with
-            {
-                ProjectReviewEnabled = _projectReviewEnabled,
-                ProjectReviewers = [new ReviewAgent { Name = name, Prompt = prompt }, .. _project.ProjectReviewers.Skip(1)]
-            };
-
-            // Preserve operator-only fields when the caller is a project admin (not a global admin).
-            if (!Access.IsAdmin)
-            {
-                var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
-                if (stored is null)
-                {
-                    await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
-                    return;
-                }
-
-                updated = updated with
-                {
-                    Enabled = stored.Enabled,
-                    EpicIssueProviderId = stored.EpicIssueProviderId,
-                    BrainReadOnly = stored.BrainReadOnly,
-                    BrainConsolidationReviewEnabled = stored.BrainConsolidationReviewEnabled,
-                };
-            }
-
-            await ConfigClient.SaveProjectAsync(updated, CancellationToken.None);
-            _project = updated;
-            _draft = _draft with { ProjectReviewEnabled = updated.ProjectReviewEnabled, ProjectReviewers = updated.ProjectReviewers };
-            await ShowSavedAsync("Project review saved.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
-        }
+            ProjectReviewEnabled = _projectReviewEnabled,
+            ProjectReviewers = [new ReviewAgent { Name = name, Prompt = prompt }, .. _project.ProjectReviewers.Skip(1)]
+        };
     }
 
     private async Task SaveSettingsAsync()
     {
-        try
+        if (!ValidateSecrets()) return;
+
+        await SaveAsync("SaveSettings", () => Task.FromResult(BuildSettings()), "Project settings saved.", saved =>
         {
-            if (!ValidateSecrets())
-                return;
-
-            await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveSettings");
-
-            // The draft holds the overrides; everything the other tabs own comes from the project as last saved.
-            var updated = _draft with
-            {
-                Name = _project.Name,
-                Description = _project.Description,
-                Enabled = _project.Enabled,
-                EpicIssueProviderId = _project.EpicIssueProviderId,
-                Secrets = _project.Secrets,
-                McpServers = _project.McpServers,
-                ProjectReviewEnabled = _project.ProjectReviewEnabled,
-                ProjectReviewers = _project.ProjectReviewers,
-                TemplateIds = _project.TemplateIds,
-                BlacklistedPaths = _draft.BlacklistedPaths is { Count: > 0 } paths ? paths : null,
-                SteeringContent = string.IsNullOrWhiteSpace(_steeringContent) ? null : _steeringContent.Trim()
-            };
-
-            // Preserve operator-only fields when the caller is a project admin (not a global admin).
-            if (!Access.IsAdmin)
-            {
-                var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
-                if (stored is null)
-                {
-                    await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
-                    return;
-                }
-
-                updated = updated with
-                {
-                    Enabled = stored.Enabled,
-                    EpicIssueProviderId = stored.EpicIssueProviderId,
-                    BrainReadOnly = stored.BrainReadOnly,
-                    BrainConsolidationReviewEnabled = stored.BrainConsolidationReviewEnabled,
-                };
-            }
-
-            await ConfigClient.SaveProjectAsync(updated, CancellationToken.None);
-            _project = updated;
-            _draft = updated;
-            await ShowSavedAsync("Project settings saved.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
-        }
+            _draft = saved;
+            return Task.CompletedTask;
+        });
     }
+
+    // The draft holds the overrides; everything the other tabs own comes from the project as last saved.
+    private PipelineProject BuildSettings() => _draft with
+    {
+        Name = _project.Name,
+        Description = _project.Description,
+        Enabled = _project.Enabled,
+        EpicIssueProviderId = _project.EpicIssueProviderId,
+        Secrets = _project.Secrets,
+        McpServers = _project.McpServers,
+        ProjectReviewEnabled = _project.ProjectReviewEnabled,
+        ProjectReviewers = _project.ProjectReviewers,
+        TemplateIds = _project.TemplateIds,
+        BlacklistedPaths = _draft.BlacklistedPaths is { Count: > 0 } paths ? paths : null,
+        SteeringContent = string.IsNullOrWhiteSpace(_steeringContent) ? null : _steeringContent.Trim()
+    };
 
     // --- Secrets management ---
 
@@ -982,77 +913,27 @@
         _editingMcpIndex = -1;
     }
 
-    private async Task SaveMcpServersAsync()
+    private Task SaveMcpServersAsync() => SaveAsync("SaveMcpServers", () =>
     {
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveMcpServers");
-
-            var servers = _mcpServers.ToList();
-
-            var toSave = _project with { McpServers = servers.Count > 0 ? servers : null };
-
-            // Preserve operator-only fields when the caller is a project admin (not a global admin).
-            if (!Access.IsAdmin)
-            {
-                var preserved = await ApplyProjectAdminPreservationAsync(toSave);
-                if (preserved is null)
-                {
-                    await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
-                    return;
-                }
-
-                toSave = preserved;
-            }
-
-            _project = toSave;
-            await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await ShowSavedAsync("Project MCP servers saved.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
-        }
-    }
+        // A copy: the tab changes its list in place, and an unsaved change must not reach _project.
+        var servers = _mcpServers.ToList();
+        return Task.FromResult(_project with { McpServers = servers.Count > 0 ? servers : null });
+    }, "Project MCP servers saved.");
 
     private async Task SaveNotificationsAsync(ProjectNotifications notifications)
     {
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveNotifications");
-
-            var toSave = _project with { Notifications = notifications };
-
-            // Preserve operator-only fields when the caller is a project admin (not a global admin).
-            if (!Access.IsAdmin)
+        var projectId = ProjectId;
+        await SaveAsync(
+            "SaveNotifications", () => Task.FromResult(_project with { Notifications = notifications }), "Project notifications saved.",
+            async saved =>
             {
-                var preserved = await ApplyProjectAdminPreservationAsync(toSave);
-                if (preserved is null)
-                {
-                    await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
-                    return;
-                }
-
-                toSave = preserved;
-            }
-
-            await ConfigClient.SaveProjectAsync(toSave, CancellationToken.None);
-            _project = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None) ?? toSave;
-            _draft = _draft with { Notifications = _project.Notifications };
-            await ShowSavedAsync("Project notifications saved.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
-        }
+                // The server sets destination IDs and hosts.
+                var reloaded = await ConfigClient.GetProjectByIdAsync(projectId, CancellationToken.None) ?? saved;
+                // Another project may have been opened during this read as well.
+                if (projectId != ProjectId) return;
+                _project = reloaded;
+                _draft = _draft with { Notifications = reloaded.Notifications };
+            });
     }
 
     /// <summary>
@@ -1061,7 +942,7 @@
     /// </summary>
     private async Task<PipelineProject?> ApplyProjectAdminPreservationAsync(PipelineProject toSave)
     {
-        var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
+        var stored = await ConfigClient.GetProjectByIdAsync(toSave.Id, CancellationToken.None);
         if (stored is null)
             return null;
 
