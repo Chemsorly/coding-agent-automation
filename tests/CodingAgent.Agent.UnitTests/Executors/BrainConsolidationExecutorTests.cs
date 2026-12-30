@@ -39,11 +39,11 @@ public class BrainConsolidationExecutorTests
 
     private BrainConsolidationExecutor CreateExecutor() => new(_mockLogger.Object, _mockBrainUpdateService.Object);
 
-    private async Task ArrangeValidReviewAsync(ConsolidationJobMessage job)
+    private async Task ArrangeValidReviewAsync(ConsolidationJobMessage job, string summaryJson = "{}")
     {
         var summaryFilePath = Path.Combine(Path.GetTempPath(), job.JobId, ".agent", "brain-review-summary.json");
         Directory.CreateDirectory(Path.GetDirectoryName(summaryFilePath)!);
-        await File.WriteAllTextAsync(summaryFilePath, "{}");
+        await File.WriteAllTextAsync(summaryFilePath, summaryJson);
         _mockBrainUpdateService.Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>())).Returns(new List<BrainPathChange>());
         _mockBrainUpdateService.Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<string>().AsReadOnly());
@@ -192,40 +192,6 @@ public class BrainConsolidationExecutorTests
     }
 
     [Fact]
-    public void ParseMetrics_ValidOutput_ExtractsAllMetrics()
-    {
-        // Arrange
-        var output = "Files modified: 3\nEntries merged: 5\nContradictions resolved: 1\nEntries pruned: 2";
-
-        // Act
-        var (filesModified, entriesMerged, contradictionsResolved, entriesPruned) =
-            BrainConsolidationExecutor.ParseMetrics(output);
-
-        // Assert
-        filesModified.Should().Be(3);
-        entriesMerged.Should().Be(5);
-        contradictionsResolved.Should().Be(1);
-        entriesPruned.Should().Be(2);
-    }
-
-    [Fact]
-    public void ParseMetrics_MissingMetrics_ReturnsZeros()
-    {
-        // Arrange
-        var output = "Consolidation complete. No changes needed.";
-
-        // Act
-        var (filesModified, entriesMerged, contradictionsResolved, entriesPruned) =
-            BrainConsolidationExecutor.ParseMetrics(output);
-
-        // Assert
-        filesModified.Should().Be(0);
-        entriesMerged.Should().Be(0);
-        contradictionsResolved.Should().Be(0);
-        entriesPruned.Should().Be(0);
-    }
-
-    [Fact]
     public async Task ExecuteAsync_WithProgress_ReportsStepsInOrder()
     {
         // Arrange
@@ -353,6 +319,44 @@ public class BrainConsolidationExecutorTests
         result.BrainOutcome.Should().NotBeNull();
         result.BrainOutcome!.PushedCommitSha.Should().Be("3f9b2c1d0e");
         result.BrainOutcome.PushedCommitUrl.Should().Be("https://github.com/org/brain/commit/3f9b2c1d0e");
+        result.BrainOutcome.PushAttempts.Should().Be(1);
+        result.BrainOutcome.BaseBranch.Should().Be("main");
+    }
+
+    [Fact]
+    public async Task WhenReviewListsChanges_SummaryAndOutcomeComeFromTheReview()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.GetHeadCommitShaAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("3f9b2c1d0e");
+        // Counts in the agent's text are not part of the outcome.
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["Files modified: 3", "Entries merged: 5"] });
+        const string line = """{"scope":"general","file":"general/SKILL.md","text":"For a, b"}""";
+        await ArrangeValidReviewAsync(job,
+            $$"""{"promoted":[{{line}},{{line}}],"retired":[{{line}}],"missedAgain":[{{line}},{{line}},{{line}}]}""");
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.Summary.Should().Be("Brain review: 2 promoted, 0 appended, 1 retired, 3 missed again");
+        result.BrainOutcome.Should().NotBeNull();
+        result.BrainOutcome!.Promoted.Should().Be(2);
+        result.BrainOutcome.Appended.Should().Be(0);
+        result.BrainOutcome.Retired.Should().Be(1);
+        result.BrainOutcome.MissedAgain.Should().Be(3);
+        result.BrainOutcome.Lines.Should().HaveCount(6);
+        result.BrainOutcome.FilesModified.Should().Be(0);
+        result.BrainOutcome.EntriesMerged.Should().Be(0);
+        result.BrainOutcome.PushedCommitSha.Should().Be("3f9b2c1d0e");
         result.BrainOutcome.PushAttempts.Should().Be(1);
         result.BrainOutcome.BaseBranch.Should().Be("main");
     }

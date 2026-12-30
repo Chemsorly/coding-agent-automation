@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -10,8 +9,8 @@ using CodingAgent.Pipeline.Telemetry;
 namespace CodingAgent.Agent.Executors;
 
 /// <summary>
-/// Executes brain consolidation: clones the brain repo, runs the 4-phase consolidation
-/// agent prompt, commits all changes, and pushes to the base branch.
+/// Executes brain consolidation: clones the brain repo, runs the brain review agent prompt,
+/// commits all changes, and pushes to the base branch.
 /// </summary>
 public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
 {
@@ -37,14 +36,14 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
     /// <summary>
     /// Executes the brain consolidation workflow:
     /// 1. Clone brain repo into the run's workspace (refused when the brain is read-only for the template)
-    /// 2. Build 4-phase consolidation prompt
+    /// 2. Build the brain review prompt
     /// 3. Execute agent with prompt in the cloned workspace
     /// 4. Produce diff summary and run adversarial review (if enabled), then validate the working tree against the
     ///    commit the agent started from (its own commits, branch moves and staged files count for nothing)
     /// 5. Commit the validated changes on that commit via brainProvider.CommitAllAsync()
     /// 6. Push to the base branch via IBrainUpdateService.PushConsolidationAsync(), which merges the
     ///    lines other runs pushed to the brain in the meantime instead of failing
-    /// 7. Parse agent output for metrics, format summary
+    /// 7. Format the summary of the review
     /// 8. Return ConsolidationJobResult with success and summary
     /// </summary>
     public async Task<ConsolidationJobResult> ExecuteAsync(
@@ -99,7 +98,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             // 3. Execute agent
             TransitionTo(PipelineStep.ConsolidatingKnowledge);
             Logger.Information("Executing brain consolidation agent for run {RunId}", job.JobId);
-            var (agentResult, agentFailure) = await RunConsolidationAgentAsync(job, agentProvider, workspacePath, onOutputLine, ct);
+            var agentFailure = await RunConsolidationAgentAsync(job, agentProvider, workspacePath, onOutputLine, ct);
             if (agentFailure is not null) return agentFailure;
 
             // 4. Diff summary and adversarial review
@@ -133,8 +132,10 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                 job, brainProvider, workspacePath, baseCommitSha, usage, ct);
             if (pushFailure is not null) return pushFailure;
 
-            // 8. Parse metrics from agent output and format the summary
-            return CreateSuccessResult(job, brainProvider, review.outcome, agentResult, (pushAttempts, pushedSha), usage);
+            // 8. Format the summary. The validator refuses a summary that does not parse, so an accepted review has an outcome.
+            return CreateSuccessResult(job, brainProvider,
+                review.outcome ?? throw new InvalidOperationException("The brain review was pushed without a review outcome"),
+                (pushAttempts, pushedSha), usage);
         }, ct);
     }
 
@@ -214,25 +215,16 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
     }
 
     /// <summary>
-    /// Parses metrics from the agent output, formats the summary and builds the success result.
+    /// Formats the summary of the review and builds the success result: the review's outcome plus the push details.
     /// </summary>
     private ConsolidationJobResult CreateSuccessResult(
         ConsolidationJobMessage job,
         IRepositoryProvider brainProvider,
-        BrainConsolidationOutcome? reviewOutcome,
-        AgentResult agentResult,
+        BrainConsolidationOutcome reviewOutcome,
         (int Attempts, string? Sha) push,
         (TokenUsage? Diff, TokenUsage? Review, TokenUsage? Refinement) usage)
     {
-        // Parse metrics from agent output
-        var responseText = string.Join("\n", agentResult.OutputLines);
-        var (filesModified, entriesMerged, contradictionsResolved, entriesPruned) = ParseMetrics(responseText);
-
-        // Format summary and return
-        var summary = reviewOutcome is not null
-            ? ConsolidationPromptBuilder.FormatBrainReviewSummary(reviewOutcome)
-            : ConsolidationPromptBuilder.FormatBrainConsolidationSummary(
-                filesModified, entriesMerged, contradictionsResolved, entriesPruned);
+        var summary = ConsolidationPromptBuilder.FormatBrainReviewSummary(reviewOutcome);
 
         Logger.Information("{ExecutorName} run {RunId} completed: {Summary}", ExecutorName, job.JobId, summary);
 
@@ -244,13 +236,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             DiffSummaryTokenUsage = usage.Diff,
             ReviewTokenUsage = usage.Review,
             RefinementTokenUsage = usage.Refinement,
-            BrainOutcome = (reviewOutcome ?? new BrainConsolidationOutcome
-            {
-                FilesModified = filesModified,
-                EntriesMerged = entriesMerged,
-                ContradictionsResolved = contradictionsResolved,
-                EntriesPruned = entriesPruned
-            }) with
+            BrainOutcome = reviewOutcome with
             {
                 PushedCommitSha = push.Sha,
                 PushedCommitUrl = push.Sha is null ? null : brainProvider.GetCommitWebUrl(push.Sha),
@@ -339,10 +325,10 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
     }
 
     /// <summary>
-    /// Step 3: Executes the consolidation agent and returns the result.
+    /// Step 3: Executes the consolidation agent.
     /// Returns a non-null failure when the agent step fails so the caller can early-return.
     /// </summary>
-    private async Task<(AgentResult agentResult, ConsolidationJobResult? failure)> RunConsolidationAgentAsync(
+    private async Task<ConsolidationJobResult?> RunConsolidationAgentAsync(
         ConsolidationJobMessage job,
         IAgentProvider agentProvider,
         string workspacePath,
@@ -352,7 +338,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
         var prompt = ConsolidationPromptBuilder.BuildBrainReviewPrompt();
         return await RunWithTracingAsync("BrainConsolidation.AgentExecution", job.JobId, async _ =>
         {
-            return await ExecuteAgentAndCheckAsync(
+            var (_, failure) = await ExecuteAgentAndCheckAsync(
                 agentProvider,
                 new AgentRequest
                 {
@@ -364,6 +350,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                 onOutputLine,
                 "brain_consolidation",
                 ct: ct);
+            return failure;
         });
     }
 
@@ -695,26 +682,5 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             onOutputLine?.Invoke($"⚠️ Diff summary failed: {ex.Message} — skipping review");
             return (skipReview: true, null);
         }
-    }
-
-    /// <summary>
-    /// Parses consolidation metrics from the agent's output text.
-    /// Looks for patterns like "Files modified: N", "Entries merged: N", etc.
-    /// Returns zeros for any metrics not found.
-    /// </summary>
-    internal static (int FilesModified, int EntriesMerged, int ContradictionsResolved, int EntriesPruned) ParseMetrics(string responseText)
-    {
-        var filesModified = ExtractMetric(responseText, @"[Ff]iles?\s+modified\D*(\d+)");
-        var entriesMerged = ExtractMetric(responseText, @"[Ee]ntries?\s+merged\D*(\d+)");
-        var contradictionsResolved = ExtractMetric(responseText, @"[Cc]ontradictions?\s+resolved\D*(\d+)");
-        var entriesPruned = ExtractMetric(responseText, @"[Ee]ntries?\s+pruned\D*(\d+)");
-
-        return (filesModified, entriesMerged, contradictionsResolved, entriesPruned);
-    }
-
-    private static int ExtractMetric(string text, string pattern)
-    {
-        var match = Regex.Match(text, pattern, RegexOptions.None, TimeSpan.FromSeconds(2));
-        return match.Success && int.TryParse(match.Groups[1].Value, out var value) ? value : 0;
     }
 }
