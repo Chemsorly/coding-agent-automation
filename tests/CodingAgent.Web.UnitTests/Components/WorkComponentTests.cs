@@ -884,7 +884,7 @@ public class WorkComponentTests : BunitContext
     private static readonly HashSet<string> s_notReadyLabels = new(StringComparer.OrdinalIgnoreCase)
     {
         AgentLabels.Done, AgentLabels.Error, AgentLabels.NeedsRefinement, AgentLabels.WontDo, AgentLabels.Cancelled,
-        AgentLabels.InProgress, AgentLabels.Next, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.Review, AgentLabels.EpicCheck, AgentLabels.Triage, "backlog",
+        AgentLabels.InProgress, AgentLabels.Next, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.Review, AgentLabels.EpicInProgress, AgentLabels.Triage, "backlog",
     };
 
     /// <summary>
@@ -1044,11 +1044,11 @@ public class WorkComponentTests : BunitContext
         FindBacklogChip(cut).GetAttribute("style").Should().Be("color: #fff; background: var(--accent-fill);");
     }
 
-    // An epic waiting for its parts carries agent:epic-check: it is an epic, not work to start.
+    // An epic waiting for its parts carries agent:state:epic: it is an epic, not work to start.
     [Theory]
-    [InlineData(AgentLabels.EpicCheck)]
-    [InlineData("Agent:Epic-Check")]
-    public async Task BacklogCard_EpicCheckIssue_ShowsEpic(string label)
+    [InlineData(AgentLabels.EpicInProgress)]
+    [InlineData("Agent:State:Epic")]
+    public async Task BacklogCard_EpicInProgressIssue_ShowsEpic(string label)
     {
         SetupBacklogProvider(new[]
         {

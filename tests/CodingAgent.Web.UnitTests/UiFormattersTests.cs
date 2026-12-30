@@ -15,7 +15,7 @@ public class UiFormattersTests
     }
 
     [Theory]
-    [InlineData(AgentLabels.EpicCheck, "label-agent-epic-check")]
+    [InlineData(AgentLabels.EpicInProgress, "label-agent-state-epic")]
     [InlineData(AgentLabels.Review, "label-agent-review")]
     public void GetLabelClass_HasAClassPerLabel(string label, string expected)
     {

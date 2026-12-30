@@ -17,14 +17,17 @@ public static class AgentLabels
     public const string Epic = "agent:epic";
     public const string EpicApproved = "agent:epic-approved";
 
-    /// <summary>On an epic: check it when all its parts are closed. The run is a triage in another mode.</summary>
-    public const string EpicCheck = "agent:epic-check";
-
     /// <summary>Starts a triage of the issue. Its drafts are approved in the app, never by a label.</summary>
     public const string Triage = "agent:triage";
 
     // Set by the pipeline: each shows a state
     public const string InProgress = "agent:state:in-progress";
+
+    /// <summary>
+    /// On an epic: its sub-issues are being built. When all of them are closed, the epic is reviewed. The pipeline sets it
+    /// after a decomposition; a person sets it on an epic they split by hand, or to have an epic reviewed again.
+    /// </summary>
+    public const string EpicInProgress = "agent:state:epic";
 
     /// <summary>
     /// The result waits for a person: a decomposition plan to approve, or a root cause analysis with its drafts. The
@@ -50,9 +53,9 @@ public static class AgentLabels
         (Rework, "0e8a16", "Add this to a pull request: an agent makes the changes its comments ask for"),
         (Epic, "7057ff", "Add this to start: an agent plans how to split the epic into issues"),
         (EpicApproved, "0e8a16", "Add this to approve the plan: an agent creates the issues of the epic"),
-        (EpicCheck, "5319e7", "Add this to an epic: it is checked once all its parts are closed"),
         (Triage, "0b7285", "Add this to start: an agent looks for the cause of the reported problem"),
         (InProgress, "1d76db", "Set by the pipeline: an agent is working on this"),
+        (EpicInProgress, "5319e7", "Set by the pipeline: the epic's issues are being built, a review follows"),
         (Review, "fbca04", "Set by the pipeline: the result waits for a person, see the latest comment"),
         (Error, "d73a4a", "Set by the pipeline: the run failed"),
         (NeedsRefinement, "fbca04", "Set by the pipeline: the issue needs more detail, see the latest comment"),
@@ -133,7 +136,7 @@ public static class AgentLabels
         Epic,
         EpicApproved,
         Review,
-        EpicCheck,
+        EpicInProgress,
     };
 
     /// <summary>
@@ -203,6 +206,6 @@ public static class AgentLabels
     public static readonly IReadOnlyList<string> DualLabelResolutionPrecedence = new[]
     {
         Done, Error, NeedsRefinement, WontDo, Cancelled, Review, EpicApproved,
-        InProgress, Epic, EpicCheck, Triage, Rework, Next
+        InProgress, Epic, EpicInProgress, Triage, Rework, Next
     };
 }

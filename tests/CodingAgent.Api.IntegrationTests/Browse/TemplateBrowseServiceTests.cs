@@ -265,6 +265,17 @@ public class TemplateBrowseServiceTests
     }
 
     [Fact]
+    public async Task ListEpicLabels_LeavesOutTheStateLabelOfEpics()
+    {
+        _issues.Setup(p => p.ListRepositoryLabelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["agent:state:epic", "Agent:State:Epic", "agent:state:in-progress", "backend"]);
+
+        var labels = await Service().ListEpicLabelsAsync(Browse(), CancellationToken.None);
+
+        labels.Should().Equal("agent:state:in-progress", "backend");
+    }
+
+    [Fact]
     public async Task ListEpicsAsync_WhenTheEpicTrackerIsGone_SaysSo()
     {
         var project = new PipelineProject { Id = "p-1", Name = "P", EpicIssueProviderId = "gone" };
