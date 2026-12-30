@@ -82,7 +82,9 @@ public sealed class WorkItemExecutorRouter : IWorkItemExecutor
             BrainGroup = assignment.BrainGroup,
             FallbackAgentConfig = assignment.FallbackAgentConfig,
             FallbackCredential = assignment.FallbackCredential,
-            AgentSecrets = agentSecrets
+            AgentSecrets = agentSecrets,
+            ProjectSteeringContent = assignment.ProjectSteeringContent,
+            RepoSteeringContent = assignment.RepoSteeringContent
         };
 
         // Execute and report via the consolidation-specific hub method

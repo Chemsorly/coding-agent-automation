@@ -41,7 +41,9 @@ public static class BrainReviewValidator
     private static BrainReviewValidationResult CheckPaths(IReadOnlyList<BrainPathChange> changes)
     {
         var disallowed = changes.FirstOrDefault(change =>
-            !BrainLayout.IsUnderAgentDirectory(change.Path) && !IsAllowedChange(change, changes));
+            !BrainLayout.IsUnderAgentDirectory(change.Path)
+            && !BrainLayout.IsPipelineSteeringPath(change.Path)
+            && !IsAllowedChange(change, changes));
         return disallowed is not null
             ? new BrainReviewValidationResult(false, BrainReviewRefusalReasons.DisallowedPath, disallowed.Path)
             : Valid;

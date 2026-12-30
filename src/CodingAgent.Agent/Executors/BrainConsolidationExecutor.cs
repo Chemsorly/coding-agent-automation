@@ -16,13 +16,22 @@ namespace CodingAgent.Agent.Executors;
 public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
 {
     private readonly IBrainUpdateService _brainUpdateService;
+    private readonly string? _claudeRulesDirectory;
+    private readonly string? _openCodeDirectory;
 
     protected override string ExecutorName => "Brain consolidation";
 
-    public BrainConsolidationExecutor(Serilog.ILogger logger, IBrainUpdateService brainUpdateService, ConsolidationProgress? progress = null) : base(logger, progress)
+    public BrainConsolidationExecutor(
+        Serilog.ILogger logger,
+        IBrainUpdateService brainUpdateService,
+        ConsolidationProgress? progress = null,
+        string? claudeRulesDirectory = null,
+        string? openCodeDirectory = null) : base(logger, progress)
     {
         ArgumentNullException.ThrowIfNull(brainUpdateService);
         _brainUpdateService = brainUpdateService;
+        _claudeRulesDirectory = claudeRulesDirectory;
+        _openCodeDirectory = openCodeDirectory;
     }
 
     /// <summary>
@@ -71,6 +80,12 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
         {
             // 1. Clone brain repo and archive v1 content
             await CloneAndArchiveBrainAsync(job, brainProvider, workspacePath, ct);
+
+            // The steering of the brain's project, written after the clone because that needs an empty folder.
+            WriteSteeringAndReport(
+                () => PipelineSteeringWriter.Write(agentProvider.ProviderType, workspacePath,
+                    job.ProjectSteeringContent, job.RepoSteeringContent, _claudeRulesDirectory, _openCodeDirectory),
+                agentProvider.ProviderType, _claudeRulesDirectory, _openCodeDirectory, job.JobId, onOutputLine);
 
             // 2. Write review input (spec 054, Task 7A.3)
             var reviewInputWriter = new BrainReviewInputWriter(_brainUpdateService, Logger);

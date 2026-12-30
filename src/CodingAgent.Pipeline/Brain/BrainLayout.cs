@@ -100,6 +100,17 @@ public static class BrainLayout
         Normalise(path).StartsWith(".agent/", StringComparison.Ordinal);
 
     /// <summary>
+    /// True for exactly the Kiro steering files the pipeline writes into a clone. They are never committed.
+    /// </summary>
+    public static bool IsPipelineSteeringPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return path is AgentWorkspacePaths.KiroSteeringProjectFilePath
+            or AgentWorkspacePaths.KiroSteeringRepoFilePath
+            or AgentWorkspacePaths.KiroSteeringBrainFilePath;
+    }
+
+    /// <summary>
     /// True for paths that are part of the v2 layout: README.md, review/pending.md, skill paths,
     /// inbox paths, archive/, and .git* paths.
     /// </summary>
