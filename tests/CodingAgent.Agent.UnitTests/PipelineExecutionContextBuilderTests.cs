@@ -750,32 +750,6 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         await buildResult.DisposeAsync();
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Build_CarriesIsEpicCheckToTheRun(bool isEpicCheck)
-    {
-        SetupReporterFactory();
-        var builder = CreateBuilder();
-
-        var mockRepo = new Mock<IRepositoryProvider>();
-        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
-        var mockAgent = new Mock<IAgentProvider>();
-        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
-
-        var job = CreateTestJob(PipelineRunType.Triage) with { IsEpicCheck = isEpicCheck };
-        var config = new PipelineConfiguration { MaxRetries = 3 };
-        var proxy = new OrchestratorProxy(() => _connection, "job-123");
-
-        var buildResult = await builder.Build(
-            job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, () => _connection, _batcher, null, CancellationToken.None);
-
-        buildResult.Run.IsEpicCheck.Should().Be(isEpicCheck);
-
-        await buildResult.DisposeAsync();
-    }
-
     [Fact]
     public async Task CreateStepContext_PropagatesStalenessFields()
     {

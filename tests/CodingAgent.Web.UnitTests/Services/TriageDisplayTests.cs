@@ -21,36 +21,6 @@ public class TriageDisplayTests
     }
 
     [Fact]
-    public void EpicCheck_HasItsOwnStatusAndVerdictTexts()
-    {
-        TriageDisplay.StatusLabel(TriageStatus.NeedsReview, isEpicCheck: true).Should().Be("Gaps to review");
-        TriageDisplay.StatusLabel(TriageStatus.NeedsReview).Should().Be("RCA ready");
-        TriageDisplay.StatusTone(TriageStatus.GoalsMet).Should().Be("ok");
-
-        TriageDisplay.VerdictLabel(TriageVerdict.GapsFound).Should().Be("Gaps found");
-        TriageDisplay.VerdictTone(TriageVerdict.GapsFound).Should().Be("warn");
-        TriageDisplay.VerdictLabel(TriageVerdict.GoalsMet).Should().Be("Goals met");
-        TriageDisplay.VerdictTone(TriageVerdict.GoalsMet).Should().Be("ok");
-
-        // The verdicts of an ordinary triage keep their tones
-        TriageDisplay.VerdictTone(TriageVerdict.CauseFound).Should().Be("ok");
-        TriageDisplay.VerdictTone(TriageVerdict.Inconclusive).Should().Be("mute");
-    }
-
-    [Fact]
-    public void EveryGoalState_HasALabelAndATone() =>
-        Enum.GetValues<EpicGoalState>()
-            .Select(state => (state, TriageDisplay.GoalLabel(state), TriageDisplay.GoalTone(state)))
-            .Should().Equal(
-                (EpicGoalState.Met, "Met", "ok"),
-                (EpicGoalState.Partly, "Partly met", "warn"),
-                (EpicGoalState.Missing, "Missing", "err"));
-
-    [Fact]
-    public void GoalsMet_HasItsOwnLabel() =>
-        TriageDisplay.StatusLabel(TriageStatus.GoalsMet).Should().Be("Goals met");
-
-    [Fact]
     public void ChecksBySource_GroupsByThePartBeforeTheDot_MostFirst()
     {
         var checks = new[]

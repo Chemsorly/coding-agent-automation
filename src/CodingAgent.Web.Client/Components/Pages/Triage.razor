@@ -91,7 +91,7 @@
                         @foreach (var t in _page.Items)
                         {
                             <tr data-testid="triage-row">
-                                <td><span class="triage-pill is-@TriageDisplay.StatusTone(t.Status)"><span class="dot"></span>@TriageDisplay.StatusLabel(t.Status, t.Facts.IsEpicCheck)</span></td>
+                                <td><span class="triage-pill is-@TriageDisplay.StatusTone(t.Status)"><span class="dot"></span>@TriageDisplay.StatusLabel(t.Status)</span></td>
                                 <td style="min-width: 240px;">
                                     <a class="triage-row-title" href="triage/@t.Id">@t.Title</a>
                                     <div class="triage-row-sub">@RowSubline(t)</div>
@@ -294,14 +294,12 @@
             TriageStatus.New => "Waiting for an agent",
             TriageStatus.Investigating => $"{attempt}investigating",
             TriageStatus.NeedsReview when t.Facts.DraftCount > 0 => $"{attempt}{t.Facts.DraftCount} issue draft{(t.Facts.DraftCount == 1 ? "" : "s")} to review",
-            TriageStatus.NeedsReview when t.Facts.IsEpicCheck => $"{attempt}gaps to review",
             TriageStatus.NeedsReview => $"{attempt}RCA to review",
             TriageStatus.NeedsInput => $"{attempt}the agent has questions",
             TriageStatus.IssuesCreated => $"{t.Facts.CreatedIssueCount} issue{(t.Facts.CreatedIssueCount == 1 ? "" : "s")} created",
             TriageStatus.Failed => $"{attempt}failed without a result",
             TriageStatus.Cancelled => $"{attempt}cancelled",
             TriageStatus.Dismissed => "Dismissed",
-            TriageStatus.GoalsMet => $"{attempt}every goal is met",
             _ => attempt.TrimEnd(' ', '·')
         };
     }

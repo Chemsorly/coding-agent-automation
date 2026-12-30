@@ -163,20 +163,6 @@ public sealed class AssignmentEnricherTriageTests
     }
 
     [Fact]
-    public async Task EpicCheck_IsRecordedOnItsAttempt()
-    {
-        _store.Setup(s => s.ListRecentAsync(Project.Id, It.IsAny<DateTimeOffset>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
-
-        var result = await Enricher(_store.Object).EnrichAsync(
-            Identity("t-api", "431") with { IsEpicCheck = true }, Project, CancellationToken.None);
-
-        Enriched(result).IsEpicCheck.Should().BeTrue("the claim carries it on to the agent");
-        _store.Verify(s => s.RecordAttemptStartAsync(It.Is<TriageAttemptStart>(a => a.IsEpicCheck),
-            It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
     public async Task OperatorTriage_RecordsNoAttemptStart_ItsAttemptExistsSinceItWasQueued()
     {
         var triage = OperatorTriage(new TriageAttempt { WorkItemId = "run-2", StartedAt = DateTimeOffset.UtcNow });
@@ -363,22 +349,5 @@ public sealed class AssignmentEnricherTriageTests
         occurrences.Should().Be(1);
         rendered.IndexOf("Look at the queue", StringComparison.Ordinal)
             .Should().BeGreaterThan(rendered.IndexOf("## Feedback for this attempt", StringComparison.Ordinal));
-    }
-
-    [Theory]
-    [InlineData(TriageVerdict.GapsFound, "gaps found")]
-    [InlineData(TriageVerdict.GoalsMet, "goals met")]
-    public void Context_NamesTheVerdictOfAnEarlierEpicCheck(TriageVerdict verdict, string expected)
-    {
-        var triage = OperatorTriage(new TriageAttempt
-        {
-            WorkItemId = "run-1",
-            StartedAt = DateTimeOffset.UtcNow,
-            Result = new TriageResult { Verdict = verdict, Summary = "Checked the epic" },
-        });
-
-        var rendered = TriageContextRenderer.RenderContext(triage, "run-2", [], reportToTracker: false);
-
-        rendered.Should().Contain($"· {expected}");
     }
 }

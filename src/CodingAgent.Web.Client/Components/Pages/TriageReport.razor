@@ -16,10 +16,7 @@
         {
             <span class="triage-pill is-@TriageDisplay.VerdictTone(Result.Verdict)">Confidence: @TriageDisplay.ConfidenceLabel(confidence)</span>
         }
-        @if (Result.Goals.Count == 0)
-        {
-            <span class="cockpit-chip" style="margin: 0;">@(Result.Reproduced ? "Reproduced ✓" : "Not reproduced")</span>
-        }
+        <span class="cockpit-chip" style="margin: 0;">@(Result.Reproduced ? "Reproduced ✓" : "Not reproduced")</span>
     </div>
     <p class="triage-cause"><InlineText Text="@Result.Summary" /></p>
     @if (!string.IsNullOrWhiteSpace(Result.Impact))
@@ -47,26 +44,6 @@
 </section>
 
 @AfterVerdict
-
-@if (Result.Goals.Count > 0)
-{
-    <section class="cockpit-card" aria-label="Goals of the epic" data-testid="triage-goals">
-        <div class="cockpit-card-header"><h2>Goals of the epic</h2><span class="triage-hint">@Result.Goals.Count(g => g.State == EpicGoalState.Met) of @Result.Goals.Count met</span></div>
-        <ul style="margin: 0; padding: 14px 18px; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 13.5px;">
-            @foreach (var goal in Result.Goals.OrderBy(g => g.State == EpicGoalState.Met))
-            {
-                <li data-testid="triage-goal" style="overflow-wrap: anywhere;">
-                    <span class="triage-pill is-@TriageDisplay.GoalTone(goal.State)">@TriageDisplay.GoalLabel(goal.State)</span>
-                    <strong><InlineText Text="@goal.Text" /></strong>
-                    @if (!string.IsNullOrWhiteSpace(goal.Explanation))
-                    {
-                        <div class="triage-hint"><InlineText Text="@goal.Explanation" /></div>
-                    }
-                </li>
-            }
-        </ul>
-    </section>
-}
 
 @if (ShowQuestions && Result.Questions.Count > 0)
 {
