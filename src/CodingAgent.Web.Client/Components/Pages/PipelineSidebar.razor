@@ -1,5 +1,4 @@
 @using CodingAgent.Pipeline.Models
-@using CodingAgent.Pipeline.Services
 
 <aside class="pipeline-sidebar" id="pipelineSidebar">
     <div class="sidebar-header">
@@ -97,40 +96,6 @@
         }
     </div>
 
-    @* NOTE [WARNING]: The guard `PhaseBreakdown.Count > 0` does not fully satisfy the issue requirement:
-         "Only render the breakdown if PhaseBreakdown.Count > 0 AND any phase has tokens > 0".
-         A PhaseUsage with Tokens=0 and Cost=null (e.g. from an empty/failed agent invocation that still
-         produced a dictionary entry) would satisfy `.Count > 0` alone and render a zero-token, dash-cost row,
-         which is misleading noise. Change the guard to `Run.PhaseBreakdown.Any(p => p.Value.Tokens > 0)`
-         to enforce the "tokens > 0" requirement and subsume the `.Count > 0` check.
-    *@
-    @if (Run.PhaseBreakdown.Count > 0)
-    {
-        <Collapsible CssClass="phase-breakdown" HeaderClass="phase-breakdown-header" BodyClass="phase-breakdown-body"
-                     IsExpanded="_costBreakdownExpanded"
-                     IsExpandedChanged="v => _costBreakdownExpanded = v">
-            <Header>
-                <span>Cost Breakdown (@Run.PhaseBreakdown.Count phases)</span>
-            </Header>
-            <ChildContent>
-                <table class="monitoring-table" style="margin-top: 6px;">
-                    <thead><tr><th>Phase</th><th>Cost</th></tr></thead>
-                    <tbody>
-                    @foreach (var phase in Run.PhaseBreakdown
-                        .OrderByDescending(p => p.Value.Cost ?? 0m)
-                        .ThenByDescending(p => p.Value.Tokens))
-                    {
-                        <tr>
-                            <td>@PhaseNameFormatter.HumanizePhase(phase.Key)</td>
-                            <td><UsageCost Usage="RunUsage.From(phase.Value)" /></td>
-                        </tr>
-                    }
-                    </tbody>
-                </table>
-            </ChildContent>
-        </Collapsible>
-    }
-
     @if (IsRunning && CanCancel)
     {
         <div class="sidebar-footer">
@@ -174,8 +139,6 @@
 
     private readonly HashSet<PipelineStep> _expandedSteps = new();
     private string? _lastRunId;
-    /// <summary>Tracks whether the cost breakdown collapsible is expanded; persists across re-renders triggered by live state updates.</summary>
-    private bool _costBreakdownExpanded;
     /// <summary>Controls the inline cancel confirmation prompt in the sidebar footer.</summary>
     private bool _showCancelConfirm;
 
@@ -315,7 +278,6 @@
         if (Run.RunId != _lastRunId)
         {
             _expandedSteps.Clear();
-            _costBreakdownExpanded = false;
             _showCancelConfirm = false;
             _lastRunId = Run.RunId;
         }
@@ -403,8 +365,8 @@
     }
 
     /// <summary>
-    /// The RCA review was skipped (TriageReviewEnabled off): the run is past it, the investigation reported
-    /// its tokens, and no review tokens exist. Without token data the step stays visible.
+    /// The RCA review was skipped (TriageReviewEnabled off): the run is past it, the investigation has a
+    /// phase entry and the review has none. Without phase data the step stays visible.
     /// </summary>
     private bool IsRcaReviewSkipped() =>
         OrderOf(Run.HighWaterMark) > OrderOf(PipelineStep.ReviewingRca)

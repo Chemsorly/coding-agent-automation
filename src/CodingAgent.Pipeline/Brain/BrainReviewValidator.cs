@@ -120,6 +120,7 @@ public static class BrainReviewValidator
         IReadOnlyDictionary<string, string?> headContents,
         IReadOnlyDictionary<string, string?> newContents)
     {
+        var shrunk = new List<string>();
         foreach (var change in changes)
         {
             if (!BrainLayout.IsSkillPath(change.Path)) continue;
@@ -127,10 +128,13 @@ public static class BrainReviewValidator
             var before = CountSkillLines(headContent);
             if (before < BrainLayout.ShrinkRuleMinLines) continue;
             var newContent = change.Kind == BrainPathChangeKind.Deleted ? null : newContents.GetValueOrDefault(change.Path);
-            if (CountRemovedLines(headContent, newContent) * 2 > before)
-                return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.Shrank, change.Path);
+            var removed = CountRemovedLines(headContent, newContent);
+            if (removed * 2 > before)
+                shrunk.Add($"{change.Path}: {removed} of {before} lines removed or reworded, at most {before / 2} allowed");
         }
-        return Valid;
+        return shrunk.Count == 0
+            ? Valid
+            : new BrainReviewValidationResult(false, BrainReviewRefusalReasons.Shrank, string.Join("; ", shrunk));
     }
 
     private static int CountSkillLines(string? content)
