@@ -444,12 +444,12 @@ public class AgentCodingPageTests
         changeCount.Should().BeGreaterThan(0, "OnChange should fire during pipeline step transitions");
     }
 
-    // --- Phase breakdown data source (E2E — verifies PipelineSidebar.razor data is populated) ---
+    // --- Phase breakdown data source (E2E — verifies the data of the run page's breakdown table is populated) ---
 
     /// <summary>
     /// E2E integration test: verifies that after the analysis phase completes, run.Metrics.PhaseBreakdown
-    /// contains an "analysis" entry with tokens > 0 — the exact data source read by PipelineSidebar.razor
-    /// for the Cost Breakdown collapsible (acceptance criterion: breakdown appears after analysis phase).
+    /// contains an "analysis" entry with tokens > 0 — the data source of the run page's
+    /// "Cost &amp; token breakdown" table (acceptance criterion: breakdown appears after analysis phase).
     /// </summary>
     [Fact]
     public async Task AfterAnalysisPhase_PhaseBreakdownContainsAnalysisEntry_WithTokensGreaterThanZero()
@@ -508,20 +508,20 @@ public class AgentCodingPageTests
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
         // Assert: the analysis phase was tracked in PhaseBreakdown — this is the data source
-        // that PipelineSidebar.razor reads to render the Cost Breakdown collapsible.
+        // of the run page's "Cost & token breakdown" table.
         // TODO [WARNING]: This test verifies that the data source (run.Metrics.PhaseBreakdown["analysis"]) is
         // populated with tokens > 0 after the analysis phase completes, but it does not exercise the UI rendering
         // path — no component is rendered and no DOM assertion is made. The acceptance criterion ("An E2E test
         // or screenshot confirms the breakdown *appears* after the analysis phase completes") is not fully met:
-        // the test confirms data is present but not that PipelineSidebar.razor actually renders it. A full UI
-        // verification requires either a bUnit test that passes this PipelineRun to PipelineSidebar and asserts
+        // the test confirms data is present but not that RunPage.razor actually renders it. A full UI
+        // verification requires either a bUnit test that renders RunPage with this run's summary and asserts
         // on the rendered DOM, or a Playwright/Selenium E2E test against the running application.
         run.Metrics.PhaseBreakdown.Should().ContainKey("analysis",
             "the analysis phase should be recorded in PhaseBreakdown after AnalyzingCode completes");
 
         var analysisUsage = run.Metrics.PhaseBreakdown["analysis"];
         analysisUsage.Tokens.Should().BeGreaterThan(0,
-            "PipelineSidebar.razor renders the Cost Breakdown only when at least one phase has tokens > 0");
+            "the run page's breakdown table shows the tokens of each phase");
         analysisUsage.Cost.Should().NotBeNull("cost was provided by the agent mock");
         analysisUsage.Cost.Should().BeGreaterThan(0m);
     }

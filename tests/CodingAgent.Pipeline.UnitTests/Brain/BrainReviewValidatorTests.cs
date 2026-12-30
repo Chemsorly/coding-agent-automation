@@ -253,6 +253,81 @@ public class BrainReviewValidatorTests
         result.IsValid.Should().BeTrue();
     }
 
+    private const string LineAb = "- [2+] For a, b (#1).";
+    private const string LineCd = "- [2+] For c, d (#2).";
+    private const string LineEf = "- [2+] For e, f (#3).";
+    private const string LineGh = "- [2+] For g, h (#4).";
+
+    private static string SkillFile(params string[] lines) =>
+        $"{BrainLayout.SkillMarker}\n# Skill\n\n## Section\n{string.Join('\n', lines)}";
+
+    private static BrainReviewValidationResult ValidateModifiedSkillFiles(params (string Path, string Head, string New)[] files) =>
+        BrainReviewValidator.Validate(MakeInput(
+            changes: [.. files.Select(f => new BrainPathChange(f.Path, BrainPathChangeKind.Modified))],
+            head: files.ToDictionary(f => f.Path, f => (string?)f.Head),
+            newContents: files.ToDictionary(f => f.Path, f => (string?)f.New)));
+
+    [Fact]
+    public void Validate_Shrank_DetailNamesFileAndCounts()
+    {
+        var result = ValidateModifiedSkillFiles(
+            ("general/SKILL.md", SkillFile(LineAb, LineCd, LineEf, LineGh), SkillFile(LineAb)));
+
+        result.Detail.Should().Be("general/SKILL.md: 3 of 4 lines removed or reworded, at most 2 allowed");
+    }
+
+    [Fact]
+    public void Validate_TwoFilesShrank_DetailNamesBoth()
+    {
+        var head = SkillFile(LineAb, LineCd, LineEf, LineGh);
+
+        var result = ValidateModifiedSkillFiles(
+            ("general/SKILL.md", head, SkillFile(LineAb)),
+            ("projects/repo-a/SKILL.md", head, SkillFile(LineAb)));
+
+        result.Reason.Should().Be(BrainReviewRefusalReasons.Shrank);
+        result.Detail.Should().Be(
+            "general/SKILL.md: 3 of 4 lines removed or reworded, at most 2 allowed; "
+            + "projects/repo-a/SKILL.md: 3 of 4 lines removed or reworded, at most 2 allowed");
+    }
+
+    [Fact]
+    public void Validate_OneFileOverAndOneAtTheLimit_DetailNamesOnlyTheFileOver()
+    {
+        // 3 of 5 is over the limit and 2 of 4 is exactly at it
+        var result = ValidateModifiedSkillFiles(
+            ("projects/repo-a/SKILL.md", SkillFile(LineAb, LineCd, LineEf, LineGh), SkillFile(LineAb, LineCd)),
+            ("general/SKILL.md", SkillFile(LineAb, LineCd, LineEf, LineGh, "- [2+] For i, j (#5)."), SkillFile(LineAb, LineCd)));
+
+        result.Detail.Should().Be("general/SKILL.md: 3 of 5 lines removed or reworded, at most 2 allowed");
+    }
+
+    [Fact]
+    public void Validate_RewordedLines_CountAsRemoved()
+    {
+        var result = ValidateModifiedSkillFiles(
+            ("general/SKILL.md",
+                SkillFile(LineAb, LineCd, LineEf, LineGh),
+                SkillFile(LineAb, "- [2+] For c, do d (#2).", "- [2+] For e, do f (#3).", "- [2+] For g, do h (#4).")));
+
+        result.Reason.Should().Be(BrainReviewRefusalReasons.Shrank);
+    }
+
+    [Fact]
+    public void Validate_AddedReferences_AreNotRemovals()
+    {
+        var result = ValidateModifiedSkillFiles(
+            ("general/SKILL.md",
+                SkillFile(LineAb, LineCd, LineEf, LineGh),
+                SkillFile(
+                    "- [2+] For a, b (#1, #9).",
+                    "- [2+] For c, d (#2, #9).",
+                    "- [2+] For e, f (#3, #9).",
+                    "- [2+] For g, h (#4, #9).")));
+
+        result.IsValid.Should().BeTrue(result.Detail);
+    }
+
     [Fact]
     public void Validate_PendingInvalid_ReturnsReason()
     {
