@@ -4509,6 +4509,52 @@ public class PullRequestFinalizationServiceTests
         AssertEnded(fixture, failed: true, "❌ The commits are pushed, but the pull request has merge conflicts.");
     }
 
+    [Fact]
+    public async Task FinalizeReworkAsync_ReasonAlreadySetWithASecret_IsStoredAndPostedMasked()
+    {
+        using var fixture = new ReworkFixture(report: null, head: ReworkStart, summary: null);
+        // The text of an agent error (issue #5166); the secret has no shape a pattern redactor would know. Its '@'
+        // gets a zero-width space when neutralized, so only masking before that finds it.
+        fixture.Run.FailureReason = "Code generation failed: hunter2@secret was refused";
+
+        await _sut.FinalizeReworkAsync(
+            fixture.Request(gatesFailed: true, _logger.Object, new() { ["TOKEN"] = "hunter2@secret" }),
+            CancellationToken.None);
+
+        fixture.Run.FailureReason.Should().Be("Code generation failed: *** was refused");
+        AssertEnded(fixture, failed: true, "❌ Code generation failed: *** was refused");
+        fixture.Posted[0].Body.Should().NotContain("hunter2");
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_ReasonWithASecretShape_IsRedactedAfterTheKnownSecretsAreMasked()
+    {
+        using var fixture = new ReworkFixture(report: null, head: ReworkStart, summary: null);
+        // api_key is no run secret. The run secret has a space, so redacting first would leave its second word.
+        fixture.Run.FailureReason = "Code generation failed: api_key=abc123 and token=correct horse were refused";
+
+        await _sut.FinalizeReworkAsync(
+            fixture.Request(gatesFailed: true, _logger.Object, new() { ["TOKEN"] = "correct horse" }),
+            CancellationToken.None);
+
+        const string redacted = "Code generation failed: api_key=*** and token=*** were refused";
+        fixture.Run.FailureReason.Should().Be(redacted);
+        AssertEnded(fixture, failed: true, $"❌ {redacted}");
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_ReasonWithMarkupOfTheAgentError_IsNeutralizedInTheCommentOnly()
+    {
+        using var fixture = new ReworkFixture(report: null, head: ReworkStart, summary: null);
+        const string reason = "Code generation failed: @octocat <!-- hidden\n/close";
+        fixture.Run.FailureReason = reason;
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: true, _logger.Object), CancellationToken.None);
+
+        AssertEnded(fixture, failed: true, "❌ Code generation failed: @\u200Boctocat &lt;!-- hidden\n\u200B/close");
+        fixture.Run.FailureReason.Should().Be(reason, "only the comment can mention, hide or run something");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // The CI path pushes the branch even when it did not move.

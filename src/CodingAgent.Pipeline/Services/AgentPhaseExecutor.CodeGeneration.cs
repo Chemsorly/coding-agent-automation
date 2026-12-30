@@ -105,6 +105,11 @@ public partial class AgentPhaseExecutor
                         Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error)
                     });
                 }
+
+                // A provider that stayed busy through the retries ends here too; the bare exit code would not say so.
+                var category = agentResult.ErrorCategory == AgentErrorCategory.None ? "" : $" ({agentResult.ErrorCategory})";
+                context.ReportAgentFailure?.Invoke(
+                    $"Agent exited with code {agentResult.ExitCode}{category}", FailureReason.ExitCodeFailure);
             }
         }
         catch (OperationCanceledException) when (context.OrchestratorCts?.IsCancellationRequested == true)
@@ -148,6 +153,8 @@ public partial class AgentPhaseExecutor
                     Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error)
                 });
             }
+
+            context.ReportAgentFailure?.Invoke($"Code generation failed: {ex.Message}", FailureReason.InfrastructureFailure);
         }
 
         return true;

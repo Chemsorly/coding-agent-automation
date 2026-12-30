@@ -206,6 +206,94 @@ public class AgentPhaseExecutorCodeGenTests
         result.Should().BeTrue();
     }
 
+    // ── ReportAgentFailure (issue #5166) ──
+
+    [Fact]
+    public async Task CodeGen_ExceptionWithFileChanges_ReportsTheErrorWithoutFailingTheRun()
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ThrowsAsync(new IOException("connection reset"));
+        SetupFileChanges(3);
+
+        var (result, reported) = await RunWithFailureListenerAsync();
+
+        result.Should().BeTrue();
+        reported.Should().Equal(("Code generation failed: connection reset", FailureReason.InfrastructureFailure));
+        _run.FailureReason.Should().BeNull("the listener decides whether the run fails");
+        _run.FailureCategory.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(AgentErrorCategory.None, "Agent exited with code 7")]
+    [InlineData(AgentErrorCategory.ProviderRateLimit, "Agent exited with code 7 (ProviderRateLimit)")]
+    public async Task CodeGen_NonZeroNonTimeoutExitCode_ReportsItOnceWithoutFailingTheRun(
+        AgentErrorCategory errorCategory, string reason)
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 7, OutputLines = [], ErrorCategory = errorCategory });
+
+        var (result, reported) = await RunWithFailureListenerAsync();
+
+        result.Should().BeTrue();
+        reported.Should().Equal((reason, FailureReason.ExitCodeFailure));
+        _run.FailureReason.Should().BeNull("the listener decides whether the run fails");
+        _run.FailureCategory.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(0, AgentErrorCategory.None)]
+    [InlineData(ExitCodes.Timeout, AgentErrorCategory.None)]
+    [InlineData(7, AgentErrorCategory.PermanentAuthFailure)]
+    public async Task CodeGen_SuccessTimeoutOrPermanentFailure_ReportsNothing(int exitCode, AgentErrorCategory errorCategory)
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = exitCode, OutputLines = [], ErrorCategory = errorCategory });
+
+        var (_, reported) = await RunWithFailureListenerAsync();
+
+        reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CodeGen_CancelledAgentCall_ReportsNothing()
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ThrowsAsync(new OperationCanceledException());
+        SetupFileChanges(3);
+
+        var (result, reported) = await RunWithFailureListenerAsync();
+
+        result.Should().BeFalse();
+        reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CodeGen_ExceptionWithNoFileChanges_ReportsNothing()
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ThrowsAsync(new IOException("disk full"));
+
+        var (result, reported) = await RunWithFailureListenerAsync();
+
+        result.Should().BeFalse("the phase fails the run itself");
+        reported.Should().BeEmpty();
+    }
+
+    private void SetupFileChanges(int count) =>
+        _mockCallbacks.Setup(c => c.UpdateFileChangeStats(It.IsAny<PipelineRun>()))
+            .Callback<PipelineRun>(r => r.FilesChangedCount = count)
+            .Returns(Task.CompletedTask);
+
+    private async Task<(bool Result, List<(string, FailureReason)> Reported)> RunWithFailureListenerAsync()
+    {
+        var reported = new List<(string, FailureReason)>();
+        var context = BuildContext() with { ReportAgentFailure = (reason, category) => reported.Add((reason, category)) };
+
+        var result = await _executor.ExecuteCodeGenerationAsync(context, CancellationToken.None);
+
+        return (result, reported);
+    }
+
     [Fact]
     public async Task CodeGen_PromptOverride_UsedInsteadOfDefault()
     {
