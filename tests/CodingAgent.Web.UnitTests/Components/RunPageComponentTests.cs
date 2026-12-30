@@ -1221,6 +1221,105 @@ public class RunPageComponentTests : BunitContext
         StepStateOf(cut, PipelineStep.PostingAnalysis).Should().Be("completed");
     }
 
+    // ── Issue #5167: the sidebar tells a skipped RCA review from the run's phases ──
+
+    /// <summary>
+    /// A triage run that reached its report, live until <paramref name="completedAt"/> is set. Without
+    /// <paramref name="phases"/> the summary has no phase data.
+    /// </summary>
+    private static PipelineRunSummary MakeTriageSummary(string runId, DateTimeOffset? completedAt, params string[] phases) =>
+        new()
+        {
+            RunId = runId,
+            IssueIdentifier = "5167",
+            IssueTitle = "Skipped RCA review",
+            RunType = PipelineRunType.Triage,
+            FinalStep = completedAt is null ? PipelineStep.ReportingRca : PipelineStep.Completed,
+            LastActiveStep = PipelineStep.ReportingRca,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = completedAt,
+            PhaseBreakdown = phases.Length == 0
+                ? null
+                : phases.ToDictionary(phase => phase, _ => new PhaseUsage(1000, 0.05m)),
+        };
+
+    [Fact]
+    public void FinishedTriage_WithoutReviewPhase_ShowsNoRcaReviewStep()
+    {
+        var summary = MakeTriageSummary(Guid.NewGuid().ToString(), DateTimeOffset.UtcNow, "triage");
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        StepStateOf(cut, PipelineStep.ReportingRca).Should().Be("completed");
+        cut.FindAll("[data-testid='pipeline-step-ReviewingRca']").Should().BeEmpty();
+        // The page's table is the only place that lists the phases: the sidebar does not repeat it.
+        cut.FindAll(".phase-breakdown").Should().ContainSingle();
+        cut.FindAll("#pipelineSidebar .phase-breakdown").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FinishedTriage_WithReviewPhase_ShowsTheRcaReviewStep()
+    {
+        var summary = MakeTriageSummary(Guid.NewGuid().ToString(), DateTimeOffset.UtcNow, "triage", "triage_review");
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        StepStateOf(cut, PipelineStep.ReviewingRca).Should().Be("completed");
+    }
+
+    /// <summary>Without phase data nothing says that the review was skipped, so the step stays.</summary>
+    [Fact]
+    public void FinishedTriage_WithoutPhaseData_ShowsTheRcaReviewStep()
+    {
+        var summary = MakeTriageSummary(Guid.NewGuid().ToString(), DateTimeOffset.UtcNow);
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        StepStateOf(cut, PipelineStep.ReviewingRca).Should().Be("completed");
+    }
+
+    /// <summary>A live run has no phase data yet: the summary of the ended run brings it.</summary>
+    [Fact]
+    public async Task LiveTriage_EndingWithoutReviewPhase_RemovesTheRcaReviewStep()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var live = MakeTriageSummary(runId, completedAt: null);
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(live, runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(live))
+            .ReturnsAsync(Detail(MakeTriageSummary(runId, DateTimeOffset.UtcNow, "triage")));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+        StepStateOf(cut, PipelineStep.ReviewingRca).Should().Be("completed");
+
+        await TickAsync(cut);
+
+        cut.FindAll("[data-testid='pipeline-step-ReviewingRca']").Should().BeEmpty();
+    }
+
+    /// <summary>The phases of the ended run replace those of the model; they are not merged into them.</summary>
+    [Fact]
+    public async Task LiveTriage_Ending_ReplacesThePhasesOfTheSidebar()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var live = MakeTriageSummary(runId, completedAt: null, "triage", "triage_review");
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(live, runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(live))
+            .ReturnsAsync(Detail(MakeTriageSummary(runId, DateTimeOffset.UtcNow, "triage")));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+        cut.FindComponent<PipelineSidebar>().Instance.Run.PhaseBreakdown.Keys
+            .Should().BeEquivalentTo("triage", "triage_review");
+
+        await TickAsync(cut);
+
+        cut.FindComponent<PipelineSidebar>().Instance.Run.PhaseBreakdown.Keys.Should().Equal("triage");
+    }
+
     // ── Issue #4824: a live run that ends without OnRunCompleted ──────────────
 
     /// <summary>A timeout sends no OnRunCompleted: the refresh alone must switch to the finished view.</summary>
