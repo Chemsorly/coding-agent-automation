@@ -10,10 +10,9 @@ namespace CodingAgent.Api.Triage;
 /// <summary>
 /// What a tracker triage's issue gets when people act on the triage in the app: the feedback comment and
 /// <c>agent:triage</c> for a re-run, a summary comment and <c>agent:state:done</c> after issues were created, a short
-/// comment and <c>agent:state:wont-do</c> when it is dismissed. An epic check gets <c>agent:epic-check</c> for a re-run and
-/// <c>agent:state:done</c> when it is dismissed. Values people or agents wrote are masked with the project's secrets
-/// (<see cref="TriageSecrets"/>), then sanitized. Nothing is written once the tracker left the triage's project
-/// (spec 062): it may be another team's by now.
+/// comment and <c>agent:state:wont-do</c> when it is dismissed. Values people or agents wrote are masked with the
+/// project's secrets (<see cref="TriageSecrets"/>), then sanitized. Nothing is written once the tracker left the
+/// triage's project (spec 062): it may be another team's by now.
 /// </summary>
 public class TriageTrackerOperations
 {
@@ -35,10 +34,7 @@ public class TriageTrackerOperations
 
     // The comments never name the app user: usernames are often e-mail addresses, and the tracker may be public.
 
-    /// <summary>
-    /// Asks the loop for another attempt: the feedback goes on the issue, then <c>agent:triage</c>, or
-    /// <c>agent:epic-check</c> for an epic check.
-    /// </summary>
+    /// <summary>Asks the loop for another attempt: the feedback goes on the issue, then <c>agent:triage</c>.</summary>
     public virtual async Task RequestRerunAsync(TriageRecord triage, TriageFeedback feedback, CancellationToken ct)
     {
         if (!await IsTrackerInProjectAsync(triage, ct))
@@ -63,8 +59,7 @@ public class TriageTrackerOperations
 
         await PostCommentAsync(triage, sb.ToString(), critical: true, ct);
         // Strict: if the label is not set, no attempt runs, and the caller must say so
-        var label = triage.IsEpicCheck ? AgentLabels.EpicCheck : AgentLabels.Triage;
-        await _labels.SwapLabelStrictAsync(triage.IssueProviderConfigId!, triage.IssueIdentifier!, label, LabelTargetKind.Issue, ct);
+        await _labels.SwapLabelStrictAsync(triage.IssueProviderConfigId!, triage.IssueIdentifier!, AgentLabels.Triage, LabelTargetKind.Issue, ct);
     }
 
     /// <summary>Lists the created issues on the triaged issue and ends its triage with <c>agent:state:done</c>.</summary>
@@ -84,10 +79,7 @@ public class TriageTrackerOperations
         await SwapAsync(triage, AgentLabels.Done, ct);
     }
 
-    /// <summary>
-    /// Notes on the triaged issue that the triage was dismissed, and sets <c>agent:state:wont-do</c>. A dismissed epic check
-    /// sets <c>agent:state:done</c>: the parts are built, and the person decided that the gaps do not matter.
-    /// </summary>
+    /// <summary>Notes on the triaged issue that the triage was dismissed, and sets <c>agent:state:wont-do</c>.</summary>
     public virtual async Task ReportDismissedAsync(TriageRecord triage, CancellationToken ct)
     {
         if (!await MayWriteAsync(triage, ct))
@@ -95,9 +87,8 @@ public class TriageTrackerOperations
 
         var secrets = await TriageSecrets.LoadAsync(_config, _profiles, triage.ProjectId, ct);
         var reason = string.IsNullOrWhiteSpace(triage.DismissReason) ? "" : $": {Clean(triage.DismissReason, secrets)}";
-        var subject = triage.IsEpicCheck ? "epic check" : "triage";
-        await PostCommentAsync(triage, $"The {subject} was dismissed in Coding Agent{reason}", critical: false, ct);
-        await SwapAsync(triage, triage.IsEpicCheck ? AgentLabels.Done : AgentLabels.WontDo, ct);
+        await PostCommentAsync(triage, $"The triage was dismissed in Coding Agent{reason}", critical: false, ct);
+        await SwapAsync(triage, AgentLabels.WontDo, ct);
     }
 
     /// <summary>Whether a template or the epic tracker of the triage's project still names the tracker of the triage.</summary>

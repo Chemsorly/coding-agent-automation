@@ -194,12 +194,6 @@ public record JobDistributionRequest
     public string? TriageContextMarkdown { get; init; }
 
     /// <summary>
-    /// For triage runs: this is an epic check. Part of the stored payload: when the work is claimed, the label that
-    /// queued it is already replaced.
-    /// </summary>
-    public bool IsEpicCheck { get; init; }
-
-    /// <summary>
     /// For implementation runs: feedback category labels of the project's earlier runs. Set at delivery time by the
     /// assignment enricher; never part of the stored payload.
     /// </summary>

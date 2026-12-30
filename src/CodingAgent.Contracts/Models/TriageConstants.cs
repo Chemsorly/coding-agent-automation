@@ -32,9 +32,6 @@ public static class TriageConstants
     /// <summary>Marks the root cause analysis comment on a tracker issue; a re-run updates it in place.</summary>
     public const string CommentMarker = "<!-- agent:triage-rca -->";
 
-    /// <summary>Marks the epic check comment. Not <see cref="CommentMarker"/>: the epic may also have a root cause analysis from an ordinary triage.</summary>
-    public const string EpicCheckMarker = "<!-- agent:epic-check-result -->";
-
     /// <summary>Marks the comment that lists the issues created from a tracker triage.</summary>
     public const string SummaryMarker = "<!-- agent:triage-summary -->";
 

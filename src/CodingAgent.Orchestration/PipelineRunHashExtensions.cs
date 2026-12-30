@@ -131,7 +131,6 @@ public static class PipelineRunHashExtensions
             F("brainContextLoaded",         run.BrainContextLoaded.ToString()),
             F("brainUpdatesPushed",         run.BrainUpdatesPushed.ToString()),
             F("isDraftPr",                  run.IsDraftPr.ToString()),
-            F("isEpicCheck",                run.IsEpicCheck.ToString()),
             F("analysisSkipped",            run.AnalysisSkipped.ToString()),
             F("mergeForceResolved",         run.MergeForceResolved.ToString()),
             F("inlineCommentsDegraded",     run.InlineCommentsDegraded.ToString()),
@@ -334,7 +333,6 @@ public static class PipelineRunHashExtensions
         run.BrainContextLoaded = r.Bool("brainContextLoaded");
         run.BrainUpdatesPushed = r.Bool("brainUpdatesPushed");
         run.IsDraftPr = r.Bool("isDraftPr");
-        run.IsEpicCheck = r.Bool("isEpicCheck");
         run.AnalysisSkipped = r.Bool("analysisSkipped");
         run.MergeForceResolved = r.Bool("mergeForceResolved");
         run.InlineCommentsDegraded = r.Bool("inlineCommentsDegraded");

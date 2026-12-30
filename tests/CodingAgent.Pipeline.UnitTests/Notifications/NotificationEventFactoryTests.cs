@@ -228,30 +228,9 @@ public class NotificationEventFactoryTests
     [InlineData(TriageState.Duplicate)]
     [InlineData(TriageState.IssuesCreated)]
     [InlineData(TriageState.Dismissed)]
-    [InlineData(TriageState.GoalsMet)]
     public void ForTriage_OtherStates_ReturnNull(TriageState state)
     {
         NotificationEventFactory.ForTriage(CreateTriage(state), "frontend", OccurredAt).Should().BeNull();
-    }
-
-    [Fact]
-    public void ForTriage_EpicCheck_SaysEpicGapsToReview()
-    {
-        var triage = CreateTriage(TriageState.NeedsReview) with { IsEpicCheck = true };
-
-        var result = NotificationEventFactory.ForTriage(triage, "frontend", OccurredAt);
-
-        result!.Values["triage.state"].Should().Be("Epic gaps to review");
-    }
-
-    [Fact]
-    public void ForTriage_EpicCheckWithQuestions_SaysQuestionsToAnswer()
-    {
-        var triage = CreateTriage(TriageState.NeedsInput) with { IsEpicCheck = true };
-
-        var result = NotificationEventFactory.ForTriage(triage, "frontend", OccurredAt);
-
-        result!.Values["triage.state"].Should().Be("Questions to answer");
     }
 
     [Fact]
