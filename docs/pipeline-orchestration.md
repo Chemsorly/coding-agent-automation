@@ -522,7 +522,7 @@ A PR rework is triggered by `agent:rework`, also on a pull request that carries 
 
 - **Dispatch**: `agent:rework` → `agent:state:in-progress`
 - **Success**: `agent:state:in-progress` → `agent:state:done`
-- **Failure** (no feedback, failing quality gates, merge conflicts): `agent:state:in-progress` → `agent:state:error`
+- **Failure** (no feedback, failing quality gates, merge conflicts, a failed agent call that changed nothing): `agent:state:in-progress` → `agent:state:error`
 - **Cancellation**: `agent:state:in-progress` → `agent:state:cancelled`
 - **Quota used up or login rejected**: `agent:state:in-progress` → `agent:rework`; the rework is queued again
 

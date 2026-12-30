@@ -41,6 +41,7 @@ A PR rework changes an open pull request. An agent makes the changes that its co
 
 - **No feedback.** No comment asks for a change: the run says so in a comment and ends with `agent:state:error`.
 - **Quality gates still fail after the retries.** Nothing more is pushed, and the run ends with `agent:state:error`. Commits that were pushed for CI stay on the branch.
+- **The agent call fails and nothing changed.** The agent reports an error or exits with a non-zero code, and neither the files nor `HEAD` changed: the run says why in a comment and ends with `agent:state:error`, also when the agent wrote a summary. A timeout, a rejected login, a used-up quota or a refused provider configuration ends the run on its own path, without this comment.
 - **Merge conflicts.** With a CI connection, CI does not start for a pull request with conflicts. The run pushes its commits, says so and ends. It is not queued again: resolve the conflicts and add `agent:rework` again.
 
 `agent:rework` wins over `agent:next`: a review that `agent:next` queued and that still waits is cancelled for the rework. The request is lost if you add the label while a run works on the pull request, or while a review that you started by hand waits, because that run removes the label. The same happens if the queued review starts before the next poll cycle, or if the queue sweep is off. Add the label again after the run.
