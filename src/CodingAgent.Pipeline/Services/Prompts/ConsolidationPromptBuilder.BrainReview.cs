@@ -8,6 +8,12 @@ public static partial class ConsolidationPromptBuilder
 {
     // ── Brain Review prompts (spec 054, Task 7B.1) ─────────────────────────
 
+    /// <summary>The shrink rule <see cref="BrainReviewValidator"/> checks, for every prompt whose agent edits skill files.</summary>
+    private static readonly string ShrinkRule =
+        $"Do not remove more than half of the lines of a skill file that has {BrainLayout.ShrinkRuleMinLines} or more lines in one review. "
+        + "Keep the text of existing lines exactly as it is: a reworded or merged line counts as removed. "
+        + "Adding issue references, changing the tag or adding `missed again` does not count.";
+
     /// <summary>
     /// Builds the brain review prompt. The review input file must be written first (Task 7A.3).
     /// </summary>
@@ -27,7 +33,7 @@ public static partial class ConsolidationPromptBuilder
         sb.AppendLine();
         sb.AppendLine("### Editing rules");
         sb.AppendLine($"- Edit only `projects/*/SKILL.md`, `technology/*/SKILL.md`, `general/SKILL.md`, `review/pending.md` and `README.md`. Do not delete or edit inbox files.");
-        sb.AppendLine($"- Do not remove more than half of the lines of a skill file that has {BrainLayout.ShrinkRuleMinLines} or more lines in one review.");
+        sb.AppendLine($"- {ShrinkRule}");
         sb.AppendLine($"- Each skill file starts with `{BrainLayout.SkillMarker}`. Budgets: {BrainLayout.RepositorySkillMaxLines} lines per repository skill, {BrainLayout.TechnologySkillMaxLines} per technology skill, {BrainLayout.GeneralSkillMaxLines} for the general skill, {BrainLayout.MaxSkillFileBytes / 1024} KB per file.");
         sb.AppendLine($"- The first line of `{BrainLayout.PendingPath}` is exactly `{BrainLayout.PendingMarker}`. After it the file holds at most {BrainLayout.PendingMaxLines} non-blank lines. If it gets longer, remove the oldest entries first: `git blame {BrainLayout.PendingPath}` shows when each line was added.");
         sb.AppendLine();
@@ -60,9 +66,10 @@ public static partial class ConsolidationPromptBuilder
 
     /// <summary>
     /// Builds the one-round repair prompt shown after a repairable brain-review refusal. The detail
-    /// names the refused file and line; it is untrusted input and appears only inside the code fence.
+    /// names the refused files and, when known, the line; it is untrusted input and appears only inside the code fence.
+    /// <paramref name="baseCommitSha"/> is the commit the review started from.
     /// </summary>
-    public static string BuildBrainReviewRepairPrompt(string reason, string? detail)
+    public static string BuildBrainReviewRepairPrompt(string reason, string? detail, string baseCommitSha = "HEAD")
     {
         var safeDetail = detail?.Replace("`", string.Empty).Replace('\r', ' ').Replace('\n', ' ') ?? "(no detail)";
         var sb = new StringBuilder();
@@ -77,6 +84,8 @@ public static partial class ConsolidationPromptBuilder
         sb.AppendLine();
         if (reason == BrainReviewRefusalReasons.PendingInvalid)
             AppendPendingFileRepair(sb);
+        else if (reason == BrainReviewRefusalReasons.Shrank)
+            AppendShrinkRepair(sb, baseCommitSha);
         else
             AppendSkillFileRepair(sb);
         sb.AppendLine();
@@ -88,6 +97,27 @@ public static partial class ConsolidationPromptBuilder
     {
         sb.AppendLine("Fix only this problem, in the file named above. Keep the meaning of every line. Remove lines only to get under a budget. Do not edit inbox files, `review/pending.md` or any other file.");
         sb.AppendLine();
+        AppendSkillFileRules(sb);
+    }
+
+    private static void AppendShrinkRepair(StringBuilder sb, string baseCommitSha)
+    {
+        // Checked here, not for every reason: only this prompt uses the commit, and `git show :<file>` would read the index.
+        ArgumentNullException.ThrowIfNull(baseCommitSha);
+        sb.AppendLine("Too many lines of the files named above were removed or reworded. A line counts as kept only when its text is exactly the same as before this review.");
+        sb.AppendLine($"- `git show {baseCommitSha}:<file>` shows a file as it was before this review.");
+        sb.AppendLine("- First put back the original text of every line you only reworded or merged, and remove your new version of it.");
+        sb.AppendLine("- Then restore removed lines, those with the weakest reason for the removal first, until each file is within its allowed number.");
+        sb.AppendLine("- A restored line may keep issue references and `missed again` marks added in this review.");
+        sb.AppendLine("- If a file is then over its budget, remove lines that were added in this review, never restored lines.");
+        sb.AppendLine($"- Update `{AgentWorkspacePaths.BrainReviewSummaryFilePath}` so that it lists the lines as they are after your changes, in the same JSON schema.");
+        sb.AppendLine("- Edit only the files named above and this summary file. Do not edit inbox files, `review/pending.md` or any other file.");
+        sb.AppendLine();
+        AppendSkillFileRules(sb);
+    }
+
+    private static void AppendSkillFileRules(StringBuilder sb)
+    {
         sb.AppendLine("### Skill line format");
         foreach (var rule in BrainLineFormat.SkillFileFormatRules)
             sb.AppendLine($"- {rule}");
