@@ -192,6 +192,35 @@ public class ClaudeCodeAgentProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_RunsCommandsInTheForeground_WithTimeForAColdBuild()
+    {
+        _launcher.Enqueue(Init("s1"), Result("s1", 1, 1, 0, 0.01m, 1));
+
+        await CreateProvider().ExecuteAsync(Request(), CancellationToken.None);
+
+        var environment = _launcher.Started[0].Environment;
+        environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"].Should().Be("1");
+        environment["BASH_DEFAULT_TIMEOUT_MS"].Should().Be("600000");
+        environment["BASH_MAX_TIMEOUT_MS"].Should().Be("3600000");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ProjectSecret_OverridesTheCommandTimeout()
+    {
+        _launcher.Enqueue(Init("s1"), Result("s1", 1, 1, 0, 0.01m, 1));
+        var request = Request() with
+        {
+            EnvironmentVariables = new Dictionary<string, string> { ["BASH_MAX_TIMEOUT_MS"] = "7200000" }
+        };
+
+        await CreateProvider().ExecuteAsync(request, CancellationToken.None);
+
+        var environment = _launcher.Started[0].Environment;
+        environment["BASH_MAX_TIMEOUT_MS"].Should().Be("7200000");
+        environment["BASH_DEFAULT_TIMEOUT_MS"].Should().Be("600000"); // the pipeline's own values were set
+    }
+
+    [Fact]
     public async Task ExecuteAsync_PassesProjectSecrets_ButNeverOneThatWouldReplaceTheCredential()
     {
         _env[AgentDefaults.EnvClaudeApiKey] = "sk-agent";
