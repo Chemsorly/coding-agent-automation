@@ -174,6 +174,7 @@ public static partial class ConsolidationPromptBuilder
                 "Correct wrong issue references",
                 "Do not edit or delete inbox files",
                 $"Update `{AgentWorkspacePaths.BrainReviewSummaryFilePath}` so that it lists the lines as they are after your changes, in the same JSON schema",
+                ShrinkRule,
                 "Every skill-file line you add or change keeps this format:",
                 ..BrainLineFormat.SkillFileFormatRules,
             ]);

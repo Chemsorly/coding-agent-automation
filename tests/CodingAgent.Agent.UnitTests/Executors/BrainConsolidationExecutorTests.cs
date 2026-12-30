@@ -1496,6 +1496,97 @@ public class BrainConsolidationExecutorTests
             job.JobId), Times.Once);
     }
 
+    [Fact]
+    public async Task WhenSkillFileShrank_RepairRoundRestoresLines_AndPushes()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var (job, workspacePath, prompts) = await ArrangeShrunkSkillReviewAsync();
+        SetupAgentRecordingPrompts(prompts, _ => WriteGeneralSkill(workspacePath,
+            "- [2+] For a, b (#1).", "- [2+] For c, d (#2).", "- [2+] For e, f (#3)."));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        prompts.Where(p => p.Contains(RepairHeader)).Should().ContainSingle()
+            .Which.Should().Contain("git show abc123:");
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), BrainLayout.ReviewCommitMessage(job.JobId), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task WhenRepairDoesNotRestoreLines_ReturnsShrankWithTheFile()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var (job, _, prompts) = await ArrangeShrunkSkillReviewAsync();
+        SetupAgentRecordingPrompts(prompts);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeFalse();
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.Shrank);
+        result.ErrorMessage.Should().Be(
+            "Brain review refused: shrank (general/SKILL.md: 3 of 4 lines removed or reworded, at most 2 allowed)");
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        // Both validations, before and after the repair, compare with the commit the run started from.
+        _mockBrainUpdateService.Verify(x => x.ReadFilesAtCommit(It.IsAny<string>(), "abc123"), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task WhenLineIsInvalid_MessageDoesNotShowTheLine()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var (job, _, prompts) = await ArrangeSkillFileReviewAsync();
+        SetupAgentRecordingPrompts(prompts);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.ErrorMessage.Should().Be("Brain review refused: invalid_line");
+    }
+
+    [Fact]
+    public async Task WhenPendingFileStaysInvalid_MessageNamesTheFile()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var (job, _, prompts) = await ArrangePendingFileReviewAsync("# Pending", 1);
+        SetupAgentRecordingPrompts(prompts);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.ErrorMessage.Should().Be("Brain review refused: pending_invalid (review/pending.md)");
+    }
+
+    [Fact]
+    public async Task WhenValidationThrows_MessageDoesNotShowTheException()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var (job, _, prompts) = await ArrangeSkillFileReviewAsync();
+        SetupAgentRecordingPrompts(prompts);
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
+            .Throws(new IOException("working tree unreadable"));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.ErrorMessage.Should().Be("Brain review refused: validation_error");
+    }
+
     private const string RepairHeader = "## Brain Review Repair";
 
     private const string AgentCall = "agent";
@@ -1615,6 +1706,27 @@ public class BrainConsolidationExecutorTests
             .Returns(new List<BrainPathChange> { new(BrainLayout.PendingPath, BrainPathChangeKind.Modified) });
         return arranged;
     }
+
+    /// <summary>
+    /// A review that left one of the four lines <c>general/SKILL.md</c> had at the base commit <c>abc123</c>.
+    /// </summary>
+    private async Task<(ConsolidationJobMessage job, string workspacePath, List<string> prompts)> ArrangeShrunkSkillReviewAsync()
+    {
+        var arranged = await ArrangeSkillFileReviewAsync();
+        WriteGeneralSkill(arranged.workspacePath, "- [2+] For a, b (#1).");
+        _mockBrainUpdateService.Setup(x => x.GetHeadCommitSha(It.IsAny<string>())).Returns("abc123");
+        _mockBrainUpdateService
+            .Setup(x => x.ReadFilesAtCommit(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new Dictionary<string, string?>
+            {
+                ["general/SKILL.md"] = "<!-- brain:v2 skill -->\n- [2+] For a, b (#1).\n- [2+] For c, d (#2).\n- [2+] For e, f (#3).\n- [2+] For g, h (#4).\n",
+            });
+        return arranged;
+    }
+
+    private static void WriteGeneralSkill(string workspacePath, params string[] lines) =>
+        File.WriteAllText(FullPath(workspacePath, BrainLayout.GeneralSkillPath),
+            $"{BrainLayout.SkillMarker}\n{string.Join('\n', lines)}\n");
 
     private static void WritePendingFile(string workspacePath, string firstLine, int entries)
     {

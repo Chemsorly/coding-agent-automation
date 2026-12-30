@@ -192,14 +192,15 @@ public sealed class PullRequestFinalizationService
 
     /// <summary>
     /// Ends a PR rework run: pushes the changes the quality gates passed on, posts one comment on the pull request
-    /// and sets the run's final state. <see cref="PrCreationRequest.IsDraft"/> only says that the gates failed: the
-    /// pull request's title, description and draft state stay as they are.
+    /// and sets the run's final state. <see cref="PrCreationRequest.IsDraft"/> only says that the run failed (the
+    /// gates, or an agent call that changed nothing): nothing is pushed, a failure reason already set on the run is
+    /// kept, and the pull request's title, description and draft state stay as they are.
     /// </summary>
     public async Task FinalizeReworkAsync(PrCreationRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         var run = request.Run;
-        var gatesFailed = request.IsDraft;
+        var runFailed = request.IsDraft;
 
         using var activity = PipelineTelemetry.ActivitySource.StartActivity("FinalizeRework");
         activity?.SetTag(PipelineRunIdTag, run.RunId);
@@ -209,16 +210,20 @@ public sealed class PullRequestFinalizationService
         await request.TransitionCallback(PipelineStep.FinalizingPullRequest);
 
         // Without a quality report no gate has seen the files, so nothing of them may reach the pull request.
-        var pushFailed = !gatesFailed && run.LatestQualityReport is not null
+        var pushFailed = !runFailed && run.LatestQualityReport is not null
             && !await TryPushReworkAsync(request, ct);
 
         var head = await request.RepoProvider.GetHeadCommitShaAsync(run.WorkspacePath!, ct);
         var pushed = run.HasPushedCommits && head != run.ReworkStartSha;
         var summary = await ReadReworkSummaryAsync(run, ct);
 
-        var failed = gatesFailed || pushFailed || (!pushed && summary is null);
+        var failed = runFailed || pushFailed || (!pushed && summary is null);
         if (failed)
-            run.FailureReason ??= DefaultReworkFailureReason(gatesFailed, pushed);
+        {
+            run.FailureReason ??= DefaultReworkFailureReason(runFailed, pushed);
+            // The reason can quote an agent error, and it also goes to the database, the UI and the notifications.
+            run.FailureReason = SecretPatternRedactor.Redact(SecretMasker.Mask(run.FailureReason, request.Secrets));
+        }
 
         var status = ReworkStatusLine(run, failed, pushed, head);
         // Masked before Build cuts it, so that no part of a secret survives at the cut.
@@ -260,11 +265,12 @@ public sealed class PullRequestFinalizationService
 
     private static string ReworkStatusLine(PipelineRun run, bool failed, bool pushed, string head) => (failed, pushed) switch
     {
-        (true, _) => $"❌ {run.FailureReason}",
+        (true, _) => $"❌ {PullRequestReworkComment.Neutralize(run.FailureReason!)}",
         (false, true) => $"✅ Pushed to `{run.BranchName}`, now at {head[..Math.Min(8, head.Length)]}.",
         _ => "ℹ️ No code was changed."
     };
 
+    // A failed agent call brings its own reason, so a run that failed without one failed at the quality gates.
     private static string DefaultReworkFailureReason(bool gatesFailed, bool pushed) => (gatesFailed, pushed) switch
     {
         (true, true) => "Quality gates failed after the retries. The commits pushed so far stay on the branch.",

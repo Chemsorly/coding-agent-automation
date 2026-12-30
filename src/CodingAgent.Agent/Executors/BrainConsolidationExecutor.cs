@@ -115,7 +115,8 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             // 6. Validate and record review outcome (spec 054, Task 7B)
             var review = await ValidateBrainReviewAsync(job, workspacePath, baseCommitSha, ct);
 
-            // A format problem in one skill file or in review/pending.md is mechanical: give the agent one repair round before refusing.
+            // A format problem in one skill file or in review/pending.md, or too many removed skill lines, can be fixed by
+            // the agent: give it one repair round before refusing.
             review = await RepairRefusedReviewAsync(job, agentProvider, baseCommitSha, review, onOutputLine, ct);
 
             // A refused review changes nothing: no commit, no push, and the inbox stays for a later run.
@@ -167,11 +168,15 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
         (string? refusalReason, string? refusalDetail, BrainConsolidationOutcome? outcome, bool validated) review,
         (TokenUsage? Diff, TokenUsage? Review, TokenUsage? Refinement) usage)
     {
+        var showDetail = review.refusalReason is { } reason
+            && review.refusalDetail is not null
+            && CodingAgent.Pipeline.Brain.BrainReviewRefusalReasons.DetailShownInMessage.Contains(reason);
+
         return new ConsolidationJobResult
         {
             JobId = job.JobId,
             Success = false,
-            ErrorMessage = $"Brain review refused: {review.refusalReason}",
+            ErrorMessage = showDetail ? $"Brain review refused: {review.refusalReason} ({review.refusalDetail})" : $"Brain review refused: {review.refusalReason}",
             BrainReviewRefusalReason = review.refusalReason,
             DiffSummaryTokenUsage = usage.Diff,
             ReviewTokenUsage = usage.Review,
@@ -499,7 +504,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     agentProvider,
                     new AgentRequest
                     {
-                        Prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt(reason, detail),
+                        Prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt(reason, detail, baseCommitSha),
                         WorkspacePath = workspacePath,
                         Timeout = job.PipelineConfiguration.AgentTimeout,
                         UseResume = false
