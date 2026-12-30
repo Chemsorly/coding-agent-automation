@@ -1195,6 +1195,149 @@ public class AgentCodingPageComponentTests : BunitContext
         component.Markup.Should().NotContain("Start Loop");
     }
 
+    // ── Toggle and Undo ───────────────────────────────────────────────────────
+
+    /// <summary>The second of two templates, so that a lookup which takes the first one fails the tests.</summary>
+    private static readonly PipelineJobTemplate SecondTemplate = new()
+    {
+        Id = "t-2",
+        Name = "Python Repo",
+        IssueProviderId = "ip-1",
+        RepoProviderId = "rp-1",
+        AgentRoutes = new Dictionary<WorkItemTaskType, AgentRoute>(),
+    };
+
+    [Theory]
+    [InlineData("Enable Python Repo", false, "Template disabled.", nameof(PipelineJobTemplate.Enabled))]
+    [InlineData("Enable Implementation for Python Repo", false, "Implementation disabled.", nameof(PipelineJobTemplate.ImplementationEnabled))]
+    [InlineData("Enable PR Review for Python Repo", false, "Review disabled.", nameof(PipelineJobTemplate.ReviewEnabled))]
+    [InlineData("Enable Decomposition for Python Repo", true, "Decomposition enabled.", nameof(PipelineJobTemplate.DecompositionEnabled))]
+    [InlineData("Enable Triage for Python Repo", true, "Triage enabled.", nameof(PipelineJobTemplate.TriageEnabled))]
+    [InlineData("Enable Housekeeping for Python Repo", true, "Housekeeping enabled.", nameof(PipelineJobTemplate.HousekeepingEnabled))]
+    [InlineData("Enable Branch Cleanup for Python Repo", true, "Branch cleanup enabled.", nameof(PipelineJobTemplate.HousekeepingBranchCleanupEnabled))]
+    public async Task Toggle_ThenUndo_SavesTheNewValueAndThenTheOldOne(string ariaLabel, bool value, string message, string property)
+    {
+        var saved = SeedTwoTemplatesAndRecordSaves();
+        var component = Render<AgentCoding>();
+        component.FindAll("button.feature-badge-bar")[1].Click();
+
+        component.Find($"input[aria-label='{ariaLabel}']").Change(value);
+
+        component.Find(".undo-snackbar-message").TextContent.Should().Be(message);
+        component.FindAll(".template-table tbody tr")[1].QuerySelector(".inline-status-saved")!.TextContent.Should().Be("Saved");
+
+        await ClickUndoAsync(component);
+
+        saved.Should().Equal(
+            With(SecondTemplate, property, value) with { AgentRoutes = null },
+            SecondTemplate with { AgentRoutes = null });
+        component.Find($"input[aria-label='{ariaLabel}']").HasAttribute("checked").Should().Be(!value);
+        component.FindAll(".settings-status-toast.status-error").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Undo_WhenTheSaveFails_ShowsTheErrorAndKeepsTheNewValue()
+    {
+        _mockSettings.SetupSequence(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask)
+            .Returns(Task.FromException(new InvalidOperationException("save failed")));
+        var component = Render<AgentCoding>();
+        component.Find("input[aria-label='Enable DotNet Repo']").Change(false);
+
+        await ClickUndoAsync(component);
+
+        ShownError(component).Should().Be("Failed to save: save failed");
+        component.Find("input[aria-label='Enable DotNet Repo']").HasAttribute("checked").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Undo_WhenItSucceeds_KeepsAnEarlierError()
+    {
+        _mockSettings.SetupSequence(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask)
+            .Returns(Task.FromException(new InvalidOperationException("save failed")))
+            .Returns(Task.CompletedTask);
+        var component = Render<AgentCoding>();
+        component.Find("button.feature-badge-bar").Click();
+        component.Find("input[aria-label='Enable Implementation for DotNet Repo']").Change(false);
+        // A failed toggle shows no snackbar, so the one of the first toggle stays.
+        component.Find("input[aria-label='Enable PR Review for DotNet Repo']").Change(false);
+
+        await ClickUndoAsync(component);
+
+        _mockSettings.Verify(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+        ShownError(component).Should().Be("Failed to save: save failed");
+    }
+
+    [Fact]
+    public async Task Undo_AppliesToTheTemplateAsItIsNow()
+    {
+        var saved = SeedTwoTemplatesAndRecordSaves();
+        var component = Render<AgentCoding>();
+        component.Find("input[aria-label='Enable Python Repo']").Change(false);
+        var templates = Services.GetRequiredService<AgentCodingPageService>().Templates;
+        templates[1] = templates[1] with { Name = "Renamed Repo" };
+
+        await ClickUndoAsync(component);
+
+        saved.Should().HaveCount(2);
+        saved[1].Should().Be(SecondTemplate with { Name = "Renamed Repo", AgentRoutes = null });
+    }
+
+    [Fact]
+    public async Task Undo_WhenTheTemplateIsGone_SavesNothing()
+    {
+        var saved = SeedTwoTemplatesAndRecordSaves();
+        var component = Render<AgentCoding>();
+        component.Find("input[aria-label='Enable Python Repo']").Change(false);
+        Services.GetRequiredService<AgentCodingPageService>().Templates.RemoveAll(t => t.Id == SecondTemplate.Id);
+
+        await ClickUndoAsync(component);
+
+        saved.Should().HaveCount(1);
+        Renderer.UnhandledException.IsCompleted.Should().BeFalse("the undo stops when the template is gone");
+    }
+
+    /// <summary>Two templates of the default project; returns every template the page saves, in order.</summary>
+    private List<PipelineJobTemplate> SeedTwoTemplatesAndRecordSaves()
+    {
+        _mockProjectStore.Setup(s => s.LoadProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineProject>
+        {
+            new() { Id = WellKnownIds.DefaultProjectId, Name = "Default", Enabled = true, TemplateIds = ["t-1", SecondTemplate.Id] },
+        });
+        _mockProjectStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineJobTemplate>
+        {
+            new() { Id = "t-1", Name = "DotNet Repo", IssueProviderId = "ip-1", RepoProviderId = "rp-1" },
+            SecondTemplate,
+        });
+
+        var saved = new List<PipelineJobTemplate>();
+        _mockSettings.Setup(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Callback<ProjectId, PipelineJobTemplate, CancellationToken>((_, template, _) => saved.Add(template))
+            .Returns(Task.CompletedTask);
+        return saved;
+    }
+
+    private static PipelineJobTemplate With(PipelineJobTemplate template, string property, bool value) => property switch
+    {
+        nameof(PipelineJobTemplate.Enabled) => template with { Enabled = value },
+        nameof(PipelineJobTemplate.ImplementationEnabled) => template with { ImplementationEnabled = value },
+        nameof(PipelineJobTemplate.ReviewEnabled) => template with { ReviewEnabled = value },
+        nameof(PipelineJobTemplate.DecompositionEnabled) => template with { DecompositionEnabled = value },
+        nameof(PipelineJobTemplate.TriageEnabled) => template with { TriageEnabled = value },
+        nameof(PipelineJobTemplate.HousekeepingEnabled) => template with { HousekeepingEnabled = value },
+        nameof(PipelineJobTemplate.HousekeepingBranchCleanupEnabled) => template with { HousekeepingBranchCleanupEnabled = value },
+        _ => throw new ArgumentOutOfRangeException(nameof(property), property, null),
+    };
+
+    // The snackbar cancels its dismiss timer before it runs the undo, so the undo only runs later:
+    // the click has to be awaited.
+    private static Task ClickUndoAsync(IRenderedComponent<AgentCoding> component) =>
+        component.Find(".undo-snackbar-btn").ClickAsync(new());
+
+    private static string ShownError(IRenderedComponent<AgentCoding> component) =>
+        component.Find(".settings-status-toast.status-error .toast-message").TextContent;
+
     // ── Toggle error paths ────────────────────────────────────────────────────
 
     [Fact]
@@ -1214,8 +1357,7 @@ public class AgentCodingPageComponentTests : BunitContext
             await (Task)method!.Invoke(component.Instance, [(template, false)])!;
         });
 
-        // Dispatch error message or exception — component must not crash
-        Assert.NotNull(component.Markup);
+        AssertShowsTheFailedSaveAndNoUndo(component);
     }
 
     [Fact]
@@ -1235,7 +1377,7 @@ public class AgentCodingPageComponentTests : BunitContext
             await (Task)method!.Invoke(component.Instance, [(template, true)])!;
         });
 
-        Assert.NotNull(component.Markup);
+        AssertShowsTheFailedSaveAndNoUndo(component);
     }
 
     [Fact]
@@ -1255,7 +1397,16 @@ public class AgentCodingPageComponentTests : BunitContext
             await (Task)method!.Invoke(component.Instance, [(template, true)])!;
         });
 
-        Assert.NotNull(component.Markup);
+        AssertShowsTheFailedSaveAndNoUndo(component);
+    }
+
+    // Calling a handler by reflection does not re-render the page, unlike a click in the browser.
+    private static void AssertShowsTheFailedSaveAndNoUndo(IRenderedComponent<AgentCoding> component)
+    {
+        component.Render();
+
+        ShownError(component).Should().Be("Failed to save: save failed");
+        component.FindAll(".undo-snackbar").Should().BeEmpty();
     }
 
     // ── Drawer prev/next page guards ──────────────────────────────────────────

@@ -217,114 +217,47 @@ public partial class AgentCoding : IDisposable
 
     private void OpenAddPipeline(string projectId) => Navigation.NavigateTo($"projects/{projectId}/pipelines/new");
 
-    private async Task ToggleTemplateEnabled((PipelineJobTemplate template, bool enabled) args)
-    {
-        var (success, error) = await PageService.ToggleTemplateEnabledAsync(args.template, args.enabled);
-        if (!success) { _errorMessage = error; return; }
-        _recentlyToggled.Add(args.template.Id); _ = ClearRecentlyToggledAfterDelay(args.template.Id);
-        var prev = !args.enabled;
-        var templateId = args.template.Id;
-        await _undoSnackbar.Show($"Template {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
-        {
-            var current = PageService.Templates.FirstOrDefault(t => t.Id == templateId);
-            if (current is null) return;
-            await PageService.ToggleTemplateEnabledAsync(current, prev);
-            await InvokeAsync(StateHasChanged);
-        });
-    }
+    private Task ToggleTemplateEnabled((PipelineJobTemplate template, bool enabled) args) =>
+        ToggleWithUndoAsync(args, "Template", PageService.ToggleTemplateEnabledAsync);
 
-    private async Task ToggleImplementationEnabled((PipelineJobTemplate template, bool enabled) args)
-    {
-        var (success, error) = await PageService.ToggleImplementationEnabledAsync(args.template, args.enabled);
-        if (!success) { _errorMessage = error; return; }
-        _recentlyToggled.Add(args.template.Id); _ = ClearRecentlyToggledAfterDelay(args.template.Id);
-        var prev = !args.enabled;
-        var templateId = args.template.Id;
-        await _undoSnackbar.Show($"Implementation {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
-        {
-            var current = PageService.Templates.FirstOrDefault(t => t.Id == templateId);
-            if (current is null) return;
-            await PageService.ToggleImplementationEnabledAsync(current, prev);
-            await InvokeAsync(StateHasChanged);
-        });
-    }
+    private Task ToggleImplementationEnabled((PipelineJobTemplate template, bool enabled) args) =>
+        ToggleWithUndoAsync(args, "Implementation", PageService.ToggleImplementationEnabledAsync);
 
-    private async Task ToggleReviewEnabled((PipelineJobTemplate template, bool enabled) args)
-    {
-        var (success, error) = await PageService.ToggleReviewEnabledAsync(args.template, args.enabled);
-        if (!success) { _errorMessage = error; return; }
-        _recentlyToggled.Add(args.template.Id); _ = ClearRecentlyToggledAfterDelay(args.template.Id);
-        var prev = !args.enabled;
-        var templateId = args.template.Id;
-        await _undoSnackbar.Show($"Review {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
-        {
-            var current = PageService.Templates.FirstOrDefault(t => t.Id == templateId);
-            if (current is null) return;
-            await PageService.ToggleReviewEnabledAsync(current, prev);
-            await InvokeAsync(StateHasChanged);
-        });
-    }
+    private Task ToggleReviewEnabled((PipelineJobTemplate template, bool enabled) args) =>
+        ToggleWithUndoAsync(args, "Review", PageService.ToggleReviewEnabledAsync);
 
-    private async Task ToggleDecompositionEnabled((PipelineJobTemplate template, bool enabled) args)
-    {
-        var (success, error) = await PageService.ToggleDecompositionEnabledAsync(args.template, args.enabled);
-        if (!success) { _errorMessage = error; return; }
-        _recentlyToggled.Add(args.template.Id); _ = ClearRecentlyToggledAfterDelay(args.template.Id);
-        var prev = !args.enabled;
-        var templateId = args.template.Id;
-        await _undoSnackbar.Show($"Decomposition {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
-        {
-            var current = PageService.Templates.FirstOrDefault(t => t.Id == templateId);
-            if (current is null) return;
-            await PageService.ToggleDecompositionEnabledAsync(current, prev);
-            await InvokeAsync(StateHasChanged);
-        });
-    }
+    private Task ToggleDecompositionEnabled((PipelineJobTemplate template, bool enabled) args) =>
+        ToggleWithUndoAsync(args, "Decomposition", PageService.ToggleDecompositionEnabledAsync);
 
-    private async Task ToggleTriageEnabled((PipelineJobTemplate template, bool enabled) args)
-    {
-        var (success, error) = await PageService.ToggleTriageEnabledAsync(args.template, args.enabled);
-        if (!success) { _errorMessage = error; return; }
-        _recentlyToggled.Add(args.template.Id); _ = ClearRecentlyToggledAfterDelay(args.template.Id);
-        var prev = !args.enabled;
-        var templateId = args.template.Id;
-        await _undoSnackbar.Show($"Triage {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
-        {
-            var current = PageService.Templates.FirstOrDefault(t => t.Id == templateId);
-            if (current is null) return;
-            await PageService.ToggleTriageEnabledAsync(current, prev);
-            await InvokeAsync(StateHasChanged);
-        });
-    }
+    private Task ToggleTriageEnabled((PipelineJobTemplate template, bool enabled) args) =>
+        ToggleWithUndoAsync(args, "Triage", PageService.ToggleTriageEnabledAsync);
 
-    private async Task ToggleHousekeepingEnabled((PipelineJobTemplate template, bool enabled) args)
-    {
-        var (success, error) = await PageService.ToggleHousekeepingEnabledAsync(args.template, args.enabled);
-        if (!success) { _errorMessage = error; return; }
-        _recentlyToggled.Add(args.template.Id); _ = ClearRecentlyToggledAfterDelay(args.template.Id);
-        var prev = !args.enabled;
-        var templateId = args.template.Id;
-        await _undoSnackbar.Show($"Housekeeping {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
-        {
-            var current = PageService.Templates.FirstOrDefault(t => t.Id == templateId);
-            if (current is null) return;
-            await PageService.ToggleHousekeepingEnabledAsync(current, prev);
-            await InvokeAsync(StateHasChanged);
-        });
-    }
+    private Task ToggleHousekeepingEnabled((PipelineJobTemplate template, bool enabled) args) =>
+        ToggleWithUndoAsync(args, "Housekeeping", PageService.ToggleHousekeepingEnabledAsync);
 
-    private async Task ToggleBranchCleanupEnabled((PipelineJobTemplate template, bool enabled) args)
+    private Task ToggleBranchCleanupEnabled((PipelineJobTemplate template, bool enabled) args) =>
+        ToggleWithUndoAsync(args, "Branch cleanup", PageService.ToggleBranchCleanupEnabledAsync);
+
+    /// <summary>
+    /// Saves one toggle of a template and offers to undo it. A save that fails, of the toggle or of the undo,
+    /// shows its error.
+    /// </summary>
+    private async Task ToggleWithUndoAsync(
+        (PipelineJobTemplate template, bool enabled) args,
+        string label,
+        Func<PipelineJobTemplate, bool, Task<(bool Success, string? Error)>> toggle)
     {
-        var (success, error) = await PageService.ToggleBranchCleanupEnabledAsync(args.template, args.enabled);
+        var (success, error) = await toggle(args.template, args.enabled);
         if (!success) { _errorMessage = error; return; }
         _recentlyToggled.Add(args.template.Id); _ = ClearRecentlyToggledAfterDelay(args.template.Id);
         var prev = !args.enabled;
         var templateId = args.template.Id;
-        await _undoSnackbar.Show($"Branch cleanup {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
+        await _undoSnackbar.Show($"{label} {(args.enabled ? EnabledWord : DisabledWord)}.", async () =>
         {
             var current = PageService.Templates.FirstOrDefault(t => t.Id == templateId);
             if (current is null) return;
-            await PageService.ToggleBranchCleanupEnabledAsync(current, prev);
+            var (undone, undoError) = await toggle(current, prev);
+            if (!undone) _errorMessage = undoError;
             await InvokeAsync(StateHasChanged);
         });
     }

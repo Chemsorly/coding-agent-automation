@@ -63,8 +63,7 @@ public sealed class ProjectEpicTrackerTests : BunitContext
     [InlineData("", null)]
     public async Task AProjectAdmin_ChoosesAnOwnTrackerOrNone(string chosen, string? expected)
     {
-        _connections.Setup(c => c.SetEpicTrackerAsync(Shop, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .Callback((string _, string? id, CancellationToken _) => _stored = _stored with { EpicIssueProviderId = id }).Returns(Task.CompletedTask);
+        TrackerRouteStores();
         PipelineProject? saved = null;
         _settings.Setup(c => c.SaveProjectAsync(It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
             .Callback((PipelineProject p, CancellationToken _) => saved = p).Returns(Task.CompletedTask);
@@ -88,8 +87,12 @@ public sealed class ProjectEpicTrackerTests : BunitContext
 
         cut.Find("[data-testid=project-epic-provider-select]").Change("own-1");
         await SaveAsync(cut);
+        // The refused tracker is not stored, so the next save tries it again instead of skipping it.
+        await SaveAsync(cut);
 
-        _statuses.Should().Equal(("Failed to save: This tracker is already used in another project.", true));
+        var refused = ("Failed to save: This tracker is already used in another project.", true);
+        _statuses.Should().Equal(refused, refused);
+        _connections.Verify(c => c.SetEpicTrackerAsync(Shop, "own-1", It.IsAny<CancellationToken>()), Times.Exactly(2));
         _settings.Verify(c => c.SaveProjectAsync(It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -127,5 +130,88 @@ public sealed class ProjectEpicTrackerTests : BunitContext
         _connections.Setup(c => c.GetConnectionsAsync(Shop, It.IsAny<CancellationToken>())).ReturnsAsync(new UiProjectConnections([], [], "gone", [], [], 0));
 
         Options(Show(TestAccess.Global(AccessRole.Admin))).Should().Contain(("Global issue trackers", "Name of gone"));
+    }
+
+    // ── The tracker after a save (issue #5170) ──────────────────────────
+
+    /// <summary>The project admin's tracker route stores on its own, before the project is saved.</summary>
+    private void TrackerRouteStores() =>
+        _connections.Setup(c => c.SetEpicTrackerAsync(Shop, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string? id, CancellationToken _) => _stored = _stored with { EpicIssueProviderId = id }).Returns(Task.CompletedTask);
+
+    [Fact]
+    public async Task ATrackerStoredBeforeARefusedProjectSave_CanStillBeChangedBack()
+    {
+        _stored = _stored with { EpicIssueProviderId = "own-1" };
+        TrackerRouteStores();
+        _settings.SetupSequence(c => c.SaveProjectAsync(It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Refused."))
+            .Returns(Task.CompletedTask);
+        var cut = Show(TestAccess.Scoped((Shop, AccessRole.Admin)));
+
+        cut.Find("[data-testid=project-epic-provider-select]").Change("");
+        await SaveAsync(cut);
+        cut.Find("[data-testid=project-epic-provider-select]").Change("own-1");
+        await SaveAsync(cut);
+
+        _connections.Verify(c => c.SetEpicTrackerAsync(Shop, "own-1", It.IsAny<CancellationToken>()), Times.Once);
+        _settings.Verify(c => c.SaveProjectAsync(
+            It.Is<PipelineProject>(p => p.EpicIssueProviderId == "own-1"), It.IsAny<CancellationToken>()), Times.Once);
+        _statuses.Should().Equal(("Failed to save: Refused.", true), ("Project overview saved.", false));
+    }
+
+    [Fact]
+    public async Task ATrackerStoredBeforeARefusedProjectSave_ReplacesTheGlobalOneOnThePage()
+    {
+        TrackerRouteStores();
+        _settings.Setup(c => c.SaveProjectAsync(It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Refused."));
+        var cut = Show(TestAccess.Scoped((Shop, AccessRole.Admin)));
+
+        cut.Find("[data-testid=project-epic-provider-select]").Change("own-1");
+        await SaveAsync(cut);
+
+        cut.FindAll("[data-testid=epic-tracker-warning]").Should().BeEmpty();
+        Options(cut).Should().Equal((null, "— None —"), ("Project issue trackers", "Name of own-1"));
+    }
+
+    [Fact]
+    public async Task AMissingTracker_LeavesTheListOnceAnotherOneIsSaved()
+    {
+        _stored = _stored with { EpicIssueProviderId = "gone" };
+        var cut = Show(TestAccess.Global(AccessRole.Admin));
+
+        cut.Find("[data-testid=project-epic-provider-select]").Change("global-2");
+        await SaveAsync(cut);
+
+        Options(cut).Select(o => o.Name).Should().Equal("— None —", "Name of global-1", "Name of global-2", "Name of own-1");
+    }
+
+    [Fact]
+    public async Task ATrackerStoredAfterAnotherProjectWasOpened_IsNotTakenForThatProject()
+    {
+        const string Payments = "0a620000-0000-4000-8000-00000000000c";
+        var pending = new TaskCompletionSource();
+        var saved = new List<PipelineProject>();
+        _stored = _stored with { BrainReadOnly = true };
+        _connections.Setup(c => c.SetEpicTrackerAsync(Shop, "own-1", It.IsAny<CancellationToken>())).Returns(pending.Task);
+        _connections.Setup(c => c.GetConnectionsAsync(Payments, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiProjectConnections([], [], null, [], [], 0));
+        _settings.Setup(c => c.GetProjectByIdAsync(Payments, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineProject { Id = Payments, Name = "Payments" });
+        _settings.Setup(c => c.SaveProjectAsync(It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
+            .Callback((PipelineProject p, CancellationToken _) => saved.Add(p)).Returns(Task.CompletedTask);
+        var cut = Show(TestAccess.Scoped((Shop, AccessRole.Admin), (Payments, AccessRole.Admin)));
+
+        cut.Find("[data-testid=project-epic-provider-select]").Change("own-1");
+        var save = SaveAsync(cut);
+        cut.Render(p => p.Add(s => s.ProjectId, Payments));
+        await cut.InvokeAsync(() => pending.SetResult());
+        await save;
+        await SaveAsync(cut);
+
+        saved.Select(p => p.Id).Should().Equal(Shop, Payments);
+        saved[0].BrainReadOnly.Should().BeTrue("the operator's fields come from the project that is saved");
+        _connections.Verify(c => c.SetEpicTrackerAsync(Payments, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }
