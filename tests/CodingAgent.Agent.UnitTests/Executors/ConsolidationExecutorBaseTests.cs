@@ -419,6 +419,18 @@ public class ConsolidationExecutorBaseTests
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("void error");
     }
 
+    [Fact]
+    public void WriteSteeringAndReport_Cancelled_Rethrows()
+    {
+        var executor = CreateExecutor();
+
+        var act = () => executor.InvokeWriteSteeringAndReport(
+            () => throw new OperationCanceledException("cancelled"), "job-1");
+
+        act.Should().Throw<OperationCanceledException>().WithMessage("cancelled");
+        _mockLogger.Invocations.Should().BeEmpty("a cancellation is not a failed write");
+    }
+
     private static object? ScalarValueOf(LogEvent logEvent, string propertyName) =>
         ((ScalarValue)logEvent.Properties[propertyName]).Value;
 
@@ -443,6 +455,9 @@ public class ConsolidationExecutorBaseTests
         public static string InvokeResolveWorkspacePath(ConsolidationJobMessage job) => ResolveWorkspacePath(job);
         public static ConsolidationJobResult InvokeCreateFailureResult(string jobId, string msg) => CreateFailureResult(jobId, msg);
         public static ConsolidationJobResult InvokeCreateCancelledResult(string jobId) => CreateCancelledResult(jobId);
+
+        public void InvokeWriteSteeringAndReport(Func<IReadOnlyList<string>> write, string jobId)
+            => WriteSteeringAndReport(write, AgentProviderType.KiroCli, null, null, jobId, onOutputLine: null);
 
         public Task<(AgentResult Result, ConsolidationJobResult? Failure)> InvokeExecuteAgentAndCheckAsync(
             IAgentProvider agentProvider, AgentRequest request, string jobId, CancellationToken ct,

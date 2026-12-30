@@ -92,7 +92,7 @@ internal static class BrainSkillsWriter
             return false;
 
         Directory.CreateDirectory(steeringDir);
-        File.WriteAllText(filePath, WriteSteeringStep.FormatKiroFile(text));
+        File.WriteAllText(filePath, PipelineSteeringWriter.FormatKiroFile(text));
         return true;
     }
 }

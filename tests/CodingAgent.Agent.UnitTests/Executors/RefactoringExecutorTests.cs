@@ -142,6 +142,161 @@ public class RefactoringExecutorTests : IDisposable
         return (result, [.. requests], [.. lines]);
     }
 
+    // ── Steering of the project and the repository (issue #5136) ──────────────────────────────
+
+    private ConsolidationJobMessage CreateSteeringJob(string? projectSteering, string? repoSteering)
+    {
+        var job = CreateJob();
+        return new ConsolidationJobMessage
+        {
+            JobId = job.JobId,
+            Type = job.Type,
+            TemplateId = job.TemplateId,
+            TemplateName = job.TemplateName,
+            ProviderConfigs = job.ProviderConfigs,
+            PipelineConfiguration = job.PipelineConfiguration,
+            ProjectSteeringContent = projectSteering,
+            RepoSteeringContent = repoSteering
+        };
+    }
+
+    /// <summary>
+    /// Runs a scan that finds nothing. <paramref name="atFirstAgentCall"/> reads the workspace when the agent is first
+    /// called: what the agent finds there is what counts.
+    /// </summary>
+    private async Task<(ConsolidationJobResult Result, List<string> Lines)> RunSteeringScanAsync(
+        ConsolidationJobMessage job, AgentProviderType providerType, Action<string> atFirstAgentCall,
+        string? claudeRulesDirectory = null, string? openCodeDirectory = null, Action<string>? atClone = null)
+    {
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var calls = 0;
+        _mockRepoProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, CancellationToken>((path, _) =>
+            {
+                RefactoringTestWorkspace.WriteProposals(path, "[]");
+                atClone?.Invoke(path);
+            })
+            .Returns(Task.CompletedTask);
+        _mockAgentProvider.Setup(x => x.ProviderType).Returns(providerType);
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback(() =>
+            {
+                if (Interlocked.Increment(ref calls) == 1) atFirstAgentCall(Path.Combine(_tempDir, job.JobId));
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["Done."] });
+
+        var result = await new RefactoringExecutor(_mockLogger.Object, null, claudeRulesDirectory, openCodeDirectory)
+            .ExecuteAsync(
+                job, _mockRepoProvider.Object, null, _mockIssueProvider.Object, _mockAgentProvider.Object,
+                CancellationToken.None, onOutputLine: lines.Enqueue);
+        calls.Should().BePositive("the scan has to reach the agent");
+        return (result, [.. lines]);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_KiroCli_WritesBothSteeringFilesBeforeTheAgentRuns()
+    {
+        (string? Project, string? Repo) seen = default;
+
+        var (result, lines) = await RunSteeringScanAsync(
+            CreateSteeringJob("project steering", "repository steering"), AgentProviderType.KiroCli,
+            workspace => seen = SteeringTestFiles.Read(Path.Combine(workspace, ".kiro", "steering")));
+
+        result.Success.Should().BeTrue();
+        seen.Project.Should().Contain("project steering").And.NotContain("repository steering");
+        seen.Repo.Should().Contain("repository steering").And.NotContain("project steering");
+        lines.Should().ContainSingle(l => l.Contains("pipeline steering"))
+            .Which.Should().Be("📋 Wrote pipeline steering (project+repo) to .kiro/steering/");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_KiroCliWithoutSteering_CreatesNoKiroFolder()
+    {
+        var kiroFolderSeen = true;
+
+        var (result, lines) = await RunSteeringScanAsync(
+            CreateSteeringJob(null, null), AgentProviderType.KiroCli,
+            workspace => kiroFolderSeen = Directory.Exists(Path.Combine(workspace, ".kiro")));
+
+        result.Success.Should().BeTrue();
+        kiroFolderSeen.Should().BeFalse();
+        lines.Should().NotContain(l => l.Contains("pipeline steering"));
+    }
+
+    [Theory]
+    [InlineData(AgentProviderType.ClaudeCode, "claude-rules")]
+    [InlineData(AgentProviderType.OpenCode, "opencode")]
+    public async Task ExecuteAsync_SteeringOutsideTheWorkspace_IsWrittenIntoThePassedDirectory(
+        AgentProviderType providerType, string directoryName)
+    {
+        var expectedDirectory = Path.Combine(_tempDir, directoryName);
+        (string? Project, string? Repo) seen = default;
+        var kiroFolderSeen = true;
+
+        var (result, lines) = await RunSteeringScanAsync(
+            CreateSteeringJob("project steering", "repository steering"), providerType,
+            workspace =>
+            {
+                seen = SteeringTestFiles.Read(expectedDirectory);
+                kiroFolderSeen = Directory.Exists(Path.Combine(workspace, ".kiro"));
+            },
+            claudeRulesDirectory: Path.Combine(_tempDir, "claude-rules"),
+            openCodeDirectory: Path.Combine(_tempDir, "opencode"));
+
+        result.Success.Should().BeTrue();
+        seen.Project.Should().Contain("project steering");
+        seen.Repo.Should().Contain("repository steering");
+        kiroFolderSeen.Should().BeFalse();
+        lines.Should().ContainSingle(l => l.Contains("pipeline steering"))
+            .Which.Should().Be($"📋 Wrote pipeline steering (project+repo) to {expectedDirectory}");
+    }
+
+    /// <summary>A long-lived agent runs many jobs: the steering of an earlier job must not reach this scan.</summary>
+    [Fact]
+    public async Task ExecuteAsync_ClaudeCodeWithoutSteering_RemovesTheSteeringOfAnEarlierJob()
+    {
+        var claudeRules = Path.Combine(_tempDir, "claude-rules");
+        Directory.CreateDirectory(claudeRules);
+        File.WriteAllText(Path.Combine(claudeRules, "pipeline-project.md"), "of another project");
+        File.WriteAllText(Path.Combine(claudeRules, "pipeline-repo.md"), "of another repository");
+        (string? Project, string? Repo) seen = ("not read", "not read");
+
+        var (result, lines) = await RunSteeringScanAsync(
+            CreateSteeringJob(null, null), AgentProviderType.ClaudeCode,
+            _ => seen = SteeringTestFiles.Read(claudeRules),
+            claudeRulesDirectory: claudeRules, openCodeDirectory: Path.Combine(_tempDir, "opencode"));
+
+        result.Success.Should().BeTrue();
+        seen.Project.Should().BeNull();
+        seen.Repo.Should().BeNull();
+        lines.Should().NotContain(l => l.Contains("pipeline steering"));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SteeringCannotBeWritten_LogsAWarningAndGoesOn()
+    {
+        var job = CreateSteeringJob("project steering", "repository steering");
+
+        var (result, lines) = await RunSteeringScanAsync(
+            job, AgentProviderType.KiroCli, _ => { },
+            atClone: workspace =>
+            {
+                // A file where the steering directory belongs makes the write fail.
+                Directory.CreateDirectory(Path.Combine(workspace, ".kiro"));
+                File.WriteAllText(Path.Combine(workspace, ".kiro", "steering"), "");
+            });
+
+        result.Success.Should().BeTrue();
+        lines.Should().NotContain(l => l.Contains("pipeline steering"));
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<Exception>(e => e is IOException),
+            It.Is<string>(t => t.Contains("failed to write steering files")),
+            "Refactoring detection",
+            job.JobId), Times.Once);
+    }
+
     /// <summary>The context extraction of Phase 0 is retried: one busy answer does not fail the scan.</summary>
     [Fact]
     public async Task ExecuteAsync_ContextExtractionProviderRateLimit_IsRetried()

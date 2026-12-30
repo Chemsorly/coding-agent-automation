@@ -147,6 +147,31 @@ public class WorkItemExecutorRouterTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_ConsolidationTask_PassesTheSteeringOn()
+    {
+        // Consolidation agents must follow the project's and the repository's steering, as pipeline runs do
+        ConsolidationJobMessage? captured = null;
+        var consolidationExecutor = new Mock<IConsolidationExecutor>();
+        consolidationExecutor
+            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Callback<ConsolidationJobMessage, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
+            .ReturnsAsync(new ConsolidationJobResult { JobId = "test-job-1", Success = true });
+        var router = new WorkItemExecutorRouter(
+            Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
+        var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation) with
+        {
+            ProjectSteeringContent = "project steering",
+            RepoSteeringContent = "repository steering"
+        };
+
+        await router.ExecuteAsync(assignment, () => CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
+
+        captured.Should().NotBeNull();
+        captured!.ProjectSteeringContent.Should().Be("project steering");
+        captured.RepoSteeringContent.Should().Be("repository steering");
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ConsolidationTask_PassesTheSecretsOfProjectAndRepositoryOn()
     {
         // The OpenCode server gets these secrets for every work item, so consolidation must know them to mask them

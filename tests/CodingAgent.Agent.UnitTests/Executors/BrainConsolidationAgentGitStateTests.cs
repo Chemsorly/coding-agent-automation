@@ -169,6 +169,30 @@ public sealed class BrainConsolidationAgentGitStateTests : IDisposable
         _brain.RemoteFiles()[BrainLayout.GeneralSkillPath].Should().Be(ReviewedSkill);
     }
 
+    /// <summary>
+    /// The steering files of a Kiro review lie in the clone while the agent runs. They do not count against the review
+    /// and do not reach the brain.
+    /// </summary>
+    [Fact]
+    public async Task WhenAKiroReviewHasSteering_PushesTheReviewWithoutTheSteeringFiles()
+    {
+        (string? Project, string? Repo) seen = default;
+
+        var result = await RunAsync(
+            clone =>
+            {
+                seen = SteeringTestFiles.Read(Path.Combine(clone, ".kiro", "steering"));
+                Write(clone, BrainLayout.GeneralSkillPath, ReviewedSkill);
+            },
+            projectSteering: "project steering", repoSteering: "repository steering");
+
+        seen.Project.Should().Contain("project steering", "the review has to run with the steering files in the clone");
+        seen.Repo.Should().Contain("repository steering");
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _brain.RemoteFiles()[BrainLayout.GeneralSkillPath].Should().Be(ReviewedSkill);
+        _brain.RemoteFiles().Keys.Should().NotContain(path => path.StartsWith(".kiro/", StringComparison.Ordinal));
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -176,7 +200,8 @@ public sealed class BrainConsolidationAgentGitStateTests : IDisposable
     /// call and writes a valid review summary. The adversarial review is off, so a repair round is the only other call.
     /// </summary>
     private async Task<ConsolidationJobResult> RunAsync(
-        Action<string> agentChangesTheClone, Dictionary<string, string>? agentSecrets = null)
+        Action<string> agentChangesTheClone, Dictionary<string, string>? agentSecrets = null,
+        string? projectSteering = null, string? repoSteering = null)
     {
         var calls = 0;
         _agent
@@ -203,7 +228,9 @@ public sealed class BrainConsolidationAgentGitStateTests : IDisposable
                 TransientRetryDelay = TimeSpan.Zero
             },
             LastSuccessfulRunUtc = DateTime.UtcNow.AddDays(-7),
-            AgentSecrets = agentSecrets ?? new Dictionary<string, string>()
+            AgentSecrets = agentSecrets ?? new Dictionary<string, string>(),
+            ProjectSteeringContent = projectSteering,
+            RepoSteeringContent = repoSteering
         };
 
         var executor = new BrainConsolidationExecutor(Serilog.Core.Logger.None, new BrainUpdateService(Serilog.Core.Logger.None));

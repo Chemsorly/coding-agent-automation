@@ -54,6 +54,55 @@ public class BrainReviewValidatorTests
         result.Reason.Should().Be(BrainReviewRefusalReasons.DisallowedPath);
     }
 
+    [Theory]
+    [InlineData(".kiro/steering/pipeline-project.md")]
+    [InlineData(".kiro/steering/pipeline-repo.md")]
+    [InlineData(".kiro/steering/pipeline-brain.md")]
+    public void Validate_PipelineSteeringFile_IsAccepted(string path)
+    {
+        // The pipeline writes these into the clone for Kiro; they are never committed
+        var input = MakeInput(
+            changes: [new BrainPathChange(path, BrainPathChangeKind.Added)],
+            newContents: new Dictionary<string, string?> { [path] = "steering" });
+
+        var result = BrainReviewValidator.Validate(input);
+
+        result.IsValid.Should().BeTrue(result.Detail);
+    }
+
+    [Theory]
+    [InlineData(".kiro/steering/other.md")]
+    [InlineData(".kiro/settings/mcp.json")]
+    [InlineData(".kiro/steering/pipeline-project.md.bak")]
+    [InlineData("projects/x/.kiro/steering/pipeline-project.md")]
+    public void Validate_AnyOtherKiroFile_IsRefused(string path)
+    {
+        var input = MakeInput(
+            changes: [new BrainPathChange(path, BrainPathChangeKind.Added)],
+            newContents: new Dictionary<string, string?> { [path] = "data" });
+
+        var result = BrainReviewValidator.Validate(input);
+
+        result.IsValid.Should().BeFalse();
+        result.Reason.Should().Be(BrainReviewRefusalReasons.DisallowedPath);
+    }
+
+    [Fact]
+    public void Validate_PipelineSteeringFileBesideADisallowedFile_RefusesTheDisallowedOne()
+    {
+        var input = MakeInput(
+            changes:
+            [
+                new BrainPathChange(".kiro/steering/pipeline-project.md", BrainPathChangeKind.Added),
+                new BrainPathChange(".kiro/steering/other.md", BrainPathChangeKind.Added)
+            ]);
+
+        var result = BrainReviewValidator.Validate(input);
+
+        result.Reason.Should().Be(BrainReviewRefusalReasons.DisallowedPath);
+        result.Detail.Should().Be(".kiro/steering/other.md");
+    }
+
     [Fact]
     public void Validate_SkillFileMissingMarker_ReturnsMissingMarker()
     {

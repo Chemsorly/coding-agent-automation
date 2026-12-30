@@ -50,6 +50,27 @@ public abstract class ConsolidationExecutorBase
         Path.Combine(job.PipelineConfiguration.WorkspaceBaseDirectory, job.JobId);
 
     /// <summary>
+    /// Runs <paramref name="write"/>, which writes the steering of the project and the repository, and reports what it
+    /// wrote. A failed write is logged as a warning and the run goes on without it, as a pipeline run does.
+    /// </summary>
+    protected void WriteSteeringAndReport(
+        Func<IReadOnlyList<string>> write, AgentProviderType providerType,
+        string? claudeRulesDirectory, string? openCodeDirectory,
+        string jobId, Action<string>? onOutputLine)
+    {
+        try
+        {
+            var written = write();
+            if (written.Count > 0)
+                onOutputLine?.Invoke(PipelineSteeringWriter.DescribeWritten(written, providerType, claudeRulesDirectory, openCodeDirectory));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "{ExecutorName} run {RunId} failed to write steering files, continuing without them", ExecutorName, jobId);
+        }
+    }
+
+    /// <summary>
     /// Sends an agent request and, when the model provider answers with a rate limit or an overload, sends it again
     /// after the job's <c>TransientRetryDelay</c> (see <see cref="ProviderBusyRetry"/>), as a pipeline run does. A consolidation
     /// has no pipeline run, so unlike there nothing monitors the call for silence. Each retry is logged as a warning and
