@@ -78,26 +78,29 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
 
         // Once the item is Failed every other path loses the swap, so nothing below may abort the requeue: the new item
         // is created before the run is ended (its label swap would let the issue loop queue the issue first), its
-        // creation is retried, and the pause and the run's end only log their failures.
+        // creation is retried, and the pause and the run's end only log their failures. Nothing below gets the caller's
+        // token, because the agent's retry loses the swap and cannot repair a dropped request. A cancellation caught
+        // below is therefore a dependency's own timeout, a failure like any other.
 
         // 2. Pause the credential of the route the item ran on.
-        var intended = await PauseCredentialAsync(before, failedCredential, failure, detail, now, ct);
+        var intended = await PauseCredentialAsync(before, failedCredential, failure, detail, now, CancellationToken.None);
 
         // 3. The same work, queued again; held until the credential is available.
         var newId = Guid.Empty;
         var refused = false;
         if (request is not null)
-            (newId, refused) = await QueueAgainAsync(before, request, intended, now, ct);
+            (newId, refused) = await QueueAgainAsync(before, request, intended, now, CancellationToken.None);
         else
             _log.Error("Work item {WorkItemId}'s request cannot be read; it was ended but not queued again", workItemId);
 
         // 4. End the run: history row, queue label back, agent state, Job. A refused job gets no queue label: the tracker
         // may be another project's now, whose loop would start a run (spec 062 DD3).
-        await EndRunAsync(before, request, refused ? $"Not queued again. {JobConnectionCheck.RefusalText}" : text, !refused, ct);
+        await EndRunAsync(before, request, refused ? $"Not queued again. {JobConnectionCheck.RefusalText}" : text, !refused,
+            CancellationToken.None);
 
         // 5. The outcome of the ended attempt.
         var (duration, runTypeTag, _, projectName, providerTag, modelTag) =
-            await RunOutcomeTelemetry.ResolveRunContextAsync(workItemId, dbFactory, ct);
+            await RunOutcomeTelemetry.ResolveRunContextAsync(workItemId, dbFactory, CancellationToken.None);
         RunOutcomeTelemetry.RecordRunOutcomeMetrics(
             runTypeTag, "requeued", "provider_unavailable", projectName, duration, providerTag, modelTag);
 
@@ -169,7 +172,7 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
         {
             await pauses.PauseAsync(intended, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             _log.Error(ex, "Pausing credential {Credential} for work item {WorkItemId} failed; the work is still queued again",
                 credential, before.Id);
@@ -193,7 +196,7 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
                     restoreQueueLabel),
                 ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             _log.Error(ex, "Ending the run of work item {WorkItemId} after its requeue failed", before.Id);
         }
@@ -240,13 +243,13 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
                     before.Id, outcome);
                 return (Guid.Empty, false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && attempt < attempts)
+            catch (Exception ex) when (attempt < attempts)
             {
                 _log.Warning(ex, "Queueing work item {WorkItemId} again failed (attempt {Attempt} of {Attempts}); retrying",
                     before.Id, attempt, attempts);
                 await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), time, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
                 _log.Error(ex, "Work item {WorkItemId} was ended but could not be queued again", before.Id);
                 return (Guid.Empty, false);
@@ -270,7 +273,7 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
             foreach (var pause in await pauses.LoadAllAsync(ct))
                 active[pause.Credential] = pause;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             _log.Warning(ex, "Active credential pauses cannot be read for work item {WorkItemId}; holding by the failure's own pause", before.Id);
         }
