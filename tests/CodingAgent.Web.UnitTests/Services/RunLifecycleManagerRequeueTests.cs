@@ -151,27 +151,6 @@ public sealed class RunLifecycleManagerRequeueTests
         _jobs.Verify(j => j.TryDeleteJobForRunAsync(new RunId("run-refused"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    /// <summary>
-    /// An epic check goes back to agent:epic-check. A run rebuilt from its work item after a state loss does not carry
-    /// the flag, so the flag of the target counts too.
-    /// </summary>
-    [Theory]
-    [InlineData(true, false)]  // the run in memory says so
-    [InlineData(null, true)]   // no run in memory: only the RequeueTarget
-    [InlineData(false, true)]  // a rebuilt run lacks the flag
-    public async Task Requeue_EpicCheck_RestoresAgentEpicCheck(bool? runIsEpicCheck, bool targetIsEpicCheck)
-    {
-        if (runIsEpicCheck is { } isEpicCheck)
-            AddRun("run-e", PipelineRunType.Triage).IsEpicCheck = isEpicCheck;
-
-        await _sut.RequeueRunAsync(new RunId("run-e"), "Requeued",
-            Target(PipelineRunType.Triage) with { IsEpicCheck = targetIsEpicCheck }, CancellationToken.None);
-
-        _labels.Verify(l => l.SwapLabelAsync("ip-1", "org/repo#7", AgentLabels.EpicCheck, LabelTargetKind.Issue,
-            It.IsAny<CancellationToken>()), Times.Once);
-        _labels.VerifyNoOtherCalls();
-    }
-
     [Fact]
     public async Task WhenAgentIsBusyOnTheRun_ShouldClearItsActiveJob()
     {

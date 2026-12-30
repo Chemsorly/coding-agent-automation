@@ -51,8 +51,8 @@
         <div class="triage-head">
             <div style="min-width: 0;">
                 <div class="triage-pills">
-                    <span class="triage-pill is-type"><Icon Name="@(record.IsEpicCheck ? "puzzle" : "stethoscope")" Size="13" /> @(record.IsEpicCheck ? "Epic check" : "Triage")</span>
-                    <span class="triage-pill is-@TriageDisplay.StatusTone(status)" data-testid="triage-status"><span class="dot"></span>@TriageDisplay.StatusLabel(status, record.IsEpicCheck)</span>
+                    <span class="triage-pill is-type"><Icon Name="stethoscope" Size="13" /> Triage</span>
+                    <span class="triage-pill is-@TriageDisplay.StatusTone(status)" data-testid="triage-status"><span class="dot"></span>@TriageDisplay.StatusLabel(status)</span>
                     @if (record.Attempts.Count > 0)
                     {
                         <span class="cockpit-chip" style="margin: 0;">Attempt @record.Attempts.Count</span>
@@ -114,13 +114,6 @@
         {
             <div class="triage-warnbox" data-testid="triage-dismissed">
                 Dismissed by @(record.DismissedBy ?? "someone")@(string.IsNullOrWhiteSpace(record.DismissReason) ? "." : $": “{record.DismissReason}”") It can still be re-run.
-            </div>
-        }
-
-        @if (status == TriageStatus.GoalsMet)
-        {
-            <div class="triage-warnbox" data-testid="triage-goals-met">
-                Every goal of the epic is met. You can close the epic in the tracker.
             </div>
         }
 
@@ -194,10 +187,7 @@
                                 }
                                 <div class="triage-draft-body">
                                     <div class="triage-draft-top">
-                                        @if (!record.IsEpicCheck)
-                                        {
-                                            <span class="triage-pill is-@TriageDisplay.KindTone(d.Kind)">@TriageDisplay.KindLabel(d.Kind)</span>
-                                        }
+                                        <span class="triage-pill is-@TriageDisplay.KindTone(d.Kind)">@TriageDisplay.KindLabel(d.Kind)</span>
                                         <span class="cockpit-chip triage-mono" style="margin: 0;">@d.TargetRepository</span>
                                         @if (!string.IsNullOrWhiteSpace(d.Size))
                                         {
@@ -278,7 +268,7 @@
                     <section class="cockpit-card cockpit-card-pad" style="display: flex; flex-direction: column; gap: 8px;" data-testid="triage-issue-source">
                         <h2 style="margin: 0; font-size: 15px;">Tracker issue</h2>
                         <p class="triage-text">
-                            @(record.IsEpicCheck ? "Checked" : "Triaged") because of the <span class="sidebar-label @(record.IsEpicCheck ? "label-agent-epic-check" : "label-agent-triage")">@(record.IsEpicCheck ? AgentLabels.EpicCheck : AgentLabels.Triage)</span> label on
+                            Triaged because of the <span class="sidebar-label label-agent-triage">agent:triage</span> label on
                             @if (TriageDisplay.SafeLink(record.IssueUrl) is { } link)
                             {
                                 <a href="@link" target="_blank" rel="noopener noreferrer">issue #@record.IssueIdentifier ↗</a>
@@ -454,7 +444,7 @@
         }
 
         <TriageDraftEditor Draft="_editing" Context="@EditorContext" Repositories="_repositories" Busy="_editBusy" Error="@_editError"
-                           HideKind="record.IsEpicCheck" OnSave="SaveDraftAsync" OnReset="ResetDraftAsync" OnClose="CloseEditor" />
+                           OnSave="SaveDraftAsync" OnReset="ResetDraftAsync" OnClose="CloseEditor" />
     }
 </div>
 
@@ -692,8 +682,7 @@
         if (detail.Record.Source == TriageSource.Issue && !IsRunning)
         {
             _rerunRequested = true;
-            var label = detail.Record.IsEpicCheck ? AgentLabels.EpicCheck : AgentLabels.Triage;
-            _notice = $"The feedback is posted on issue #{detail.Record.IssueIdentifier} and its label is set to {label}. " +
+            _notice = $"The feedback is posted on issue #{detail.Record.IssueIdentifier} and its label is set to agent:triage. " +
                       "The next attempt starts when the loop picks it up; this page shows it then.";
         }
     }

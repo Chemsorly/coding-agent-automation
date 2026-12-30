@@ -368,23 +368,6 @@ public sealed class PostgresTriageStoreTests : IDisposable
         saved!.Title.Should().Be("#431");
     }
 
-    [Fact]
-    public async Task RecordAttemptStart_OverwritesWhetherTheTriageIsAnEpicCheck()
-    {
-        var first = await Store().RecordAttemptStartAsync(Start("w1"));
-        var second = await Store().RecordAttemptStartAsync(Start("w2") with { IsEpicCheck = true });
-        var stored = await Store().GetAsync(first!.Id);
-        var listed = (await Store().ListAsync(new TriageListQuery())).Items.Single();
-        var third = await Store().RecordAttemptStartAsync(Start("w3"));
-
-        first.IsEpicCheck.Should().BeFalse();
-        second!.IsEpicCheck.Should().BeTrue();
-        stored!.IsEpicCheck.Should().BeTrue();
-        listed.Facts.IsEpicCheck.Should().BeTrue("the list reads the facts, not the record");
-        third!.IsEpicCheck.Should().BeFalse();
-        (await Store().GetAsync(first.Id))!.IsEpicCheck.Should().BeFalse();
-    }
-
     // ── Backfill ─────────────────────────────────────────────────────────────
 
     [Fact]

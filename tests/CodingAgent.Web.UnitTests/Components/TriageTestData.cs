@@ -62,39 +62,6 @@ internal static class TriageTestData
         ],
     };
 
-    /// <summary>An epic check with gaps. The met goals are first and last, so the page's order shows.</summary>
-    public static TriageResult GapsFound(params TriageDraft[] drafts) => new()
-    {
-        Verdict = TriageVerdict.GapsFound,
-        Summary = "Only a part of the export is delivered.",
-        Goals =
-        [
-            new EpicGoal { Text = "Export as CSV", State = EpicGoalState.Met, Explanation = "The export page has a CSV button." },
-            new EpicGoal { Text = "Export as `PDF` with **page breaks**", State = EpicGoalState.Partly, Explanation = "No `break-before` rule; **tables** split." },
-            new EpicGoal { Text = "Schedule an export", State = EpicGoalState.Missing, Explanation = "   " },
-            new EpicGoal { Text = "Filter by date", State = EpicGoalState.Partly },
-            new EpicGoal { Text = "Download from the list", State = EpicGoalState.Met },
-        ],
-        Investigated = [new TriageCheck { Check = "Export page", Where = "code · storefront-web", Result = "CSV only" }],
-        Drafts = drafts,
-    };
-
-    /// <summary>An epic check that found every goal met, so it has no drafts.</summary>
-    public static TriageResult GoalsMet() => new()
-    {
-        Verdict = TriageVerdict.GoalsMet,
-        Summary = "The export is delivered.",
-        Goals =
-        [
-            new EpicGoal { Text = "Export as CSV", State = EpicGoalState.Met },
-            new EpicGoal { Text = "Export as PDF", State = EpicGoalState.Met },
-        ],
-        Investigated = [new TriageCheck { Check = "Export page", Where = "code · storefront-web", Result = "both formats" }],
-    };
-
-    /// <summary>The list row of an epic check.</summary>
-    public static TriageListItem AsEpicCheck(TriageListItem item) => item with { Facts = item.Facts with { IsEpicCheck = true } };
-
     public static TriageAttempt Attempt(string workItemId, TriageResult? result = null, TriageAttemptOutcome? outcome = null, string? failure = null) => new()
     {
         WorkItemId = workItemId,
@@ -140,26 +107,26 @@ internal static class TriageTestData
 
     public static TriageListItem ListItem(TriageStatus status, string title = "Checkout returns 502", TriageSource source = TriageSource.Operator,
         TriageVerdict? verdict = null, int drafts = 0, int created = 0, string? issueUrl = null) => new()
+    {
+        Id = Guid.NewGuid(),
+        ProjectId = ShopProjectId,
+        Source = source,
+        Title = title,
+        IssueIdentifier = source == TriageSource.Issue ? "431" : null,
+        Status = status,
+        Facts = new TriageListFacts
         {
-            Id = Guid.NewGuid(),
-            ProjectId = ShopProjectId,
-            Source = source,
-            Title = title,
-            IssueIdentifier = source == TriageSource.Issue ? "431" : null,
-            Status = status,
-            Facts = new TriageListFacts
-            {
-                Verdict = verdict,
-                Confidence = verdict is null ? null : TriageConfidence.High,
-                DraftCount = drafts,
-                CreatedIssueCount = created,
-                AttemptCount = 1,
-                RequestedBy = source == TriageSource.Operator ? "anna" : null,
-                IssueUrl = issueUrl,
-            },
-            LatestTokens = 188_000,
-            LatestUsage = new RunUsage { Tokens = 188_000 },
-            CreatedAt = DateTimeOffset.UtcNow.AddHours(-2),
-            UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
-        };
+            Verdict = verdict,
+            Confidence = verdict is null ? null : TriageConfidence.High,
+            DraftCount = drafts,
+            CreatedIssueCount = created,
+            AttemptCount = 1,
+            RequestedBy = source == TriageSource.Operator ? "anna" : null,
+            IssueUrl = issueUrl,
+        },
+        LatestTokens = 188_000,
+        LatestUsage = new RunUsage { Tokens = 188_000 },
+        CreatedAt = DateTimeOffset.UtcNow.AddHours(-2),
+        UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
+    };
 }

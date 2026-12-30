@@ -197,8 +197,7 @@ public sealed class TriageService
 
     /// <summary>
     /// Re-runs a triage with feedback. An operator triage gets a new attempt and WorkItem at once; a tracker
-    /// triage gets the feedback as an issue comment and <c>agent:triage</c> (an epic check: <c>agent:epic-check</c>),
-    /// and the loop picks it up.
+    /// triage gets the feedback as an issue comment and <c>agent:triage</c>, and the loop picks it up.
     /// </summary>
     public async Task<TriageDetail> RerunAsync(Guid id, RerunTriageRequest request, CancellationToken ct)
     {
