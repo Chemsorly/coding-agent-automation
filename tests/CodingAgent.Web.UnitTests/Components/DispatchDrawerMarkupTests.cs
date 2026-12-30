@@ -250,8 +250,8 @@ public class DispatchDrawerMarkupTests : BunitContext
     }
 
     [Theory]
-    [InlineData(AgentLabels.EpicCheck, "Epic", "background: var(--bg-hover); color: var(--text-muted);")]
-    [InlineData("Agent:Epic-Check", "Epic", "background: var(--bg-hover); color: var(--text-muted);")]
+    [InlineData(AgentLabels.EpicInProgress, "Epic", "background: var(--bg-hover); color: var(--text-muted);")]
+    [InlineData("Agent:State:Epic", "Epic", "background: var(--bg-hover); color: var(--text-muted);")]
     [InlineData(AgentLabels.Triage, "Triage", "background: var(--bg-hover); color: var(--text-muted);")]
     [InlineData(AgentLabels.Review, "Waiting for review", "background: var(--warning-bg); color: var(--warning);")]
     public void IssueDispatchDrawer_IssueQueuedForOtherWork_IsNotShownAsReady(string label, string expected, string style)

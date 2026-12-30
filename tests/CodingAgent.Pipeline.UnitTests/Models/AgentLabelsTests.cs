@@ -60,31 +60,31 @@ public class AgentLabelsTests
         AgentLabels.DualLabelResolutionPrecedence.Should().NotContain(AgentLabels.Generated,
             because: "agent:generated is orthogonal and must not be treated as a status label by the dual-label sweep");
 
-    // ── agent:epic-check (issue #5113) ─────────────────────────────────────
+    // ── agent:state:epic (issue #5144) ─────────────────────────────────────
 
     // An epic can carry it for weeks while its parts are built: housekeeping treats it as active,
     // and it is neither an end state nor a human approval.
     [Fact]
-    public void EpicCheck_IsAHousekeepingActiveLabel_AndNotTerminalOrGated()
+    public void EpicInProgress_IsAHousekeepingActiveLabel_AndNotTerminalOrGated()
     {
-        AgentLabels.Definitions.Should().Contain(d => d.Name == AgentLabels.EpicCheck && d.Color == "5319e7");
-        AgentLabels.HousekeepingActiveLabels.Should().Contain(AgentLabels.EpicCheck);
-        AgentLabels.TerminalLabels.Should().NotContain(AgentLabels.EpicCheck);
-        AgentLabels.DispatchIneligibleLabels.Should().NotContain(AgentLabels.EpicCheck);
-        AgentLabels.DispatchGatedLabels.Should().NotContain(AgentLabels.EpicCheck);
-        AgentLabels.AllowedOnCreation.Should().NotContain(AgentLabels.EpicCheck);
+        AgentLabels.Definitions.Should().Contain(d => d.Name == AgentLabels.EpicInProgress && d.Color == "5319e7");
+        AgentLabels.HousekeepingActiveLabels.Should().Contain(AgentLabels.EpicInProgress);
+        AgentLabels.TerminalLabels.Should().NotContain(AgentLabels.EpicInProgress);
+        AgentLabels.DispatchIneligibleLabels.Should().NotContain(AgentLabels.EpicInProgress);
+        AgentLabels.DispatchGatedLabels.Should().NotContain(AgentLabels.EpicInProgress);
+        AgentLabels.AllowedOnCreation.Should().NotContain(AgentLabels.EpicInProgress);
     }
 
     // When a label swap was interrupted, the later state wins, or a finished check would start again.
     [Fact]
-    public void DualLabelResolutionPrecedence_EpicCheck_ComesAfterInProgressAndEveryTerminalLabel()
+    public void DualLabelResolutionPrecedence_EpicInProgress_ComesAfterInProgressAndEveryTerminalLabel()
     {
         var precedence = AgentLabels.DualLabelResolutionPrecedence.ToList();
-        var epicCheck = precedence.IndexOf(AgentLabels.EpicCheck);
+        var epicInProgress = precedence.IndexOf(AgentLabels.EpicInProgress);
 
-        epicCheck.Should().Be(precedence.IndexOf(AgentLabels.Epic) + 1);
+        epicInProgress.Should().Be(precedence.IndexOf(AgentLabels.Epic) + 1);
         foreach (var label in AgentLabels.TerminalLabels.Append(AgentLabels.InProgress))
-            precedence.IndexOf(label).Should().BeLessThan(epicCheck, because: $"{label} is the later state");
+            precedence.IndexOf(label).Should().BeLessThan(epicInProgress, because: $"{label} is the later state");
     }
 
     // ── FilterForIssueCreation case-insensitivity (issue #3337) ───────────
@@ -148,7 +148,7 @@ public class AgentLabelsTests
     [Fact]
     public void StatePrefix_IsOnTheLabelsTheRunSets_AndOnNoOther()
     {
-        var states = AgentLabels.TerminalLabels.Append(AgentLabels.InProgress);
+        var states = AgentLabels.TerminalLabels.Append(AgentLabels.InProgress).Append(AgentLabels.EpicInProgress);
 
         AgentLabels.All.Where(l => l.StartsWith("agent:state:", StringComparison.Ordinal)).Should().BeEquivalentTo(states);
     }

@@ -20,10 +20,10 @@ public static class AgentLabelNeeds
         [.. RunStates, .. CreatedIssues, AgentLabels.NeedsRefinement, AgentLabels.WontDo];
 
     private static readonly string[] Decomposition =
-        [.. RunStates, .. CreatedIssues, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.Review];
+        [.. RunStates, .. CreatedIssues, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.EpicInProgress, AgentLabels.Review];
 
     private static readonly string[] Triage =
-        [.. RunStates, .. CreatedIssues, AgentLabels.Triage, AgentLabels.EpicCheck, AgentLabels.Review, AgentLabels.WontDo];
+        [.. RunStates, .. CreatedIssues, AgentLabels.Triage, AgentLabels.Review, AgentLabels.WontDo];
 
     private static readonly string[] PullRequestReview = [.. RunStates, AgentLabels.Next];
 
