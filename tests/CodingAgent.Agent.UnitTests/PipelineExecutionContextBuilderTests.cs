@@ -1098,6 +1098,152 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         await result.DisposeAsync();
     }
 
+    // ── A failed agent call in a PR rework run (issue #5166) ─────────────
+
+    [Fact]
+    public async Task ReworkStep_WhenTheAgentThrowsAndChangesNothing_FailsWithTheRealReason()
+    {
+        var rework = await RunReworkStepAsync(
+            _ => throw new HttpRequestException("the model endpoint closed the connection"));
+
+        const string reason = "Code generation failed: the model endpoint closed the connection";
+        rework.Run.FilesChangedCount.Should().Be(1, "the pull request's own commits keep the count above zero");
+        rework.Result.Should().Be(StepResult.Stop);
+        rework.Run.FailureReason.Should().Be(reason);
+        rework.Run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        rework.Run.FinalLabel.Should().Be(AgentLabels.Error);
+        rework.Run.CurrentStep.Should().Be(PipelineStep.Failed);
+        rework.Comments.Should().ContainSingle().Which.Should().Contain($"\n\n❌ {reason}\n\n");
+    }
+
+    [Fact]
+    public async Task ReworkStep_WhenTheAgentExitsWithAnErrorAndChangesNothing_FailsWithTheExitCode()
+    {
+        var rework = await RunReworkStepAsync(
+            _ => Task.FromResult(new AgentResult { ExitCode = 7, OutputLines = [] }));
+
+        rework.Result.Should().Be(StepResult.Stop);
+        rework.Run.FailureReason.Should().Be("Agent exited with code 7");
+        rework.Run.FailureCategory.Should().Be(FailureReason.ExitCodeFailure);
+        rework.Run.FinalLabel.Should().Be(AgentLabels.Error);
+        rework.Run.CurrentStep.Should().Be(PipelineStep.Failed);
+        rework.Comments.Should().ContainSingle().Which.Should().Contain("\n\n❌ Agent exited with code 7\n\n");
+    }
+
+    [Fact]
+    public async Task ReworkStep_WhenTheAgentWroteASummaryAndExitsWithAnError_EndsWithTheErrorLabel()
+    {
+        var rework = await RunReworkStepAsync(async request =>
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(request.WorkspacePath, ".agent", "rework-summary.md"), "- **Open** the cache key");
+            return new AgentResult { ExitCode = 7, OutputLines = [] };
+        });
+
+        rework.Run.FinalLabel.Should().Be(AgentLabels.Error);
+        rework.Run.CurrentStep.Should().Be(PipelineStep.Failed);
+        rework.Run.FailureReason.Should().Be("Agent exited with code 7");
+        rework.Comments.Should().ContainSingle().Which.Should()
+            .Contain("\n\n❌ Agent exited with code 7\n\n").And.Contain("- **Open** the cache key");
+    }
+
+    [Fact]
+    public async Task ReworkStep_WhenTheAgentFailsAfterChangingFiles_ContinuesToTheQualityGates()
+    {
+        var rework = await RunReworkStepAsync(
+            _ => throw new HttpRequestException("the model endpoint closed the connection"),
+            agentChangesAFile: true);
+
+        rework.Result.Should().Be(StepResult.Continue);
+        rework.Run.FailureReason.Should().BeNull();
+        rework.Run.FailureCategory.Should().BeNull();
+        rework.Run.FinalLabel.Should().BeNull();
+        rework.Comments.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReworkStep_WhenTheAgentSucceedsAndChangesNothing_SaysSo()
+    {
+        var rework = await RunReworkStepAsync(
+            _ => Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = [] }));
+
+        rework.Result.Should().Be(StepResult.Stop);
+        rework.Run.FailureReason.Should().Be("The agent changed nothing and did not say why.");
+        rework.Run.FailureCategory.Should().BeNull();
+        rework.Run.FinalLabel.Should().Be(AgentLabels.Error);
+        rework.Comments.Should().ContainSingle().Which.Should()
+            .Contain("\n\n❌ The agent changed nothing and did not say why.\n\n");
+    }
+
+    private sealed record ReworkOutcome(PipelineRun Run, StepResult Result, IReadOnlyList<string> Comments);
+
+    /// <summary>
+    /// Runs the real <see cref="GenerateReworkStep"/>, with the real agent phase and finalization, on a pull request
+    /// that already has commits. <c>HEAD</c> stays where it was, and so does the working tree unless
+    /// <paramref name="agentChangesAFile"/> is set.
+    /// </summary>
+    private async Task<ReworkOutcome> RunReworkStepAsync(
+        Func<AgentRequest, Task<AgentResult>> agentCall, bool agentChangesAFile = false)
+    {
+        SetupReporterFactory();
+        var comments = new List<string>();
+        var repository = new Mock<IRepositoryProvider>();
+        repository.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        repository.Setup(r => r.BaseBranch).Returns("main");
+        repository.Setup(r => r.GetHeadCommitShaAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("start");
+        IReadOnlyDictionary<string, string> treeBefore = new Dictionary<string, string> { ["src/A.cs"] = "a" };
+        IReadOnlyDictionary<string, string> treeAfter =
+            new Dictionary<string, string> { ["src/A.cs"] = agentChangesAFile ? "b" : "a" };
+        repository.SetupSequence(r => r.GetWorkingTreeFingerprintAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(treeBefore)
+            .ReturnsAsync(treeAfter);
+        // The diff against the base branch holds the commits the pull request already had.
+        repository.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new FileChangeSummary("Modified", "src/A.cs", LinesAdded: 3, LinesDeleted: 1)]);
+        repository.Setup(r => r.SubmitPullRequestReviewAsync(
+                61, It.IsAny<string>(), PullRequestReviewType.Comment, It.IsAny<CancellationToken>()))
+            .Callback<int, string, PullRequestReviewType, CancellationToken>((_, body, _, _) => comments.Add(body))
+            .Returns(Task.CompletedTask);
+
+        var agent = new Mock<IAgentProvider>();
+        agent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+        agent.Setup(a => a.GetHealthStatus())
+            .Returns(new AgentHealthStatus { IsExecuting = true, IsProcessAlive = true, LastOutputTime = DateTime.UtcNow });
+        agent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns((AgentRequest request, CancellationToken _, Action<string>? _) => agentCall(request));
+
+        var job = CreateTestJob(PipelineRunType.Rework) with
+        {
+            IssueIdentifier = "61",
+            LinkedPullRequest = new LinkedPullRequest
+            {
+                Number = 61,
+                BranchName = "fix/cache",
+                Url = "https://github.com/test/repo/pull/61",
+                IsDraft = false
+            }
+        };
+        var builder = CreateBuilder();
+        await using var build = await builder.Build(
+            job, new PipelineConfiguration(), repository.Object, agent.Object, null, null,
+            new OrchestratorProxy(() => _connection, "job-123"), () => _connection, _batcher, null, CancellationToken.None);
+        var workspace = Path.Combine(Path.GetTempPath(), $"rework-step-{Guid.NewGuid():N}");
+        build.Run.WorkspacePath = workspace;
+        var stepContext = builder.CreateStepContext(build.ExecutionContext, build.Reporter, CancellationToken.None);
+
+        try
+        {
+            var result = await new GenerateReworkStep().ExecuteAsync(stepContext, CancellationToken.None);
+            return new ReworkOutcome(build.Run, result, comments);
+        }
+        finally
+        {
+            Directory.Delete(workspace, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ReportQualityGateResult_Callback_ForwardsReportToContext()
     {

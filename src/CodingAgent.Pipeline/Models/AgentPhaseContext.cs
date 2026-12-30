@@ -35,6 +35,13 @@ public sealed record AgentPhaseContext : PipelineContextBase
     /// </summary>
     public Action<PipelineRunEventReport>? ReportPipelineRunEvent { get; init; }
 
+    /// <summary>
+    /// Receives an agent call that failed while the phase goes on: what went wrong and its failure category. The
+    /// phase sets no failure on the run for it, so the listener decides what it means. Only code generation
+    /// reports it. Null means nobody listens.
+    /// </summary>
+    public Action<string, FailureReason>? ReportAgentFailure { get; init; }
+
     /// <summary>The delta review scope for a scoped review pass; null for a full review.</summary>
     public ReviewScope? ReviewScope { get; init; }
 }

@@ -1,3 +1,4 @@
+using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Pipeline.Telemetry;
 
@@ -5,7 +6,8 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Lets the agent make the changes the comments of the pull request ask for. A run whose agent changed nothing
-/// ends here: there are no quality gates, no CI and no push.
+/// ends here: there are no quality gates, no CI and no push. When the agent call failed, such a run ends as failed
+/// with the agent's error.
 /// </summary>
 public sealed class GenerateReworkStep : IPipelineStep
 {
@@ -35,14 +37,14 @@ public sealed class GenerateReworkStep : IPipelineStep
             ? context.RepoProvider.BaseBranch
             : run.ReviewPrTargetBranch;
         context.Callbacks.EmitOutputLine("⚙️ Making the changes the pull request's comments ask for...");
-        // NOTE [WARNING]: A failed agent call can be reported as "The agent changed nothing and did not say why":
-        // ExecuteCodeGenerationAsync fails fast on a thrown agent error only when FilesChangedCount == 0
-        // (AgentPhaseExecutor.CodeGeneration.cs), and that count compares HEAD with origin/<base>, so the pull
-        // request's own commits keep it above zero. For example, the agent provider throws HttpRequestException
-        // before any edit, the call returns true, the tree is unchanged, and the PR comment and FailureReason lose
-        // the real error (FailureCategory stays unset).
+        // Kept here until the tree and HEAD are compared: on the run it would hide the reason of a later failure.
+        (string Reason, FailureReason Category)? agentFailure = null;
+        var phaseContext = context.BuildAgentPhaseContext() with
+        {
+            ReportAgentFailure = (reason, category) => agentFailure = (reason, category)
+        };
         var shouldContinue = await context.AgentExecution.ExecuteCodeGenerationAsync(
-            context.BuildAgentPhaseContext(), ct,
+            phaseContext, ct,
             promptOverride: PromptBuilder.BuildPullRequestReworkPrompt(targetBranch));
         if (!shouldContinue)
             return StepResult.Stop;
@@ -56,8 +58,17 @@ public sealed class GenerateReworkStep : IPipelineStep
         if (changed)
             return StepResult.Continue;
 
-        context.Callbacks.EmitOutputLine("ℹ️ The agent changed nothing — no quality gates and no push");
-        await context.Callbacks.FinalizePullRequest(run, false, ct);
+        if (agentFailure is { } failure)
+        {
+            run.FailureReason = failure.Reason;
+            run.FailureCategory = failure.Category;
+        }
+
+        context.Callbacks.EmitOutputLine(agentFailure is null
+            ? "ℹ️ The agent changed nothing — no quality gates and no push"
+            : "❌ The agent call failed — no quality gates and no push");
+        // For a rework run the flag only says that the run failed.
+        await context.Callbacks.FinalizePullRequest(run, agentFailure is not null, ct);
         return StepResult.Stop;
     }
 }

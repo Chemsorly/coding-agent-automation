@@ -60,11 +60,12 @@ public static partial class PullRequestReworkComment
     }
 
     /// <summary>
-    /// The agent reads untrusted text, so what it wrote must not mention anybody, hide the lines below it in a
-    /// comment, or run a GitLab quick action (a line that starts with <c>/</c>) with the pipeline's token.
+    /// The agent reads untrusted text, so what it wrote, or what an error of its call quotes, must not mention
+    /// anybody, hide the lines below it in a comment, or run a GitLab quick action (a line that starts with
+    /// <c>/</c>) with the pipeline's token.
     /// </summary>
-    private static string Neutralize(string summary) =>
-        QuickActionStart().Replace(TextSanitizer.SanitizeMarkdown(summary), "$1\u200B/");
+    internal static string Neutralize(string text) =>
+        QuickActionStart().Replace(TextSanitizer.SanitizeMarkdown(text), "$1\u200B/");
 
     [GeneratedRegex(@"((?:^|[\r\n])[^\S\r\n]*)/", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex QuickActionStart();
