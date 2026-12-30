@@ -26,6 +26,7 @@ You add some `agent:*` labels to start or approve work. The pipeline sets the ot
 | Label | Color | Meaning | Terminal? |
 |-------|-------|---------|-----------|
 | `agent:state:in-progress` | 🔵 Blue | Pipeline is actively working on this issue | No |
+| `agent:state:epic` | 🟣 Purple | The epic's sub-issues are being built | No |
 | `agent:state:review` | 🟡 Yellow | The result waits for you: a decomposition plan to approve, or a root cause analysis with issue drafts to review in the app. The latest comment says which, and which label to set next | Yes |
 | `agent:state:done` | 🔵 Blue | Pipeline completed, PR awaiting review | Yes |
 | `agent:state:error` | 🔴 Red | Pipeline failed (build errors, timeout, etc.) | Yes |

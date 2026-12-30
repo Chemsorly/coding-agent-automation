@@ -135,20 +135,20 @@ public class LabelStateMachineTests
     }
 
     [Fact]
-    public void EpicCheck_MovesToInProgress_AndBack()
+    public void EpicInProgress_MovesToInProgress_AndBack()
     {
-        LabelStateMachine.IsValidTransition(AgentLabels.EpicCheck, AgentLabels.InProgress)
+        LabelStateMachine.IsValidTransition(AgentLabels.EpicInProgress, AgentLabels.InProgress)
             .Should().BeTrue();
-        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.EpicCheck)
+        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.EpicInProgress)
             .Should().BeTrue();
     }
 
     [Theory]
     [InlineData(AgentLabels.Error)]
     [InlineData(AgentLabels.Review)]
-    public void EpicCheck_CanBeSetAgain_AfterAFailedOrReviewedCheck(string currentLabel)
+    public void EpicInProgress_CanBeSetAgain_AfterAFailedOrReviewedCheck(string currentLabel)
     {
-        LabelStateMachine.IsValidTransition(currentLabel, AgentLabels.EpicCheck)
+        LabelStateMachine.IsValidTransition(currentLabel, AgentLabels.EpicInProgress)
             .Should().BeTrue();
     }
 

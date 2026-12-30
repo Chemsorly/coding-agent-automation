@@ -44,11 +44,11 @@ public static class LabelStateMachine
                 AgentLabels.Review,
                 AgentLabels.Triage,  // a failed triage dispatch reverts to agent:triage
                 AgentLabels.Rework,  // a rework whose dispatch failed or whose credential is paused
-                AgentLabels.EpicCheck  // a failed dispatch of an epic check reverts to agent:epic-check
+                AgentLabels.EpicInProgress  // the sub-issues were created, or the dispatch of an epic review failed
             },
 
             // Recovery transitions (human re-labels for retry)
-            [AgentLabels.Error] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress, AgentLabels.Triage, AgentLabels.EpicCheck },
+            [AgentLabels.Error] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress, AgentLabels.Triage, AgentLabels.EpicInProgress },
             [AgentLabels.NeedsRefinement] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress },
             [AgentLabels.Cancelled] = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress },
             // agent:state:done is a terminal state that can be force-requeued by manual dispatch.
@@ -64,10 +64,10 @@ public static class LabelStateMachine
             [AgentLabels.Review] = new HashSet<string>
             {
                 AgentLabels.EpicApproved, AgentLabels.Epic, AgentLabels.Cancelled,
-                AgentLabels.Triage, AgentLabels.EpicCheck, AgentLabels.Done, AgentLabels.WontDo
+                AgentLabels.Triage, AgentLabels.EpicInProgress, AgentLabels.Done, AgentLabels.WontDo
             },
             [AgentLabels.EpicApproved] = new HashSet<string> { AgentLabels.InProgress },
-            [AgentLabels.EpicCheck] = new HashSet<string> { AgentLabels.InProgress },
+            [AgentLabels.EpicInProgress] = new HashSet<string> { AgentLabels.InProgress },
 
             // Triage flow
             [AgentLabels.Triage] = new HashSet<string> { AgentLabels.InProgress },

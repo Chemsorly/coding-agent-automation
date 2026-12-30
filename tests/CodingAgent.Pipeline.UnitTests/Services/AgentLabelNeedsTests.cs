@@ -53,16 +53,16 @@ public class AgentLabelNeedsTests
     public void ForTracker_WithDecomposition_AddsTheEpicLabels_AndNoTriageLabel()
     {
         AgentLabelNeeds.ForTracker(Tracker, [Template(decomposition: true)], [])
-            .Should().Contain([AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.Review])
-            .And.NotContain([AgentLabels.Triage, AgentLabels.EpicCheck]);
+            .Should().Contain([AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.EpicInProgress, AgentLabels.Review])
+            .And.NotContain([AgentLabels.Triage]);
     }
 
     [Fact]
     public void ForTracker_WithTriage_AddsTheTriageLabels_AndNoDecompositionLabel()
     {
         AgentLabelNeeds.ForTracker(Tracker, [Template(triage: true)], [])
-            .Should().Contain([AgentLabels.Triage, AgentLabels.EpicCheck, AgentLabels.Review, AgentLabels.WontDo])
-            .And.NotContain([AgentLabels.Epic, AgentLabels.EpicApproved]);
+            .Should().Contain([AgentLabels.Triage, AgentLabels.Review, AgentLabels.WontDo])
+            .And.NotContain([AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.EpicInProgress]);
     }
 
     [Fact]

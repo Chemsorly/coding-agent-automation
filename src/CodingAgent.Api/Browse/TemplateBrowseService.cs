@@ -114,7 +114,8 @@ internal sealed class TemplateBrowseService(
     {
         await using var provider = await IssueProviderAsync(EpicTrackerOf(browse), "Epic issue provider not found.", ct);
         var labels = await CallAsync(() => provider.ListRepositoryLabelsAsync(ct), "Failed to load labels");
-        return labels.Where(l => !l.StartsWith(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)).ToList();
+        return labels.Where(l => !l.StartsWith(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)
+            && !l.Equals(AgentLabels.EpicInProgress, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     /// <summary>The issues and pull requests of the template's trackers and repository that already have work.</summary>
