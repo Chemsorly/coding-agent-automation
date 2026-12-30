@@ -1200,7 +1200,10 @@ public class AgentCodingPageComponentTests : BunitContext
     /// <summary>The second of two templates, so that a lookup which takes the first one fails the tests.</summary>
     private static readonly PipelineJobTemplate SecondTemplate = new()
     {
-        Id = "t-2", Name = "Python Repo", IssueProviderId = "ip-1", RepoProviderId = "rp-1",
+        Id = "t-2",
+        Name = "Python Repo",
+        IssueProviderId = "ip-1",
+        RepoProviderId = "rp-1",
         AgentRoutes = new Dictionary<WorkItemTaskType, AgentRoute>(),
     };
 
