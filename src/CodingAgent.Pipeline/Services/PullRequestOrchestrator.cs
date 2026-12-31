@@ -28,6 +28,7 @@ public sealed class PullRequestOrchestrator
     /// <param name="ct">Cancellation token.</param>
     /// <param name="isRework">
     /// True when the run reworks an existing PR: its body is updated instead of creating a new PR.
+    /// A run that already has a <see cref="PipelineRun.PullRequestNumber"/> is updated the same way.
     /// </param>
     public async Task<string?> CreatePullRequestAsync(
         PullRequestPublishRequest request,
@@ -48,10 +49,7 @@ public sealed class PullRequestOrchestrator
         var closeRef = repoProvider.FormatCloseReference(run.IssueIdentifier, run.IssueUrl);
 
         // Commit and push
-        var commitSuccess = await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config,
-            "no uncommitted changes, skipping commit", ct);
-        if (!commitSuccess)
-            return null; // Blacklist fail
+        await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config, ct);
 
         // NOTE: [UX-16] File counts may be stale — UpdateFileChangeStatsAsync runs after push, not before this line
         onOutputLine?.Invoke($"📦 Committed {run.FilesChangedCount} files (+{run.LinesAdded} -{run.LinesRemoved})");
@@ -266,65 +264,7 @@ public sealed class PullRequestOrchestrator
     }
 
     /// <summary>
-    /// Finalizes an existing pull request: updates the body with quality gate results
-    /// and optionally marks it ready for review.
-    /// </summary>
-    /// <param name="request">The run, draft flag, providers, issue context, configuration and output sink.</param>
-    /// <param name="ct">Cancellation token.</param>
-    public async Task<string?> FinalizePullRequestAsync(PullRequestPublishRequest request, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var run = request.Run;
-        var isDraft = request.IsDraft;
-        var repoProvider = request.RepoProvider;
-        var config = request.Config;
-        var onOutputLine = request.OnOutputLine;
-        ArgumentNullException.ThrowIfNull(run);
-        ArgumentNullException.ThrowIfNull(repoProvider);
-        ArgumentNullException.ThrowIfNull(config);
-
-        var effectiveIssueRef = request.IssueReference ?? $"#{run.IssueIdentifier}";
-        var closeRef = repoProvider.FormatCloseReference(run.IssueIdentifier, run.IssueUrl);
-
-        if (string.IsNullOrEmpty(run.PullRequestNumber))
-        {
-            _logger.Warning("Pipeline {RunId} cannot finalize PR — no PR number available", run.RunId);
-            return null;
-        }
-
-        // Commit and push
-        var commitSuccess = await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config,
-            "no uncommitted changes during finalization, skipping commit", ct);
-        if (!commitSuccess)
-            return null; // Blacklist fail
-
-        onOutputLine?.Invoke($"🔀 Pushed final changes to origin/{run.BranchName}");
-
-        // Build the full PR body
-        var prBody = SecretMasker.Mask(BuildPrBody(run, isDraft, request.Issue, request.IssueComments, effectiveIssueRef, closeRef), request.Secrets);
-        run.PullRequestBody = prBody;
-
-        // Update PR body and mark ready (or leave as draft)
-        run.IsDraftPr = isDraft;
-        run.MarkCompleted();
-
-        try
-        {
-            var prNumber = int.Parse(run.PullRequestNumber);
-            await repoProvider.UpdatePullRequestAsync(prNumber, prBody, isDraft ? false : null, ct);
-            onOutputLine?.Invoke($"📝 Updated PR #{run.PullRequestNumber} body");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.Warning(ex, "Pipeline {RunId} failed to update/finalize PR, continuing", run.RunId);
-        }
-
-        return run.PullRequestUrl;
-    }
-
-    /// <summary>
     /// Constructs the PR body string from run metadata and issue context.
-    /// Called by both CreatePullRequestAsync and FinalizePullRequestAsync.
     /// </summary>
     private static string BuildPrBody(
         PipelineRun run,
@@ -375,21 +315,19 @@ public sealed class PullRequestOrchestrator
     /// <summary>
     /// Commits uncommitted changes, pushes the branch, and refreshes file change stats.
     /// </summary>
-    private async Task<bool> CommitAndPushAsync(
+    private async Task CommitAndPushAsync(
         PipelineRun run,
         string effectiveIssueRef,
         IRepositoryProvider repoProvider,
         PipelineConfiguration config,
-        string noCommitLogMessage,
         CancellationToken ct)
     {
         var commitMessage = PipelineFormatting.GenerateCommitMessage(run.IssueTitle, effectiveIssueRef, run.CommitType);
-        await CommitChangesAsync(run, repoProvider, config, commitMessage, noCommitLogMessage, ct);
+        await CommitChangesAsync(run, repoProvider, config, commitMessage,
+            "no uncommitted changes, skipping commit", ct);
 
         await repoProvider.PushBranchAsync(run.WorkspacePath!, run.BranchName!, forcePush: true, ct);
         await UpdateFileChangeStatsAsync(run, repoProvider);
-
-        return true;
     }
 
     /// <summary>Commits the workspace without the blacklisted paths. Nothing to commit is only logged.</summary>

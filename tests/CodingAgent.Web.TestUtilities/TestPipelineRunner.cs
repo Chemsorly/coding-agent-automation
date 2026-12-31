@@ -419,62 +419,8 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
         public Task CreateDraftPrIfNotExists(PipelineRun run, CancellationToken ct)
             => Task.CompletedTask;
 
-        public async Task FinalizePullRequest(PipelineRun run, bool isDraft, CancellationToken ct)
-        {
-            lifecycle.TransitionTo(run, PipelineStep.FinalizingPullRequest);
-            try
-            {
-                // If no draft PR was created, fall back to the original CreatePullRequest flow
-                if (string.IsNullOrEmpty(run.PullRequestNumber))
-                {
-                    await CreatePullRequest(run, isDraft, ct);
-                    return;
-                }
-
-                var prUrl = await prOrchestrator.FinalizePullRequestAsync(
-                    new PullRequestPublishRequest
-                    {
-                        Run = run,
-                        IsDraft = isDraft,
-                        RepoProvider = providers.Repository,
-                        Issue = ctxAccessor()?.Issue,
-                        IssueComments = ctxAccessor()?.IssueComments,
-                        Config = ctxAccessor()?.Config ?? new PipelineConfiguration(),
-                        OnOutputLine = line => lifecycle.EmitOutputLine(line),
-                        IssueReference = providers.Issue.FormatIssueReference(run.IssueIdentifier)
-                    },
-                    ct);
-
-                if (prUrl == null && run.PullRequestUrl == null)
-                {
-                    run.FailureReason = "Agent did not produce any changes. No commits ahead of base branch.";
-                    run.CompletedAt = DateTime.UtcNow;
-                    run.CompletedAtOffset = DateTimeOffset.UtcNow;
-                    run.FinalLabel = AgentLabels.Error;
-                    await SwapAgentLabel(run.IssueIdentifier, AgentLabels.Error, ct);
-                    lifecycle.EmitOutputLine($"âŒ Pipeline failed: {run.FailureReason}");
-                    lifecycle.TransitionTo(run, PipelineStep.Failed);
-                    await lifecycle.AddRunToHistoryAsync(run, ct);
-                    return;
-                }
-
-                if (prUrl != null)
-                    run.PullRequestUrl = prUrl;
-
-                await PostPullRequestCompletion(run, isDraft, ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                run.FailureReason = $"PR finalization failed: {ex.Message}";
-                run.CompletedAt = DateTime.UtcNow;
-                run.CompletedAtOffset = DateTimeOffset.UtcNow;
-                run.FinalLabel = AgentLabels.Error;
-                await SwapAgentLabel(run.IssueIdentifier, AgentLabels.Error, ct);
-                lifecycle.EmitOutputLine($"âŒ Pipeline failed: {run.FailureReason}");
-                lifecycle.TransitionTo(run, PipelineStep.Failed);
-                await lifecycle.AddRunToHistoryAsync(run, ct);
-            }
-        }
+        public Task FinalizePullRequest(PipelineRun run, bool isDraft, CancellationToken ct)
+            => CreatePullRequest(run, isDraft, ct);
 
         private async Task PostPullRequestCompletion(PipelineRun run, bool isDraft, CancellationToken ct)
         {
