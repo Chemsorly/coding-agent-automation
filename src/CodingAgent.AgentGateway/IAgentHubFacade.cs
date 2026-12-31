@@ -115,12 +115,6 @@ public interface IAgentHubFacade
     void AppendChatEntry(JobId jobId, ChatEntry entry);
 
     /// <summary>
-    /// Returns the run's chat history, oldest entries first.
-    /// Used by <c>SubscribeToRun</c> to seed <see cref="RunStateSnapshot.ChatHistory"/>.
-    /// </summary>
-    Task<IReadOnlyList<ChatEntry>> GetChatHistoryAsync(JobId jobId);
-
-    /// <summary>
     /// Appends one quality-gate report to the run's persistent history.
     /// Delegates to the run service; in distributed mode writes to Redis.
     /// </summary>
