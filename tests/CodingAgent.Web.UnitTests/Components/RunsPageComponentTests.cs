@@ -1229,14 +1229,14 @@ public class RunsPageComponentTests : BunitContext
         await cut.InvokeAsync(() => typeFilter.Change("Decomposition"));
 
         queries[^1].Page.Should().Be(1, "a new filter starts at the first page");
-        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition, PipelineRunType.EpicReview);
 
         var queriesBeforeRefresh = queries.Count;
         var refreshBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Refresh"));
         await cut.InvokeAsync(() => refreshBtn.Click());
 
         queries.Should().HaveCount(queriesBeforeRefresh + 1);
-        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition, PipelineRunType.EpicReview);
     }
 
     /// <summary>A type that no run has returns an empty page; the page then still offers to clear the filter.</summary>
