@@ -237,6 +237,25 @@ public class AgentCodingPageServiceTests
     }
 
     [Fact]
+    public async Task Toggle_WaitingForASave_IsStillSent_WhenTheIssueDrawerCloses()
+    {
+        var template = MakeTemplate() with { ImplementationEnabled = true, ReviewEnabled = true };
+        _service.Templates.Add(template);
+        var (sent, first) = HoldTheFirstSave();
+
+        var implementation = _service.ToggleImplementationEnabledAsync(template, false);
+        var review = _service.ToggleReviewEnabledAsync(template, false);
+        // Closing the drawer cancels its token. A toggle is not drawer work and must not be dropped with it.
+        _issueDrawerState.Close();
+        first.SetResult();
+
+        (await implementation).Should().Be((true, (string?)null));
+        (await review).Should().Be((true, (string?)null));
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(template with { ImplementationEnabled = false, ReviewEnabled = false });
+    }
+
+    [Fact]
     public async Task Toggle_OfATemplateRemovedWhileASaveIsPending_SendsNothingMore()
     {
         var template = MakeTemplate();

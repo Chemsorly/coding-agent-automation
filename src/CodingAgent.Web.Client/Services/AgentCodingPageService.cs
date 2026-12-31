@@ -151,7 +151,8 @@ public class AgentCodingPageService : DrawerStateAccessorBase
         bool enabled)
     {
         if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied);
-        await _templateSaveLock.WaitAsync();
+        // Not the drawer's token: closing the drawer must not drop a toggle that waits its turn.
+        await _templateSaveLock.WaitAsync(CancellationToken.None);
         try
         {
             var current = Templates.Find(t => t.Id == template.Id);
