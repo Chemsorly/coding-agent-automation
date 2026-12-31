@@ -649,15 +649,11 @@ public class FallbackSwitchingAgentProviderTests
 
         var copy = FallbackSwitchingAgentProvider.BuildSwitchRequest(original);
 
-        copy.Prompt.Should().Be(FallbackSwitchingAgentProvider.SwitchNote + "do it");
-        copy.WorkspacePath.Should().Be("/ws/custom");
-        copy.Timeout.Should().Be(TimeSpan.FromMinutes(7));
-        copy.UseResume.Should().BeTrue();
-        copy.ResumeSessionId.Should().Be("session-42");
-        copy.ImagePaths.Should().BeSameAs(images);
-        copy.EnvironmentVariables.Should().BeSameAs(env);
-        copy.EffortOverride.Should().Be(AgentEffortLevel.High);
-        copy.UseLightTier.Should().BeTrue();
+        // A property the original leaves at its default would be equal on both sides even if the copy lost it.
+        var unset = new AgentRequest { Prompt = "", WorkspacePath = "" };
+        foreach (var property in typeof(AgentRequest).GetProperties().Where(p => p.CanWrite))
+            property.GetValue(original).Should().NotBe(property.GetValue(unset), "the fixture sets {0}", property.Name);
+        copy.Should().Be(original with { Prompt = FallbackSwitchingAgentProvider.SwitchNote + "do it" });
     }
 
     [Fact]
