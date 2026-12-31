@@ -2372,33 +2372,18 @@ public class PullRequestFinalizationServiceTests
     }
 
     [Fact]
-    public async Task PullRequestOrchestrator_FinalizePullRequestAsync_NonDraft_PassesNullMarkReady()
+    public async Task PullRequestOrchestrator_CreatePullRequestAsync_ExistingPr_NonDraft_PassesNullMarkReady()
     {
-        // Verifies that UpdatePullRequestAsync is called with markReady=null (not true) for non-draft
-        // path in FinalizePullRequestAsync. Mark-ready is deferred to RunPostPrSequenceAsync.
+        // The PR number alone (no LinkedPullRequest, isRework false) selects the update path. For a non-draft run
+        // it passes markReady=null (not true): mark-ready is deferred to RunPostPrSequenceAsync.
         var run = CreateRun();
         run.BranchName = "agent/test-1";
         run.PullRequestNumber = "42";
         run.PullRequestUrl = "https://github.com/org/repo/pull/42";
-        var repoProvider = new Mock<IRepositoryProvider>();
-        var config = new PipelineConfiguration();
+        run.IsDraftPr = true;
+        var repoProvider = CreateDraftPrRepoProvider("https://github.com/org/repo/pull/99");
 
-        repoProvider.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
-                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
-            .ReturnsAsync(Array.Empty<string>());
-        repoProvider.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
-                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        repoProvider.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<FileChangeSummary>());
-        repoProvider.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        repoProvider.Setup(r => r.BaseBranch).Returns("main");
-        repoProvider.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>(), It.IsAny<string?>())).Returns("Closes #1");
-
-        var orchestrator = new PullRequestOrchestrator(_logger.Object);
-
-        await orchestrator.FinalizePullRequestAsync(
+        var result = await new PullRequestOrchestrator(_logger.Object).CreatePullRequestAsync(
             new PullRequestPublishRequest
             {
                 Run = run,
@@ -2406,17 +2391,20 @@ public class PullRequestFinalizationServiceTests
                 RepoProvider = repoProvider.Object,
                 Issue = null,
                 IssueComments = null,
-                Config = config
+                Config = new PipelineConfiguration()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
+        result.Should().Be("https://github.com/org/repo/pull/42");
+        run.IsDraftPr.Should().BeFalse();
         repoProvider.Verify(r => r.UpdatePullRequestAsync(42, It.IsAny<string>(), (bool?)null, It.IsAny<CancellationToken>()), Times.Once);
         // Must NOT have been called with markReady=true
         repoProvider.Verify(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()), Times.Never);
+        repoProvider.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task PullRequestOrchestrator_FinalizePullRequestAsync_Draft_KeepsMarkReadyFalse()
+    public async Task PullRequestOrchestrator_CreatePullRequestAsync_ExistingPr_Draft_KeepsMarkReadyFalse()
     {
         // Verifies that the draft path still passes markReady=false (not null) to UpdatePullRequestAsync.
         // This ensures the PR stays draft — the explicit keep-draft behaviour is preserved.
@@ -2424,25 +2412,9 @@ public class PullRequestFinalizationServiceTests
         run.BranchName = "agent/test-1";
         run.PullRequestNumber = "42";
         run.PullRequestUrl = "https://github.com/org/repo/pull/42";
-        var repoProvider = new Mock<IRepositoryProvider>();
-        var config = new PipelineConfiguration();
+        var repoProvider = CreateDraftPrRepoProvider("https://github.com/org/repo/pull/99");
 
-        repoProvider.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
-                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
-            .ReturnsAsync(Array.Empty<string>());
-        repoProvider.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
-                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        repoProvider.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<FileChangeSummary>());
-        repoProvider.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        repoProvider.Setup(r => r.BaseBranch).Returns("main");
-        repoProvider.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>(), It.IsAny<string?>())).Returns("Closes #1");
-
-        var orchestrator = new PullRequestOrchestrator(_logger.Object);
-
-        await orchestrator.FinalizePullRequestAsync(
+        await new PullRequestOrchestrator(_logger.Object).CreatePullRequestAsync(
             new PullRequestPublishRequest
             {
                 Run = run,
@@ -2450,14 +2422,16 @@ public class PullRequestFinalizationServiceTests
                 RepoProvider = repoProvider.Object,
                 Issue = null,
                 IssueComments = null,
-                Config = config
+                Config = new PipelineConfiguration()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
+        run.IsDraftPr.Should().BeTrue();
         repoProvider.Verify(r => r.UpdatePullRequestAsync(42, It.IsAny<string>(), (bool?)false, It.IsAny<CancellationToken>()), Times.Once);
         // Must NOT have been called with markReady=null or true
         repoProvider.Verify(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), (bool?)null, It.IsAny<CancellationToken>()), Times.Never);
         repoProvider.Verify(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()), Times.Never);
+        repoProvider.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

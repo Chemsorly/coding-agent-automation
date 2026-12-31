@@ -366,8 +366,8 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Partial failure contract: enrichment steps are non-fatal, critical path steps are fatal
 <!-- 2026-07-04 -->
-**Rule:** Steps on the critical path (clone, branch, code generation, quality gates, PR) fail the run. Enrichment steps (brain sync, PR description, feedback, review posting) log a warning, and the run continues. A new step is non-fatal unless a later step consumes its output.
-**Why:** Whether anything downstream needs the output decides it, which is simpler than per-step configuration.
+**Rule:** Steps on the critical path (clone, branch, code generation, quality gates, PR) fail the run. Posting the review is on the critical path of a pull request review run: the run fails when its review cannot be posted. Enrichment steps (brain sync, PR description, feedback) log a warning, and the run continues. A new step is non-fatal unless a later step consumes its output.
+**Why:** Whether anything downstream needs the output decides it, which is simpler than per-step configuration. The posted review is the only result of a review run, so a run that could not post it must not end as done.
 **Not:** everything fatal; per-step fatality settings; retry first, then ignore.
 **Revisit when:** a non-fatal step's silent failures cause consistent quality drops; then make it fatal.
 
