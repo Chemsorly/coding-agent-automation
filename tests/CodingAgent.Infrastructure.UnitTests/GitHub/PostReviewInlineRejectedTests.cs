@@ -102,6 +102,11 @@ public class PostReviewInlineRejectedTests : WireMockTestBase
         CountComments(posts[0].Body!).Should().Be(1);
         CountComments(posts[1].Body!).Should().Be(0);
 
+        // The review that GitHub accepts says that the comments are missing, without the provider's error text.
+        ReviewBody(posts[1].Body!).Should().Contain("The inline comments could not be posted.")
+            .And.NotContain("inline comment(s) posted")
+            .And.NotContain("Line could not be resolved");
+
         run.InlineCommentsPosted.Should().Be(0);
         run.InlineCommentsDegraded.Should().BeTrue();
     }
@@ -111,5 +116,12 @@ public class PostReviewInlineRejectedTests : WireMockTestBase
     {
         using var json = JsonDocument.Parse(requestBody);
         return json.RootElement.TryGetProperty("comments", out var comments) ? comments.GetArrayLength() : 0;
+    }
+
+    /// <summary>Reads the review text of a review request.</summary>
+    private static string ReviewBody(string requestBody)
+    {
+        using var json = JsonDocument.Parse(requestBody);
+        return json.RootElement.GetProperty("body").GetString()!;
     }
 }

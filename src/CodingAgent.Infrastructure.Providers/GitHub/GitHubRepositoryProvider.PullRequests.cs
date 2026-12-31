@@ -47,13 +47,15 @@ public partial class GitHubRepositoryProvider
     public async Task UpdatePullRequestBranchAsync(int prNumber, CancellationToken ct)
     {
         // Octokit has no typed method for PUT /repos/{owner}/{repo}/pulls/{number}/update-branch.
-        // Use the raw IConnection — note: IConnection.Put<T> has no CancellationToken overload.
+        // Use the raw IConnection — note: IConnection.Put<T> has no CancellationToken overload, so ct
+        // does not stop a request in flight, only the retries.
         // Use client.Connection.BaseAddress (includes /api/v3 for non-github.com hosts)
         // so the URL is consistent with all other Octokit API calls.
-        var client = await GetClientAsync(ct);
-        var baseAddress = client.Connection.BaseAddress;
-        var uri = new Uri(baseAddress, $"repos/{Owner}/{Repo}/pulls/{prNumber}/update-branch");
-        await client.Connection.Put<object>(uri, new { }); // NOSONAR S8949 — no ct overload on IConnection.Put
+        await ExecuteWithResilienceAsync(async client =>
+        {
+            var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/pulls/{prNumber}/update-branch");
+            await client.Connection.Put<object>(uri, new { }); // NOSONAR S8949 — no ct overload on IConnection.Put
+        }, "UpdatePullRequestBranch", ct);
         Log.Information("Triggered server-side branch update for PR #{PrNumber} in {Owner}/{Repo}",
             prNumber, Owner, Repo);
     }
@@ -354,83 +356,70 @@ public partial class GitHubRepositoryProvider
 
             // Change draft status only when markReady has an explicit value.
             // null = body-only update; leave draft state untouched.
-            // GitHub REST API doesn't support changing draft status — requires GraphQL mutation.
-            if (markReady == true)
-            {
-                try
-                {
-                    var pr = await ExecuteWithResilienceAsync(
-                        client => client.PullRequest.Get(Owner, Repo, prNumber),
-                        "GetPullRequestForDraftCheck", ct);
-
-                    if (pr.Draft)
-                    {
-                        var client = await GetClientAsync(ct);
-                        // TODO: This GraphQL mutation is issued directly via client.Connection.Post, bypassing
-                        // ExecuteWithResilienceAsync. Consequently: (1) github.api.requests is not emitted for
-                        // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here.
-                        // To fix, wrap GraphQL mutations in ExecuteWithResilienceAsync with isGraphQL:true.
-                        var graphqlBody = JsonSerializer.Serialize(new
-                        {
-                            query = "mutation($pullRequestId: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
-                            variables = new { pullRequestId = pr.NodeId }
-                        });
-                        var response = await client.Connection.Post<object>(
-                            DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
-                            cancellationToken: ct);
-                        ThrowIfGraphQlErrors(response.HttpResponse.Body, "markPullRequestReadyForReview");
-                        Log.Information("Marked PR #{PrNumber} as ready for review", prNumber);
-                    }
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    Log.Warning(ex, "Failed to mark PR #{PrNumber} as ready for review (non-fatal)", prNumber);
-                }
-            }
-            else if (markReady == false)
-            {
-                // Convert to draft if currently ready-for-review.
-                // GitHub REST API does not support changing draft status — requires GraphQL mutation.
-                try
-                {
-                    // TODO: The GET below is always issued for every markReady=false call, even when the PR is already
-                    // draft. A GET failure is silently swallowed by the catch below, collapsing "already-draft" and
-                    // "GET failed" into the same no-op outcome with no way to distinguish them from the caller.
-                    // Consider returning the PR object from the preceding PATCH (if the Octokit client exposes it)
-                    // to avoid the extra round-trip and make the two failure modes distinguishable.
-                    var pr = await ExecuteWithResilienceAsync(
-                        client => client.PullRequest.Get(Owner, Repo, prNumber),
-                        "GetPullRequestForDraftConversion", ct);
-
-                    if (!pr.Draft)
-                    {
-                        var client = await GetClientAsync(ct);
-                        // TODO: This GraphQL mutation is issued directly via client.Connection.Post, bypassing
-                        // ExecuteWithResilienceAsync. Consequently: (1) github.api.requests is not emitted for
-                        // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here.
-                        // To fix, wrap GraphQL mutations in ExecuteWithResilienceAsync with isGraphQL:true.
-                        var graphqlBody = JsonSerializer.Serialize(new
-                        {
-                            query = "mutation($pullRequestId: ID!) { convertPullRequestToDraft(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
-                            variables = new { pullRequestId = pr.NodeId }
-                        });
-                        var response = await client.Connection.Post<object>(
-                            DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
-                            cancellationToken: ct);
-                        ThrowIfGraphQlErrors(response.HttpResponse.Body, "convertPullRequestToDraft");
-                        Log.Information("Converted PR #{PrNumber} to draft", prNumber);
-                    }
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    Log.Warning(ex, "Failed to convert PR #{PrNumber} to draft (non-fatal)", prNumber);
-                }
-            }
+            if (markReady is { } ready)
+                await SetDraftStateAsync(prNumber, draft: !ready, ct);
         }
         catch (Octokit.NotFoundException ex)
         {
             throw new InvalidOperationException(
                 $"Pull request #{prNumber} not found in {Owner}/{Repo}.", ex);
+        }
+    }
+
+    private const string ConvertToDraftMutation =
+        "mutation($pullRequestId: ID!) { convertPullRequestToDraft(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }";
+
+    private const string MarkReadyForReviewMutation =
+        "mutation($pullRequestId: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }";
+
+    /// <summary>
+    /// Converts a ready pull request to a draft (<paramref name="draft"/>), or marks a draft as ready for review.
+    /// Does nothing when the pull request is already in that state. A failure is logged and not thrown; cancellation
+    /// propagates. GitHub's REST API cannot change the draft state, so this takes a GraphQL mutation.
+    /// </summary>
+    private async Task SetDraftStateAsync(int prNumber, bool draft, CancellationToken ct)
+    {
+        var (readOperation, mutationOperation, mutationName, mutation) = draft
+            ? ("GetPullRequestForDraftConversion", "ConvertPullRequestToDraft", "convertPullRequestToDraft", ConvertToDraftMutation)
+            : ("GetPullRequestForDraftCheck", "MarkPullRequestReadyForReview", "markPullRequestReadyForReview", MarkReadyForReviewMutation);
+
+        try
+        {
+            // TODO: The GET below is always issued for every markReady=false call, even when the PR is already
+            // draft. A GET failure is silently swallowed by the catch below, collapsing "already-draft" and
+            // "GET failed" into the same no-op outcome with no way to distinguish them from the caller.
+            // Consider returning the PR object from the preceding PATCH (if the Octokit client exposes it)
+            // to avoid the extra round-trip and make the two failure modes distinguishable.
+            var pr = await ExecuteWithResilienceAsync(
+                client => client.PullRequest.Get(Owner, Repo, prNumber),
+                readOperation, ct);
+
+            if (pr.Draft == draft)
+                return;
+
+            var graphqlBody = JsonSerializer.Serialize(new
+            {
+                query = mutation,
+                variables = new { pullRequestId = pr.NodeId }
+            });
+            var response = await ExecuteWithResilienceAsync(
+                client => client.Connection.Post<object>(
+                    DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
+                    cancellationToken: ct),
+                mutationOperation, ct, isGraphQL: true);
+            ThrowIfGraphQlErrors(response.HttpResponse.Body, mutationName);
+
+            if (draft)
+                Log.Information("Converted PR #{PrNumber} to draft", prNumber);
+            else
+                Log.Information("Marked PR #{PrNumber} as ready for review", prNumber);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (draft)
+                Log.Warning(ex, "Failed to convert PR #{PrNumber} to draft (non-fatal)", prNumber);
+            else
+                Log.Warning(ex, "Failed to mark PR #{PrNumber} as ready for review (non-fatal)", prNumber);
         }
     }
 
