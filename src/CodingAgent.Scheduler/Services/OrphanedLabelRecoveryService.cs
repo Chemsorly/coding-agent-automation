@@ -36,7 +36,10 @@ namespace CodingAgent.Scheduler.Services;
 /// interval (default 30 minutes).
 /// Updated in Spec 045 to use <see cref="IPipelineApiConfigClient"/> instead of direct
 /// store interfaces (Req 1.2 F5).
-/// Pull requests of the templates' repositories are swept the same way for review runs.
+/// After the passes, the open pull requests with <c>agent:state:in-progress</c> in the templates' repositories are
+/// repaired after their review and rework runs. With two or more status labels they keep <c>agent:rework</c>, else
+/// the final label (<see cref="AgentLabels.TerminalLabels"/>) that comes first by precedence; in every other case they
+/// get the label of the latest work item's outcome. Pull requests without <c>agent:state:in-progress</c> are not checked.
 /// Leader-gated (Spec 047 gap fix): only the leader Scheduler replica runs sweeps so that
 /// multiple replicas do not redundantly hammer the issue provider API.
 /// </summary>
@@ -274,9 +277,10 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
     }
 
     /// <summary>
-    /// Pull requests of one repository that still carry agent:state:in-progress without an active review work item get the
-    /// label of the latest work item's outcome: its final label, else agent:state:done when it Succeeded or agent:state:cancelled
-    /// when it was Cancelled; otherwise agent:state:error.
+    /// Pull requests of one repository that still carry agent:state:in-progress without an active review or rework work item
+    /// get one status label: agent:rework when they have it, else a final label they carry, else the label of the latest
+    /// work item's outcome: its final label, else agent:state:done when it Succeeded or agent:state:cancelled when it was
+    /// Cancelled; otherwise agent:state:error.
     /// </summary>
     private async Task<int> ScanRepositoryForOrphanedReviewsAsync(
         string repoProviderId, IReadOnlyList<ProviderConfig> repoConfigs, IPipelineApiWorkItemClient workItemClient, CancellationToken ct)
@@ -303,7 +307,7 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
 
             foreach (var pr in result.Items)
             {
-                if (await TryRecoverSingleReviewAsync(pr, repoProviderId, workItemClient, ct))
+                if (await TryRecoverSingleReviewAsync(pr, repository, repoProviderId, workItemClient, ct))
                     recovered++;
             }
 
@@ -317,7 +321,8 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
     }
 
     private async Task<bool> TryRecoverSingleReviewAsync(
-        PullRequestSummary pr, string repoProviderId, IPipelineApiWorkItemClient workItemClient, CancellationToken ct)
+        PullRequestSummary pr, IRepositoryProvider repository, string repoProviderId,
+        IPipelineApiWorkItemClient workItemClient, CancellationToken ct)
     {
         if (_runService.IsIssueBeingProcessed(pr.Identifier, repoProviderId)
             || _runService.WasRecentlyCompleted(pr.Identifier, repoProviderId))
@@ -326,12 +331,7 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
             return false;
         }
 
-        if (pr.Labels.Any(l => AgentLabels.TerminalLabels.Contains(l)))
-        {
-            _logger.Debug("Orphaned label recovery: pull request {Identifier} already has terminal label, skipping", pr.Identifier);
-            return false;
-        }
-
+        // Before the labels are looked at: a run that is starting shows two of them for a moment.
         try
         {
             if (await workItemClient.IsIssueDistributedAsync(pr.Identifier, repoProviderId, ct))
@@ -348,27 +348,84 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
             return false;
         }
 
-        WorkItemLatestOutcome? latest;
-        try
-        {
-            latest = await workItemClient.GetLatestOutcomeAsync(pr.Identifier, repoProviderId, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.Warning(ex,
-                "Orphaned label recovery: latest-outcome check failed for pull request {Identifier}, skipping to avoid false-positive",
-                pr.Identifier);
+        var currentPr = await ReadInProgressPullRequestAsync(pr, repository, ct);
+        if (currentPr is null)
             return false;
+
+        var statusLabels = StatusLabels(currentPr.Labels);
+        var label = LabelToKeepOnPullRequest(statusLabels);
+        if (label is not null)
+        {
+            _logger.Information(
+                "Dual-label recovery: pull request {Identifier} on repository provider {ProviderId} has labels [{Labels}] — keeping {Keep}",
+                pr.Identifier, repoProviderId, string.Join(", ", statusLabels), label);
+        }
+        else
+        {
+            WorkItemLatestOutcome? latest;
+            try
+            {
+                latest = await workItemClient.GetLatestOutcomeAsync(pr.Identifier, repoProviderId, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.Warning(ex,
+                    "Orphaned label recovery: latest-outcome check failed for pull request {Identifier}, skipping to avoid false-positive",
+                    pr.Identifier);
+                return false;
+            }
+
+            // A cancelled review is not an error: same label as the normal path, as for issues.
+            label = LabelForLatestOutcome(latest);
+            _logger.Information(
+                "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:state:in-progress and no active review — swapping to {Label}",
+                pr.Identifier, repoProviderId, label);
         }
 
-        // A cancelled review is not an error: same label as the normal path, as for issues.
-        var label = LabelForLatestOutcome(latest);
-        _logger.Information(
-            "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:state:in-progress and no active review — swapping to {Label}",
-            pr.Identifier, repoProviderId, label);
         return await _labelService.TrySwapLabelAsync(
             repoProviderId, pr.Identifier, label, LabelTargetKind.PullRequest,
             _logger, "OrphanedLabelRecovery.ScanRepositoryForOrphanedReviewsAsync", ct);
+    }
+
+    /// <summary>
+    /// Reads the pull request again, because the list may be stale. Null when it is to be left alone: the read failed, it
+    /// is no longer open, or it no longer carries agent:state:in-progress.
+    /// </summary>
+    private async Task<PullRequestSummary?> ReadInProgressPullRequestAsync(
+        PullRequestSummary pr, IRepositoryProvider repository, CancellationToken ct)
+    {
+        PullRequestSummary? currentPr;
+        try
+        {
+            currentPr = await repository.GetOpenPullRequestAsync(pr.Number, ct);
+        }
+        // A timeout of the provider is an OperationCanceledException too: only the sweep's own cancellation ends the sweep.
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.Warning(ex, "Orphaned label recovery: failed to fetch current labels for pull request {Identifier}, skipping", pr.Identifier);
+            return null;
+        }
+
+        if (currentPr is null || !currentPr.Labels.Contains(AgentLabels.InProgress, StringComparer.OrdinalIgnoreCase))
+        {
+            _logger.Debug("Orphaned label recovery: pull request {Identifier} is no longer open or in progress, skipping", pr.Identifier);
+            return null;
+        }
+
+        return currentPr;
+    }
+
+    /// <summary>
+    /// The label an in-progress pull request keeps among its status labels, or null when the latest work item's outcome
+    /// decides. A swap removes all other status labels, so agent:rework wins: it is a person's request. It can also be left
+    /// over from a run that picked the rework up and then died; that rework starts again, which costs less than a lost request.
+    /// </summary>
+    private static string? LabelToKeepOnPullRequest(List<string> statusLabels)
+    {
+        if (statusLabels.Contains(AgentLabels.Rework, StringComparer.OrdinalIgnoreCase))
+            return AgentLabels.Rework;
+
+        return FirstByPrecedence(statusLabels) is { } first && AgentLabels.TerminalLabels.Contains(first) ? first : null;
     }
 
     private async Task<int> ScanProviderAsync(
@@ -663,6 +720,10 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
     private static List<string> StatusLabels(IReadOnlyList<string> labels) =>
         labels.Where(l => AgentLabels.DualLabelResolutionPrecedence.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList();
 
+    /// <summary>The first of <paramref name="statusLabels"/> in <see cref="AgentLabels.DualLabelResolutionPrecedence"/>.</summary>
+    private static string? FirstByPrecedence(List<string> statusLabels) =>
+        AgentLabels.DualLabelResolutionPrecedence.FirstOrDefault(p => statusLabels.Contains(p, StringComparer.OrdinalIgnoreCase));
+
     /// <summary>
     /// Resolves a dual-label issue by determining which label to keep (via
     /// <see cref="AgentLabels.DualLabelResolutionPrecedence"/>) and swapping to it.
@@ -690,8 +751,7 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
             return false; // Already a single label — idempotent.
 
         // Find the label with the highest precedence (lowest index in DualLabelResolutionPrecedence).
-        var labelToKeep = AgentLabels.DualLabelResolutionPrecedence
-            .FirstOrDefault(p => agentLabels.Contains(p, StringComparer.OrdinalIgnoreCase));
+        var labelToKeep = FirstByPrecedence(agentLabels);
 
         if (labelToKeep is null)
             return false; // Defensive: no matching precedence entry.
