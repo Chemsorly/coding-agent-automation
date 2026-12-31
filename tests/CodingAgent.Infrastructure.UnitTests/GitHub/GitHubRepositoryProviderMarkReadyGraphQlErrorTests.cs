@@ -10,7 +10,7 @@ using Xunit;
 namespace CodingAgent.Infrastructure.UnitTests.GitHub;
 
 /// <summary>
-/// Tests for mark-ready GraphQL error handling in
+/// Tests for the failure handling of the draft state changes (GraphQL errors, retries, logs) in
 /// <see cref="GitHubRepositoryProvider.UpdatePullRequestAsync"/>.
 /// Placed in the <c>StaticLogger</c> xUnit collection because the warning-log tests temporarily
 /// replace the global <see cref="Log.Logger"/> — serialisation prevents races with other
@@ -316,6 +316,75 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
             IsForThisPr(e)
             && e.Level == LogEventLevel.Warning
             && e.MessageTemplate.Text == "Failed to mark PR #{PrNumber} as ready for review (non-fatal)");
+    }
+
+    // ── Retries of the draft state change (issue #5192) ──────────────────────
+    // A PR needs the change when it is in the opposite state: a draft to mark ready, a ready one to convert.
+
+    private const string MarkReadyFailedTemplate = "Failed to mark PR #{PrNumber} as ready for review (non-fatal)";
+    private const string ConvertFailedTemplate = "Failed to convert PR #{PrNumber} to draft (non-fatal)";
+
+    private IReadOnlyList<string> GraphQlBodies() =>
+        Server.FindLogEntries(Request.Create().WithPath("/graphql").UsingPost())
+            .Select(entry => entry.RequestMessage!.Body!)
+            .ToList();
+
+    /// <summary>The only event about this PR. The retry warnings of the pipeline name no PR.</summary>
+    private LogEvent SingleEventForThisPr() => _sink.Events.Where(IsForThisPr).Should().ContainSingle().Which;
+
+    private void AssertSingleWarning(string template, Type exceptionType)
+    {
+        var warning = SingleEventForThisPr();
+        warning.Level.Should().Be(LogEventLevel.Warning);
+        warning.MessageTemplate.Text.Should().Be(template);
+        warning.Exception.Should().BeOfType(exceptionType);
+    }
+
+    [Theory]
+    [InlineData(true, "markPullRequestReadyForReview", "Marked PR #{PrNumber} as ready for review")]
+    [InlineData(false, "convertPullRequestToDraft", "Converted PR #{PrNumber} to draft")]
+    public async Task DraftMutation_First502_IsRetriedAndLogsSuccess(bool markReady, string mutation, string successTemplate)
+    {
+        StubDraftPr(PrNumber, draft: markReady);
+        StubBadGatewayOnce(Request.Create().WithPath("/graphql").UsingPost(), 200, new { data = new { } });
+
+        await using var provider = CreateProvider();
+        await provider.UpdatePullRequestAsync(PrNumber, null, markReady, CancellationToken.None);
+
+        GraphQlBodies().Should().HaveCount(2).And.AllSatisfy(body => body.Should().Contain(mutation));
+        SingleEventForThisPr().MessageTemplate.Text.Should().Be(successTemplate);
+    }
+
+    [Theory]
+    [InlineData(true, MarkReadyFailedTemplate)]
+    [InlineData(false, ConvertFailedTemplate)]
+    public async Task DraftMutation_KeepsAnswering502_LogsWarningWithoutThrowing(bool markReady, string failureTemplate)
+    {
+        StubDraftPr(PrNumber, draft: markReady);
+        StubPost("/graphql", new { }, statusCode: 502);
+
+        await using var provider = CreateProvider();
+        var act = () => provider.UpdatePullRequestAsync(PrNumber, null, markReady, CancellationToken.None);
+        await act.Should().NotThrowAsync();
+
+        GraphQlBodies().Should().HaveCount(4, "the first attempt and three retries");
+        AssertSingleWarning(failureTemplate, typeof(Octokit.ApiException));
+    }
+
+    [Theory]
+    [InlineData(true, MarkReadyFailedTemplate)]
+    [InlineData(false, ConvertFailedTemplate)]
+    public async Task DraftCheckGet_NotFound_LogsWarningAndSendsNoMutation(bool markReady, string failureTemplate)
+    {
+        // Without a body the GET is the first request. Its 404 must not reach the handler that reports a missing PR.
+        StubError(ApiPath($"/repos/{Owner}/{Repo}/pulls/{PrNumber}"), 404, new { message = "Not Found" });
+
+        await using var provider = CreateProvider();
+        var act = () => provider.UpdatePullRequestAsync(PrNumber, null, markReady, CancellationToken.None);
+        await act.Should().NotThrowAsync();
+
+        GraphQlBodies().Should().BeEmpty();
+        AssertSingleWarning(failureTemplate, typeof(Octokit.NotFoundException));
     }
 
     private sealed class CollectingSink : ILogEventSink
