@@ -11,7 +11,9 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// Enhanced with inline comment orchestration: parses structured findings,
 /// retries agents that don't produce file:line references, selects/caps/consolidates
 /// findings, and submits via the Reviews API with inline comments.
-/// 
+/// The posted body says how many inline comments were posted, that they could not be posted, or that the follow-up
+/// for missing line references was skipped.
+///
 /// Stale handling: dismisses previous reviews (when supported) or collapses them
 /// into a details block (fallback for non-inline providers).
 /// 
@@ -23,6 +25,13 @@ public sealed class PostReviewFindingsStep : IPipelineStep
 
     private const string NoReviewerMessage =
         "No applicable reviewers found for this repository's labels. Review skipped.";
+
+    // Fixed texts for the pull request: a provider's error message is raw text and stays on the run and in the log.
+    private const string InlineFailedNotice =
+        "⚠️ The inline comments could not be posted. All findings are in this review body.";
+
+    private const string FollowUpSkippedNotice =
+        "⚠️ The follow-up for missing file and line references was skipped, so some findings have no inline comment.";
 
     private const string SupersededPrefix =
         "<details>\n<summary>⏳ Superseded by newer review (click to expand)</summary>\n\n";
@@ -94,18 +103,15 @@ public sealed class PostReviewFindingsStep : IPipelineStep
         else
             await CollapseExistingReviewsAsync(context, prNumber, ct);
 
-        // Step 2: Determine the body and review type. When no reviewer ran, the body says why, as the review step recorded it.
-        var body = context.Run.CodeReviewAgentsRun.Count == 0
-            ? $"{CommentMarkers.PrReview}\n{context.Run.CodeReviewSkipReason ?? NoReviewerMessage}"
-            : ReviewFindingsFormatter.Format(context.Run);
-
+        // Step 2: Determine the review type. The body is built right before each submit, so that it can say what
+        // happens to the inline comments.
         var reviewType = DetermineReviewType(context.Run);
 
         // Step 3: If inline comments are disabled, submit body-only and return
         if (!inlineSettings.Enabled)
         {
             context.Logger.Information("PR #{PrNumber} inline comments disabled by config, submitting body-only review", prNumber);
-            await SubmitWithOwnPrFallbackAsync(context, prNumber, body, reviewType, ct);
+            await SubmitWithOwnPrFallbackAsync(context, prNumber, BuildReviewBody(context.Run), reviewType, ct);
             return;
         }
 
@@ -116,13 +122,16 @@ public sealed class PostReviewFindingsStep : IPipelineStep
         if (!supportsInline)
         {
             context.Logger.Information("PR #{PrNumber} provider does not support inline comments (SupportsInlineReviewComments=false), appending location section to body", prNumber);
-            body = AppendLocationSection(body, context.Run.CodeReviewAgentFindings);
-            await SubmitWithOwnPrFallbackAsync(context, prNumber, body, reviewType, ct);
+            var bodyWithLocations = AppendLocationSection(BuildReviewBody(context.Run), context.Run.CodeReviewAgentFindings);
+            await SubmitWithOwnPrFallbackAsync(context, prNumber, bodyWithLocations, reviewType, ct);
             return;
         }
 
         // Step 5: Parse structured findings per agent + retry loop
         var allFindings = await ParseFindingsWithRetryAsync(context, inlineSettings, ct);
+
+        // Read before the submit: so far only a skipped follow-up marks the run as degraded, but a failed submit does too.
+        var followUpSkipped = context.Run.InlineCommentsDegraded;
 
         // Log per-agent parsing summary to diagnose missing inline comments
         var totalParsed = allFindings.Count;
@@ -187,7 +196,7 @@ public sealed class PostReviewFindingsStep : IPipelineStep
 
         var submission = new ReviewSubmission
         {
-            Body = body,
+            Body = BuildReviewBody(context.Run, validComments.Count, followUpSkipped),
             Type = reviewType,
             Comments = validComments,
             CommitId = commitId
@@ -212,8 +221,31 @@ public sealed class PostReviewFindingsStep : IPipelineStep
 
             // Retry body-only — if this also fails due to "own pull request" restriction,
             // downgrade to Comment type (GitHub disallows REQUEST_CHANGES on own PRs).
-            await SubmitWithOwnPrFallbackAsync(context, prNumber, body, reviewType, ct);
+            var retryBody = BuildReviewBody(context.Run, validComments.Count, followUpSkipped, rejected: true);
+            await SubmitWithOwnPrFallbackAsync(context, prNumber, retryBody, reviewType, ct);
         }
+    }
+
+    /// <summary>
+    /// Builds the body of one submit. When no reviewer ran, the body says why, as the review step recorded it.
+    /// </summary>
+    /// <param name="run">The run whose findings the body shows.</param>
+    /// <param name="submittedComments">Inline comments of the inline submit; with none, the body says nothing about them.</param>
+    /// <param name="followUpSkipped">Whether a follow-up for missing file and line references could not be sent.</param>
+    /// <param name="rejected">Whether the provider refused the submit, so this body goes out without the comments.</param>
+    private static string BuildReviewBody(
+        PipelineRun run, int submittedComments = 0, bool followUpSkipped = false, bool rejected = false)
+    {
+        if (run.CodeReviewAgentsRun.Count == 0)
+            return $"{CommentMarkers.PrReview}\n{run.CodeReviewSkipReason ?? NoReviewerMessage}";
+
+        string? commentNotice = null;
+        if (submittedComments > 0)
+            commentNotice = rejected ? InlineFailedNotice : $"📍 **{submittedComments} inline comment(s) posted.**";
+
+        var notices = new[] { commentNotice, followUpSkipped ? FollowUpSkippedNotice : null };
+        return ReviewFindingsFormatter.Format(
+            run, string.Join(Environment.NewLine + Environment.NewLine, notices.OfType<string>()));
     }
 
     /// <summary>

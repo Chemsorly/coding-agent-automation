@@ -10,7 +10,13 @@ namespace CodingAgent.Pipeline.Services;
 /// </summary>
 internal static class ReviewFindingsFormatter
 {
-    public static string Format(PipelineRun run)
+    /// <summary>Formats the review body from the findings of a run.</summary>
+    /// <param name="run">The run whose findings the body shows.</param>
+    /// <param name="inlineCommentNotice">
+    /// What this review says about its inline comments, written before the footer. The caller knows what it submits,
+    /// which the run records only afterwards. Null or empty writes nothing.
+    /// </param>
+    public static string Format(PipelineRun run, string? inlineCommentNotice = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine(CommentMarkers.PrReview);
@@ -21,7 +27,7 @@ internal static class ReviewFindingsFormatter
         AppendSeverityTable(sb, run);
         AppendPerAgentFindings(sb, run);
         AppendAcceptanceCriteriaSection(sb, run);
-        AppendInlineCommentStatus(sb, run);
+        AppendInlineCommentNotice(sb, inlineCommentNotice);
 
         sb.AppendLine(AgentPostFooter.Format(run, AgentPostFooter.CostLabel, PipelineConstants.AutomatedReviewSuffix));
 
@@ -96,22 +102,16 @@ internal static class ReviewFindingsFormatter
         MarkdownTableHelper.AppendAcceptanceCriteriaTable(sb, report, "### 📋 Acceptance Criteria Compliance");
     }
 
-    /// <summary>Appends inline comment count and degradation notices.</summary>
-    private static void AppendInlineCommentStatus(StringBuilder sb, PipelineRun run)
+    /// <summary>
+    /// Appends the notice about the inline comments, if any. The blank line after it keeps the footer's <c>---</c>
+    /// from turning the notice into a heading.
+    /// </summary>
+    private static void AppendInlineCommentNotice(StringBuilder sb, string? notice)
     {
-        if (run.InlineCommentsPosted > 0)
-        {
-            sb.AppendLine("---");
-            sb.AppendLine($"📍 **{run.InlineCommentsPosted} finding(s) posted as inline comments.**");
-            sb.AppendLine();
-        }
+        if (string.IsNullOrEmpty(notice)) return;
 
-        if (run.InlineCommentsDegraded)
-        {
-            var reason = run.InlineCommentsDegradedReason ?? "Unknown reason";
-            sb.AppendLine($"⚠️ Inline comments degraded: {reason}. Findings included in body only.");
-            sb.AppendLine();
-        }
+        sb.AppendLine(notice);
+        sb.AppendLine();
     }
 
     /// <summary>
