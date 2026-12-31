@@ -334,11 +334,9 @@
             return !allSteps.Contains(PipelineStep.Created);
 
         if (IsHiddenForTriageRun(step, allSteps, out var hidden)) return hidden;
-        if (IsHiddenForReviewRun(step, allSteps)) return true;
-        if (IsHiddenForImplementationRun(step, allSteps)) return true;
-        if (IsHiddenForDecompositionRun(step)) return true;
-
-        return false;
+        return IsHiddenForReviewRun(step, allSteps)
+            || IsHiddenForImplementationRun(step, allSteps)
+            || IsHiddenForDecompositionRun(step);
     }
 
     /// <summary>
