@@ -145,6 +145,45 @@ public class GitHubRepositoryProviderAutoUpdateTests : WireMockTestBase
             () => provider.UpdatePullRequestBranchAsync(21, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task UpdatePullRequestBranchAsync_First502_IsRetried()
+    {
+        var path = ApiPath($"/repos/{Owner}/{Repo}/pulls/22/update-branch");
+        StubBadGatewayOnce(Request.Create().WithPath(path).UsingPut(), 202,
+            new { message = "Updating pull request branch." });
+
+        await using var provider = CreateProvider();
+        var exception = await Record.ExceptionAsync(
+            () => provider.UpdatePullRequestBranchAsync(22, CancellationToken.None));
+
+        exception.Should().BeNull();
+        Server.FindLogEntries(Request.Create().WithPath(path).UsingPut()).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task UpdatePullRequestBranchAsync_RateLimited_ThrowsPipelineRateLimitException()
+    {
+        StubRateLimited(ApiPath($"/repos/{Owner}/{Repo}/pulls/23/update-branch"));
+
+        await using var provider = CreateProvider();
+        var act = () => provider.UpdatePullRequestBranchAsync(23, CancellationToken.None);
+
+        await act.Should().ThrowAsync<RateLimitExceededException>();
+        Server.LogEntries.Should().HaveCount(4, "the first attempt and three retries");
+    }
+
+    [Fact]
+    public async Task UpdatePullRequestBranchAsync_CancelledToken_SendsNoRequest()
+    {
+        StubPut(ApiPath($"/repos/{Owner}/{Repo}/pulls/24/update-branch"));
+
+        await using var provider = CreateProvider();
+        var act = () => provider.UpdatePullRequestBranchAsync(24, new CancellationToken(canceled: true));
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        Server.LogEntries.Should().BeEmpty();
+    }
+
     // ── ListAgentBranchesAsync ────────────────────────────────────────────────
 
     [Fact]
