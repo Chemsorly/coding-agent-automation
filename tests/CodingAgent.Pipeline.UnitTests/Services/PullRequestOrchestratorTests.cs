@@ -123,17 +123,17 @@ public class PullRequestOrchestratorTests
     }
 
     [Fact]
-    public async Task FinalizePullRequest_MasksSecretsInTheBody()
+    public async Task CreatePullRequest_ExistingPrNumber_MasksSecretsInTheBody()
     {
-        string? finalizedBody = null;
+        string? updatedBody = null;
         _mockRepo.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
-            .Callback<int, string?, bool?, CancellationToken>((_, body, _, _) => finalizedBody = body)
+            .Callback<int, string?, bool?, CancellationToken>((_, body, _, _) => updatedBody = body)
             .Returns(Task.CompletedTask);
 
-        var finalizeRun = CreateRun();
-        finalizeRun.PullRequestNumber = "55";
-        finalizeRun.PullRequestUrl = "https://github.com/org/repo/pull/55";
-        finalizeRun.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        var run = CreateRun();
+        run.PullRequestNumber = "55";
+        run.PullRequestUrl = "https://github.com/org/repo/pull/55";
+        run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
         {
             Summary = "ok",
             Criteria =
@@ -147,10 +147,10 @@ public class PullRequestOrchestratorTests
             ]
         };
 
-        await _sut.FinalizePullRequestAsync(
+        await _sut.CreatePullRequestAsync(
             new PullRequestPublishRequest
             {
-                Run = finalizeRun,
+                Run = run,
                 IsDraft = false,
                 RepoProvider = _mockRepo.Object,
                 Issue = null,
@@ -158,11 +158,11 @@ public class PullRequestOrchestratorTests
                 Config = CreateConfig(),
                 Secrets = new Dictionary<string, string> { ["API_TOKEN"] = "canary-secret-7f3a" }
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
-        finalizedBody.Should().NotBeNull();
-        finalizedBody.Should().NotContain("canary-secret-7f3a");
-        finalizedBody.Should().Contain("***");
+        updatedBody.Should().NotBeNull();
+        updatedBody.Should().NotContain("canary-secret-7f3a");
+        updatedBody.Should().Contain("***");
     }
 
     [Fact]
@@ -399,32 +399,7 @@ public class PullRequestOrchestratorTests
         _mockRepo.Verify(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // ── FinalizePullRequestAsync — no PR number → returns null ──
-
-    [Fact]
-    public async Task FinalizePullRequest_NoPrNumber_ReturnsNull()
-    {
-        var run = CreateRun();
-        // PullRequestNumber is null by default
-
-        var result = await _sut.FinalizePullRequestAsync(
-            new PullRequestPublishRequest
-            {
-                Run = run,
-                IsDraft = false,
-                RepoProvider = _mockRepo.Object,
-                Issue = null,
-                IssueComments = null,
-                Config = CreateConfig()
-            },
-            CancellationToken.None);
-
-        result.Should().BeNull();
-        _mockRepo.Verify(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
-            It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    // ── PR body characterization tests — guard behavioral equivalence across both paths ──
+    // ── PR body characterization tests — guard the body of a new and of an updated PR ──
 
     [Fact]
     public async Task CreatePullRequest_PrBodyContainsExpectedFields()
@@ -532,7 +507,7 @@ public class PullRequestOrchestratorTests
     }
 
     [Fact]
-    public async Task FinalizePullRequest_PrBodyContainsExpectedFields()
+    public async Task CreatePullRequest_ExistingPrNumber_PrBodyContainsExpectedFields()
     {
         string? capturedBody = null;
         _mockRepo.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
@@ -543,7 +518,7 @@ public class PullRequestOrchestratorTests
         run.PullRequestNumber = "55";
         run.PullRequestUrl = "https://github.com/org/repo/pull/55";
 
-        await _sut.FinalizePullRequestAsync(
+        await _sut.CreatePullRequestAsync(
             new PullRequestPublishRequest
             {
                 Run = run,
@@ -553,16 +528,18 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         capturedBody.Should().NotBeNull();
-        capturedBody!.Should().Contain("#42");
+        capturedBody!.Should().Contain("## Issue Context");
+        capturedBody.Should().Contain("**Test Issue** (#42)");
+        capturedBody.Should().Contain("## Issue Reference");
         capturedBody.Should().Contain("Closes #42");
         run.PullRequestBody.Should().Be(capturedBody);
     }
 
     [Fact]
-    public async Task FinalizePullRequest_WhenRunReportedCost_ShouldShowItInTheBody()
+    public async Task CreatePullRequest_ExistingPrNumber_WhenRunReportedCost_ShouldShowItInTheBody()
     {
         string? capturedBody = null;
         _mockRepo.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
@@ -575,7 +552,7 @@ public class PullRequestOrchestratorTests
         run.TotalCost = 2.5m;
         run.Metrics.PhaseBreakdown["codegen"] = new PhaseUsage(100, 2.5m) { BillingMode = AgentBillingModes.Subscription };
 
-        await _sut.FinalizePullRequestAsync(
+        await _sut.CreatePullRequestAsync(
             new PullRequestPublishRequest
             {
                 Run = run,
@@ -585,67 +562,9 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
-
-        capturedBody.Should().Contain("Cost so far: ≈ $2.50");
-    }
-
-    [Fact]
-    public async Task CreateAndFinalize_SameInputs_ProduceIdenticalBodies()
-    {
-        // Capture body from CreatePullRequestAsync (new-PR path)
-        PullRequestInfo? capturedPrInfo = null;
-        _mockRepo.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
-            .Callback<PullRequestInfo, CancellationToken>((info, _) => capturedPrInfo = info)
-            .ReturnsAsync("https://github.com/org/repo/pull/99");
-
-        // Capture body from FinalizePullRequestAsync
-        string? capturedFinalizeBody = null;
-        _mockRepo.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
-            .Callback<int, string, bool?, CancellationToken>((_, body, _, _) => capturedFinalizeBody = body)
-            .Returns(Task.CompletedTask);
-
-        var issue = new IssueDetail { IsAuthorVerified = true, Title = "My Issue", Identifier = "42", Description = "", Labels = [] };
-
-        // Run CreatePullRequestAsync
-        var createRun = CreateRun();
-        await _sut.CreatePullRequestAsync(
-            new PullRequestPublishRequest
-            {
-                Run = createRun,
-                IsDraft = false,
-                RepoProvider = _mockRepo.Object,
-                Issue = issue,
-                IssueComments = null,
-                Config = CreateConfig()
-            },
             ct: CancellationToken.None);
 
-        // Run FinalizePullRequestAsync with identical inputs
-        var finalizeRun = CreateRun();
-        finalizeRun.PullRequestNumber = "88";
-        finalizeRun.PullRequestUrl = "https://github.com/org/repo/pull/88";
-        await _sut.FinalizePullRequestAsync(
-            new PullRequestPublishRequest
-            {
-                Run = finalizeRun,
-                IsDraft = false,
-                RepoProvider = _mockRepo.Object,
-                Issue = issue,
-                IssueComments = null,
-                Config = CreateConfig()
-            },
-            CancellationToken.None);
-
-        capturedPrInfo!.Body.Should().Be(capturedFinalizeBody);
-        // TODO: [WARNING] This test uses two separate PipelineRun instances with different PullRequestNumber/PullRequestUrl
-        // values. If BuildPrBodyAsync or a downstream helper ever incorporates the existing PR number/URL, or if
-        // BlacklistedFilesDetected is populated differently between the create and finalize execution paths, the two bodies
-        // could legitimately differ and trigger a false failure. Consider extracting BuildPrBodyAsync into a standalone
-        // unit test that calls the helper directly with identical inputs, rather than going through the full orchestrator
-        // paths which carry per-run side effects.
-        // Additionally, run.PullRequestBody is not asserted on either run here — the individual path tests do check it,
-        // but this equivalence test does not confirm consistent run state updates in both paths.
+        capturedBody.Should().Contain("Cost so far: ≈ $2.50");
     }
 
     // ── CreateDraftPrIfNotExistsAsync — PR already exists → skip ──
@@ -713,11 +632,11 @@ public class PullRequestOrchestratorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task PublishPullRequest_EachCallSite_PassesIdentifierAndIssueUrlToCloseReference(bool finalize)
+    public async Task PublishPullRequest_EachCallSite_PassesIdentifierAndIssueUrlToCloseReference(bool existingPr)
     {
         var run = CreateRun("12");
         run.IssueUrl = "https://github.com/acme/issues/issues/12";
-        run.PullRequestNumber = finalize ? "99" : null;
+        run.PullRequestNumber = existingPr ? "99" : null;
         _mockRepo.Setup(r => r.FormatCloseReference("12", run.IssueUrl)).Returns("Closes acme/issues#12");
         var request = new PullRequestPublishRequest
         {
@@ -727,13 +646,17 @@ public class PullRequestOrchestratorTests
             Config = CreateConfig()
         };
 
-        if (finalize)
-            await _sut.FinalizePullRequestAsync(request, CancellationToken.None);
-        else
-            await _sut.CreatePullRequestAsync(request, ct: CancellationToken.None);
+        await _sut.CreatePullRequestAsync(request, ct: CancellationToken.None);
 
         _mockRepo.Verify(r => r.FormatCloseReference("12", run.IssueUrl), Times.Once);
         run.PullRequestBody.Should().Contain("Closes acme/issues#12");
+        // The PR number alone selects the path, and that path is the one that got the body.
+        _mockRepo.Verify(r => r.UpdatePullRequestAsync(99,
+                It.Is<string>(b => b.Contains("Closes acme/issues#12")), null, It.IsAny<CancellationToken>()),
+            existingPr ? Times.Once() : Times.Never());
+        _mockRepo.Verify(r => r.CreatePullRequestAsync(
+                It.Is<PullRequestInfo>(p => p.Body.Contains("Closes acme/issues#12")), It.IsAny<CancellationToken>()),
+            existingPr ? Times.Never() : Times.Once());
     }
 
     // ── CommitAndPushReworkAsync (issue #4906) ──
