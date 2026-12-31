@@ -135,6 +135,8 @@ public static class NotificationEventFactory
         RunOutcome.PrCreated => NotificationEventKinds.RunPrReady,
         RunOutcome.Succeeded when run.RunType == PipelineRunType.DecompositionAnalysis =>
             NotificationEventKinds.PlanReady,
+        RunOutcome.Succeeded when run.RunType == PipelineRunType.EpicReview && run.FinalLabel == AgentLabels.Review =>
+            NotificationEventKinds.PlanReady,
         _ => null,
     };
 
@@ -198,6 +200,7 @@ public static class NotificationEventFactory
         PipelineRunType.Rework => "Rework",
         PipelineRunType.DecompositionAnalysis => "Decomposition analysis",
         PipelineRunType.Decomposition => "Decomposition",
+        PipelineRunType.EpicReview => "Epic review",
         PipelineRunType.Consolidation => "Consolidation",
         PipelineRunType.Triage => "Triage",
         _ => runType.ToString(),

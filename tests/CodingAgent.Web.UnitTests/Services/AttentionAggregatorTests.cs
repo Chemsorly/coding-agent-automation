@@ -151,6 +151,64 @@ public class AttentionAggregatorTests
         Assert.Equal("owner/repo#201", result.PlansToApprove[0].IssueIdentifier.Value);
     }
 
+    // ── Epic reviews wait for a person, too ───────────────────────────────
+
+    [Fact]
+    public void CompletedEpicReview_IsInPlansToApprove()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#210", PipelineRunType.EpicReview, PipelineStep.Completed, T1),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Equal("owner/repo#210", Assert.Single(result.PlansToApprove).IssueIdentifier.Value);
+    }
+
+    [Fact]
+    public void EpicReview_SupersededByPhase2_IsNot()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#211", PipelineRunType.EpicReview, PipelineStep.Completed, T1),
+            MakeRun("owner/repo#211", PipelineRunType.Decomposition, PipelineStep.Completed, T2),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Empty(result.PlansToApprove);
+        Assert.Empty(result.FailedRuns);
+    }
+
+    [Fact]
+    public void EpicReview_SupersedesTheEarlierPlanOfItsEpic()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#212", PipelineRunType.DecompositionAnalysis, PipelineStep.Completed, T1),
+            MakeRun("owner/repo#212", PipelineRunType.EpicReview, PipelineStep.Completed, T2),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Equal(PipelineRunType.EpicReview, Assert.Single(result.PlansToApprove).RunType);
+    }
+
+    [Fact]
+    public void FailedEpicReview_IsAFailedRunAndNotAPlan()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#213", PipelineRunType.EpicReview, PipelineStep.Failed, T1),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Empty(result.PlansToApprove);
+        Assert.Single(result.FailedRuns);
+    }
+
     // ── 6. Empty input ─────────────────────────────────────────────────────
 
     [Fact]

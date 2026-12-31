@@ -91,6 +91,21 @@ public class LocalPipelineExecutorBrainWarningTests
     }
 
     [Fact]
+    public void WarnIfNoBrainProvider_EpicReviewRunWithNoBrainProvider_DoesNotLogWarning()
+    {
+        var executor = CreateExecutor();
+        var job = CreateJob(PipelineRunType.EpicReview, brainProviderConfigId: "");
+
+        executor.WarnIfNoBrainProvider(job);
+
+        _mockLogger.Verify(
+            l => l.Warning(
+                It.Is<string>(s => s.Contains("no BrainProviderConfigId")),
+                It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
     public void WarnIfNoBrainProvider_ReworkRunWithNoBrainProvider_DoesNotLogWarning()
     {
         var executor = CreateExecutor();

@@ -188,4 +188,10 @@ public class WriteOpenIssueContextStepTests
     {
         WriteOpenIssueContextStep.IsEpicScopedRun(runType).Should().Be(expected);
     }
+
+    [Fact]
+    public void IsEpicScopedRun_AnEpicReview_IsTrue()
+    {
+        WriteOpenIssueContextStep.IsEpicScopedRun(PipelineRunType.EpicReview).Should().BeTrue();
+    }
 }

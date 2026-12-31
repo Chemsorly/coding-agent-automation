@@ -89,6 +89,15 @@ public static class StepOrder
         PipelineStep.Completed,
     ];
 
+    private static readonly PipelineStep[] _epicReview =
+    [
+        .. _openIssuesDownload,
+        PipelineStep.ReviewingEpic,
+        PipelineStep.CheckingEpicReview,
+        PipelineStep.PostingEpicReview,
+        PipelineStep.Completed,
+    ];
+
     private static readonly PipelineStep[] _triage =
     [
         .. _openIssuesDownload,
@@ -126,6 +135,7 @@ public static class StepOrder
             PipelineRunType.Review => _review,
             PipelineRunType.DecompositionAnalysis => _decompositionAnalysis,
             PipelineRunType.Decomposition => _decomposition,
+            PipelineRunType.EpicReview => _epicReview,
             PipelineRunType.Triage => _triage,
             PipelineRunType.Consolidation => _consolidation,
             _ => _implementation,

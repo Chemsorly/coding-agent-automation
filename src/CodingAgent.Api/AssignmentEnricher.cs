@@ -387,11 +387,20 @@ public class AssignmentEnricher
             AnalysisRefreshCount = refreshCount,
             TriageContextMarkdown = triageContextMarkdown,
             PreviousFeedbackCategories = await ReadFeedbackCategoriesAsync(identity, project, ct),
-            EpicScope = identity.TaskType == WorkItemTaskType.Implementation
-                ? await _infra.ReadParentEpicScopeAsync(identity.IssueProviderConfigId, identity.IssueIdentifier, _logger, ct)
-                : null,
+            EpicScope = await ReadEpicScopeAsync(identity, issueContext.IssueDetail, ct),
         });
     }
+
+    /// <summary>The parts an epic review compares with the code, or the epic whose part an implementation run builds.</summary>
+    private async Task<EpicScope?> ReadEpicScopeAsync(JobDistributionRequest identity, IssueDetail issue, CancellationToken ct) =>
+        identity switch
+        {
+            { TaskType: WorkItemTaskType.Decomposition, RunType: PipelineRunType.EpicReview } =>
+                await _infra.ReadEpicScopeAsync(identity.IssueProviderConfigId, issue, ct),
+            { TaskType: WorkItemTaskType.Implementation } =>
+                await _infra.ReadParentEpicScopeAsync(identity.IssueProviderConfigId, identity.IssueIdentifier, _logger, ct),
+            _ => null,
+        };
 
     /// <summary>
     /// A decomposition's scope, re-derived from the current configuration. Only a project epic (in its project's epic

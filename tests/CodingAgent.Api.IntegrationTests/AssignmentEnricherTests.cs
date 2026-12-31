@@ -110,6 +110,23 @@ public sealed class AssignmentEnricherTests
             ParentEpicScopeRead = (issueProviderConfigId, part, ct);
             return Task.FromResult(ParentEpicScope);
         }
+
+        /// <summary>The epic <see cref="ReadEpicScopeAsync"/> returns; null makes the read fail, as for an epic without parts.</summary>
+        public EpicScope? ReviewedEpicScope { get; set; }
+
+        /// <summary>The arguments of the last <see cref="ReadEpicScopeAsync"/> call.</summary>
+        public (string IssueProviderConfigId, IssueDetail Epic, CancellationToken Token)? ReviewedEpicScopeRead { get; private set; }
+
+        public int ReviewedEpicScopeCalls { get; private set; }
+
+        internal override Task<EpicScope> ReadEpicScopeAsync(string issueProviderConfigId, IssueDetail epic, CancellationToken ct)
+        {
+            ReviewedEpicScopeCalls++;
+            ReviewedEpicScopeRead = (issueProviderConfigId, epic, ct);
+            return ReviewedEpicScope is { } scope
+                ? Task.FromResult(scope)
+                : Task.FromException<EpicScope>(new InvalidOperationException($"Epic {epic.Identifier} has no linked parts any more"));
+        }
     }
 
     /// <summary>What the stub's <see cref="DispatchInfrastructure.PrepareDispatchCoreAsync"/> returns.</summary>
@@ -1105,6 +1122,56 @@ public sealed class AssignmentEnricherTests
 
         result.EpicScope.Should().BeNull("only implementation runs get the scope");
         setup.Infra.ParentEpicScopeCalls.Should().Be(0);
+    }
+
+    // ── The epic an epic review is about ─────────────────────────────────────────────
+
+    private static JobDistributionRequest EpicReviewIdentity() =>
+        EpicIdentity("issue-api") with { RunType = PipelineRunType.EpicReview };
+
+    [Fact]
+    public async Task EnrichAsync_EpicReview_CarriesTheEpicWithItsParts()
+    {
+        var project = MakeProject() with { EpicIssueProviderId = "issue-epics" };
+        var setup = new Setup { ProjectTemplates = [ApiTemplate()] };
+        var epic = MakeEpicScope();
+        setup.Infra.ReviewedEpicScope = epic;
+        using var claim = new CancellationTokenSource();
+
+        var result = Enriched(await setup.Build().EnrichAsync(EpicReviewIdentity(), project, claim.Token));
+
+        result.EpicScope.Should().BeSameAs(epic);
+        setup.Infra.ReviewedEpicScopeRead.Should().Be(("issue-api", result.IssueDetail, claim.Token),
+            "the read asks the run's own tracker about the run's own issue, and ends when the claim is aborted");
+        setup.Infra.ParentEpicScopeCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_EpicReview_PartsCannotBeRead_Throws()
+    {
+        var project = MakeProject() with { EpicIssueProviderId = "issue-epics" };
+        var setup = new Setup { ProjectTemplates = [ApiTemplate()] };
+
+        var enrich = () => setup.Build().EnrichAsync(EpicReviewIdentity(), project, CancellationToken.None);
+
+        await enrich.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Epic owner/repo#42 has no linked parts any more");
+    }
+
+    [Theory]
+    [InlineData(WorkItemTaskType.Decomposition, PipelineRunType.DecompositionAnalysis)]
+    [InlineData(WorkItemTaskType.Decomposition, PipelineRunType.Decomposition)]
+    [InlineData(WorkItemTaskType.Review, PipelineRunType.EpicReview)]
+    public async Task EnrichAsync_AnyOtherRun_DoesNotReadTheParts(WorkItemTaskType taskType, PipelineRunType runType)
+    {
+        var project = MakeProject() with { EpicIssueProviderId = "issue-epics" };
+        var setup = new Setup { ProjectTemplates = [ApiTemplate()] };
+        var identity = EpicIdentity("issue-api") with { TaskType = taskType, RunType = runType };
+
+        var result = Enriched(await setup.Build().EnrichAsync(identity, project, CancellationToken.None));
+
+        result.EpicScope.Should().BeNull();
+        setup.Infra.ReviewedEpicScopeCalls.Should().Be(0);
     }
 
     // ── PrepareDispatchCoreAsync returns null ─────────────────────────────────────

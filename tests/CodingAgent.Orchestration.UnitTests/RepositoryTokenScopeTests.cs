@@ -44,6 +44,13 @@ public class RepositoryTokenScopeTests
         RepositoryTokenScopes.ForWorkItem(WorkItemTaskType.Rework, null).Should().Be(RepositoryTokenScope.Push);
     }
 
+    /// <summary>An epic review only compares the epic with the code, so it must not get write access.</summary>
+    [Fact]
+    public void ForRun_AnEpicReview_ShouldReadOnly()
+    {
+        RepositoryTokenScopes.ForRun(PipelineRunType.EpicReview, null).Should().Be(RepositoryTokenScope.Read);
+    }
+
     [Theory]
     [InlineData(PipelineRunType.Review)]
     [InlineData(PipelineRunType.DecompositionAnalysis)]

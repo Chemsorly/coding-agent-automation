@@ -10,6 +10,8 @@ namespace CodingAgent.Orchestration.UnitTests.Dispatch;
 /// <summary>
 /// <see cref="DispatchInfrastructure.ReadParentEpicScopeAsync"/>: the claim-time read of the epic an implementation
 /// run's issue is a part of. It is best effort: only the caller's own cancellation may stop the claim.
+/// <see cref="DispatchInfrastructure.ReadEpicScopeAsync"/>: the claim-time read of the epic an epic review is about.
+/// It is not: without the parts there is nothing to review, so every failure stops the claim.
 /// </summary>
 public sealed class ReadParentEpicScopeTests
 {
@@ -142,6 +144,92 @@ public sealed class ReadParentEpicScopeTests
     {
         Infrastructure().EpicScopeReadTimeout.Should().Be(TimeSpan.FromSeconds(10));
     }
+
+    // ── The epic of an epic review ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReadEpicScope_CutsLongDescriptions()
+    {
+        var atTheLimit = OtherPart() with { Identifier = "44", Description = new string('a', 4_000) };
+        var overTheLimit = OtherPart() with { Identifier = "45", Description = new string('b', 4_001) };
+        using var claim = new CancellationTokenSource();
+        PartsAre(claim.Token, OwnPart(), atTheLimit, overTheLimit);
+
+        var scope = await Infrastructure().ReadEpicScopeAsync(ConfigId, EpicIssue(), claim.Token);
+
+        scope.Identifier.Should().Be("7");
+        scope.Title.Should().Be("Rebuild the checkout");
+        scope.Url.Should().Be(EpicUrl);
+        scope.IsAuthorVerified.Should().BeTrue();
+        scope.Parts.Should().Equal(
+            OwnPart(),
+            atTheLimit,
+            overTheLimit with { Description = new string('b', 4_000) + "\n\n…(cut)" });
+        _configStore.Verify(s => s.GetProviderConfigByIdAsync(ConfigId, ProviderKind.Issue, claim.Token), Times.Once);
+        _issueProvider.Verify(p => p.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReadEpicScope_DoesNotSplitASurrogatePair()
+    {
+        const string emoji = "\U0001F600"; // two UTF-16 code units
+        var straddling = OtherPart() with { Identifier = "44", Description = new string('a', 3_999) + emoji };
+        var endingAtTheLimit = OtherPart() with { Identifier = "45", Description = new string('b', 3_998) + emoji + "tail" };
+        PartsAre(CancellationToken.None, straddling, endingAtTheLimit);
+
+        var scope = await Infrastructure().ReadEpicScopeAsync(ConfigId, EpicIssue(), CancellationToken.None);
+
+        scope.Parts.Select(p => p.Description).Should().Equal(
+            new string('a', 3_999) + "\n\n…(cut)",
+            new string('b', 3_998) + emoji + "\n\n…(cut)");
+    }
+
+    [Fact]
+    public async Task ReadEpicScope_TrackerFails_Throws()
+    {
+        var failure = new HttpRequestException("tracker is down");
+        _issueProvider.Setup(p => p.ListEpicPartsAsync(new IssueIdentifier("7"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+
+        var read = () => Infrastructure().ReadEpicScopeAsync(ConfigId, EpicIssue(), CancellationToken.None);
+
+        (await read.Should().ThrowAsync<HttpRequestException>()).Which.Should().BeSameAs(failure);
+        _issueProvider.Verify(p => p.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReadEpicScope_WithoutParts_Throws()
+    {
+        PartsAre(CancellationToken.None);
+
+        var read = () => Infrastructure().ReadEpicScopeAsync(ConfigId, EpicIssue(), CancellationToken.None);
+
+        await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("Epic 7 has no linked parts any more");
+        _issueProvider.Verify(p => p.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReadEpicScope_WithoutTrackerConfig_Throws()
+    {
+        var read = () => Infrastructure().ReadEpicScopeAsync("deleted-config", EpicIssue(), CancellationToken.None);
+
+        await read.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("The tracker of epic 7 is not configured");
+        _providerFactory.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Never);
+    }
+
+    private void PartsAre(CancellationToken ct, params EpicPart[] parts) =>
+        _issueProvider.Setup(p => p.ListEpicPartsAsync(new IssueIdentifier("7"), ct)).ReturnsAsync(parts);
+
+    private static IssueDetail EpicIssue() => new()
+    {
+        Identifier = "7",
+        Title = "Rebuild the checkout",
+        Description = "Epic text",
+        Labels = [],
+        Url = EpicUrl,
+        IsAuthorVerified = true,
+    };
 
     private DispatchInfrastructure Infrastructure(TimeSpan? readTimeout = null)
     {

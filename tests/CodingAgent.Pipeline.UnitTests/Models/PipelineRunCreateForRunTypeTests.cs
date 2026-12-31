@@ -152,6 +152,26 @@ public class PipelineRunCreateForRunTypeTests
         act.Should().Throw<ArgumentOutOfRangeException>();
     }
 
+    [Fact]
+    public void CreateForRunType_EpicReview_ProducesEpicReviewRun()
+    {
+        var run = PipelineRun.CreateForRunType(MinimalParams(PipelineRunType.EpicReview));
+
+        run.RunType.Should().Be(PipelineRunType.EpicReview);
+    }
+
+    /// <summary>
+    /// <see cref="PipelineRun.CreateForRunType"/> cannot show which factory it used, so the guard of
+    /// <see cref="PipelineRun.CreateDecomposition"/> is tested directly.
+    /// </summary>
+    [Fact]
+    public void CreateDecomposition_WithEpicReview_CreatesTheRun()
+    {
+        var run = PipelineRun.CreateDecomposition(MinimalParams(PipelineRunType.EpicReview));
+
+        run.RunType.Should().Be(PipelineRunType.EpicReview);
+    }
+
     // ── Consolidation ─────────────────────────────────────────────────────
 
     [Fact]

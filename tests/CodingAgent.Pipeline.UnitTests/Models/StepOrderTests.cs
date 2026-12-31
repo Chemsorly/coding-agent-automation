@@ -76,6 +76,20 @@ public class StepOrderTests
             ]
         },
         {
+            PipelineRunType.EpicReview,
+            [
+                PipelineStep.Created,
+                PipelineStep.CloningRepository,
+                PipelineStep.RunningEnvironmentSetup,
+                PipelineStep.SyncingBrainRepoPreRun,
+                PipelineStep.DownloadingOpenIssues,
+                PipelineStep.ReviewingEpic,
+                PipelineStep.CheckingEpicReview,
+                PipelineStep.PostingEpicReview,
+                PipelineStep.Completed,
+            ]
+        },
+        {
             PipelineRunType.Triage,
             [
                 PipelineStep.Created,

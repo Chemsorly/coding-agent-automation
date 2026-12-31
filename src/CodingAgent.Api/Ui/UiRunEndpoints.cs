@@ -112,13 +112,14 @@ internal static class UiRunEndpoints
             .ToHashSet();
     }
 
-    /// <summary>The kind of work of a run; both decomposition phases are one kind, as on the Attention page.</summary>
+    /// <summary>The kind of work of a run; the three decomposition phases are one kind, as on the Attention page.</summary>
     private static WorkItemTaskType? TaskTypeOf(PipelineRunType runType) => runType switch
     {
         PipelineRunType.Implementation => WorkItemTaskType.Implementation,
         PipelineRunType.Review => WorkItemTaskType.Review,
         PipelineRunType.Rework => WorkItemTaskType.Rework,
-        PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition => WorkItemTaskType.Decomposition,
+        PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition or PipelineRunType.EpicReview
+            => WorkItemTaskType.Decomposition,
         PipelineRunType.Triage => WorkItemTaskType.Triage,
         _ => null,
     };

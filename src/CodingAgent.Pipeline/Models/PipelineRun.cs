@@ -365,7 +365,10 @@ public sealed partial class PipelineRun
     /// <summary>Feedback category labels of the project's earlier runs. Agent-only — set from the assignment.</summary>
     public FeedbackCategoryLabels? PreviousFeedbackCategories { get; set; }
 
-    /// <summary>The epic the run's issue is a part of, with all its parts. Agent-only — set from the assignment.</summary>
+    /// <summary>
+    /// For implementation runs: the epic the run's issue is a part of, with all its parts. For an epic review: the
+    /// epic itself, with its parts and their descriptions. Agent-only — set from the assignment.
+    /// </summary>
     public EpicScope? EpicScope { get; set; }
 
     /// <summary>

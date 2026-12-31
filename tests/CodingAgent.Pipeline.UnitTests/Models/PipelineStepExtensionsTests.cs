@@ -43,6 +43,15 @@ public class PipelineStepExtensionsTests
         Assert.Equal(expected, step.ToDisplayName());
     }
 
+    [Theory]
+    [InlineData(PipelineStep.ReviewingEpic, "Reviewing Epic")]
+    [InlineData(PipelineStep.CheckingEpicReview, "Checking the Review")]
+    [InlineData(PipelineStep.PostingEpicReview, "Posting Epic Review")]
+    public void ToDisplayName_EpicReviewSteps_ReturnTheirLabels(PipelineStep step, string expected)
+    {
+        Assert.Equal(expected, step.ToDisplayName());
+    }
+
     #region IsQualityGateExitState
 
     [Theory]

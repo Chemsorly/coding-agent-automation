@@ -151,7 +151,7 @@
             PipelineStep.SyncingBrainRepoPreRun,
             PipelineStep.CreatingBranch,
             PipelineStep.VerifyingBaseline,
-            PipelineStep.DownloadingOpenIssues   // triage and decomposition (phase 2) runs
+            PipelineStep.DownloadingOpenIssues   // triage, decomposition (phase 2) and epic review runs
         }),
         new("Investigation", "investigation", new[] {
             PipelineStep.Investigating
@@ -187,6 +187,11 @@
             PipelineStep.GeneratingSubIssues,
             PipelineStep.CreatingIssues,
             PipelineStep.PostingSummary
+        }),
+        new("Epic Review", "epic-review", new[] {
+            PipelineStep.ReviewingEpic,
+            PipelineStep.CheckingEpicReview,
+            PipelineStep.PostingEpicReview
         }),
         new("Finalization", "finalization", new[] {
             PipelineStep.ReportingRca,
@@ -323,8 +328,9 @@
         // Rework phases list only the steps the run has; the rules of the other run types don't apply.
         if (Run.RunType == PipelineRunType.Rework) return false;
 
-        // A decomposition (phase 2) run downloads the open issues too: shown in Preparation, as for triage
-        if (step == PipelineStep.DownloadingOpenIssues && Run.RunType == PipelineRunType.Decomposition)
+        // Decomposition (phase 2) and epic review runs download the open issues too: shown in Preparation, as for triage
+        if (step == PipelineStep.DownloadingOpenIssues
+            && Run.RunType is PipelineRunType.Decomposition or PipelineRunType.EpicReview)
             return !allSteps.Contains(PipelineStep.Created);
 
         if (IsHiddenForTriageRun(step, allSteps, out var hidden)) return hidden;
@@ -429,8 +435,12 @@
             && step is PipelineStep.GeneratingSubIssues or PipelineStep.CreatingIssues or PipelineStep.PostingSummary)
             return true;
 
+        if (Run.RunType is not PipelineRunType.EpicReview
+            && step is PipelineStep.ReviewingEpic or PipelineStep.CheckingEpicReview or PipelineStep.PostingEpicReview)
+            return true;
+
         // Hide non-decomposition phases for decomposition runs
-        if (Run.RunType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition
+        if (Run.RunType.IsEpicRun()
             && step is PipelineStep.CreatingBranch or PipelineStep.VerifyingBaseline
                 or PipelineStep.AnalyzingCode or PipelineStep.ReviewingAnalysis or PipelineStep.PostingAnalysis
                 or PipelineStep.GeneratingCode or PipelineStep.CheckingDroppedIdentifiers

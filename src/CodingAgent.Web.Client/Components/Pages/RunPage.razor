@@ -62,7 +62,7 @@
                     {
                         <span class="run-type-badge run-type-impl"><Icon Name="hammer" Size="14" /> Rework</span>
                     }
-                    else if (run.RunType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition)
+                    else if (run.RunType.IsEpicRun())
                     {
                         <span class="run-type-badge run-type-decomp"><Icon Name="puzzle" Size="14" /> Decomp</span>
                     }

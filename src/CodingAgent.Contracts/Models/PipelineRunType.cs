@@ -24,5 +24,8 @@ public enum PipelineRunType
     Triage,
 
     /// <summary>PR → requested changes → commits on the PR's branch.</summary>
-    Rework
+    Rework,
+
+    /// <summary>Epic review, phase 3 of the epic flow: all sub-issues are closed; compare the epic's goals with the code.</summary>
+    EpicReview
 }

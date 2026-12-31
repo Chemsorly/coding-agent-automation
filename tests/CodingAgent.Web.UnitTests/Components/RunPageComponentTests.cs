@@ -144,6 +144,19 @@ public class RunPageComponentTests : BunitContext
         chip.TextContent.Trim().Should().Be(chipText);
     }
 
+    [Fact]
+    public void EpicReviewRun_ShowsTheDecompositionBadge()
+    {
+        var summary = MakeSummary(PipelineRunType.EpicReview, PipelineStep.Completed);
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        var badge = cut.Find(".cockpit-page-titles .run-type-badge");
+        badge.ClassList.Should().Contain("run-type-decomp");
+        badge.TextContent.Trim().Should().Be("Decomp");
+    }
+
     /// <summary>Spec 053 req 8.2: the Agent row names the profile, model and effort the run recorded.</summary>
     [Fact]
     public void TheAgentRow_NamesProfileModelAndEffort()

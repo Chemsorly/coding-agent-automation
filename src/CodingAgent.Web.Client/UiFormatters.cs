@@ -118,6 +118,7 @@ public static class UiFormatters
         PipelineRunType.Rework => "PR Rework",
         PipelineRunType.DecompositionAnalysis => "Decomposition (Analysis)",
         PipelineRunType.Decomposition => "Decomposition",
+        PipelineRunType.EpicReview => "Epic Review",
         PipelineRunType.Consolidation => "Consolidation",
         PipelineRunType.Triage => "Triage",
         _ => "Implementation"
