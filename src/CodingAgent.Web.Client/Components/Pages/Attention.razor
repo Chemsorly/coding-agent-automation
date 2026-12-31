@@ -302,7 +302,9 @@
                 new("x-circle", "#DC2626", "var(--error-bg)", "Failed runs", attn.FailedRuns.ToList(),
                     run => FailedRunSubline(run, _diagnoses.GetValueOrDefault(run.RunId)), "failed-runs"),
                 new("puzzle", "#4F46E5", "var(--bg-active)", "Decomposition plans posted", attn.PlansToApprove.ToList(),
-                    _ => "Plan posted — approve by adding agent:epic-approved on the issue", "plans-posted"),
+                    run => run.RunType == PipelineRunType.EpicReview
+                        ? "Epic reviewed — approve the missing parts or close the epic, see its last comment"
+                        : "Plan posted — approve by adding agent:epic-approved on the issue", "plans-posted"),
             };
 
             State.SetAttentionCount(attn.TotalCount);

@@ -783,6 +783,48 @@ public class PipelineSidebarPhaseTests : BunitContext
             .ToList();
     }
 
+    // ─── Epic review runs ────────────────────────────────────────────────
+
+    [Fact]
+    public void EpicReviewRun_ShowsPreparationAndEpicReviewOnly()
+    {
+        var run = CreateRun(PipelineStep.ReviewingEpic, PipelineStep.ReviewingEpic, "brain-1", PipelineRunType.EpicReview);
+
+        var phases = RenderPhases(run);
+
+        Assert.Equal(["phase-preparation", "phase-epic-review"], phases.Select(p => p.Phase));
+        Assert.Equal(
+            [
+                PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+                PipelineStep.SyncingBrainRepoPreRun, PipelineStep.DownloadingOpenIssues,
+            ],
+            phases[0].Steps);
+        Assert.Equal(
+            [PipelineStep.ReviewingEpic, PipelineStep.CheckingEpicReview, PipelineStep.PostingEpicReview],
+            phases[1].Steps);
+    }
+
+    [Fact]
+    public void EpicReviewRun_NamesItsPhase()
+    {
+        var run = CreateRun(PipelineStep.ReviewingEpic, PipelineStep.ReviewingEpic, runType: PipelineRunType.EpicReview);
+
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, true));
+
+        Assert.Equal("Epic Review", cut.Find("[data-testid='phase-epic-review'] .phase-name").TextContent);
+    }
+
+    [Fact]
+    public void DecompositionRun_DoesNotShowEpicReview()
+    {
+        var run = CreateRun(
+            PipelineStep.GeneratingSubIssues, PipelineStep.GeneratingSubIssues, "brain-1", PipelineRunType.Decomposition);
+
+        var phases = RenderPhases(run);
+
+        Assert.Equal(["phase-preparation", "phase-decomposition"], phases.Select(p => p.Phase));
+    }
+
     [Fact]
     public void ReworkRun_ShowsExactlyItsThreePhases()
     {

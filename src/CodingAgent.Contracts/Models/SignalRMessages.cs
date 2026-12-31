@@ -315,7 +315,7 @@ public sealed record JobAssignmentMessage
     [Key(50)]
     public FeedbackCategoryLabels? PreviousFeedbackCategories { get; init; }
 
-    /// <summary>For implementation runs: the epic the issue is a part of, with all its parts. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
+    /// <summary>For implementation runs: the epic the issue is a part of, with all its parts. For an epic review: the epic itself, with its parts and their descriptions. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
     [Key(51)]
     public EpicScope? EpicScope { get; init; }
     // Key 52 was IsEpicCheck and is vacant: do not reuse it, an older API may still send it

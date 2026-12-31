@@ -121,7 +121,7 @@ internal sealed class AgentProviderResolver : IAgentProviderResolver
     /// </summary>
     private static IReadOnlyList<RepositoryTarget>? GetAdditionalRepositories(JobAssignmentMessage job)
     {
-        if (job.RunType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition or PipelineRunType.Triage)
+        if (job.RunType.IsEpicRun() || job.RunType == PipelineRunType.Triage)
             return job.ProjectContext?.Repositories;
 
         return job.ProjectReviewers.Count > 0 ? job.ProjectReviewRepositories : null;

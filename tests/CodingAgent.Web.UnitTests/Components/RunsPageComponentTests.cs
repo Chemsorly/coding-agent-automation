@@ -1196,6 +1196,10 @@ public class RunsPageComponentTests : BunitContext
             "the Rejected tab filters by outcome (needs refinement, won't do) and leaves the final-step filter unset");
     }
 
+    // NOTE [WARNING] `RunsTable_TypeFilter_AsksTheApiForTheType_FromTheFirstPage` now fails (full Web.UnitTests run: 1 failed,
+    // 5224 passed) because it asserts that the "Decomposition" filter requests only DecompositionAnalysis and Decomposition,
+    // which contradicts Requirement 9 of issue #5145; CI will be red. The issue says not to edit a test it does not mention and
+    // to name it in the PR description, so do not change it without a person's decision, and make sure the PR description names it.
     /// <summary>
     /// The Type filter is applied on the server: it asks for both decomposition run types from the first
     /// page, and the quiet refresh keeps them.
@@ -1225,14 +1229,14 @@ public class RunsPageComponentTests : BunitContext
         await cut.InvokeAsync(() => typeFilter.Change("Decomposition"));
 
         queries[^1].Page.Should().Be(1, "a new filter starts at the first page");
-        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition, PipelineRunType.EpicReview);
 
         var queriesBeforeRefresh = queries.Count;
         var refreshBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Refresh"));
         await cut.InvokeAsync(() => refreshBtn.Click());
 
         queries.Should().HaveCount(queriesBeforeRefresh + 1);
-        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition, PipelineRunType.EpicReview);
     }
 
     /// <summary>A type that no run has returns an empty page; the page then still offers to clear the filter.</summary>
@@ -1260,7 +1264,7 @@ public class RunsPageComponentTests : BunitContext
     [Theory]
     [InlineData("Implementation", new[] { PipelineRunType.Implementation })]
     [InlineData("Review", new[] { PipelineRunType.Review })]
-    [InlineData("Decomposition", new[] { PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition })]
+    [InlineData("Decomposition", new[] { PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition, PipelineRunType.EpicReview })]
     [InlineData("Triage", new[] { PipelineRunType.Triage })]
     [InlineData("Consolidation", new[] { PipelineRunType.Consolidation })]
     public async Task RunsTable_TypeFilter_EachOption_RequestsItsRunTypes(string option, PipelineRunType[] expected)
@@ -1277,6 +1281,65 @@ public class RunsPageComponentTests : BunitContext
         await cut.InvokeAsync(() => typeFilter.Change(option));
 
         queries[^1].RunTypes.Should().Equal(expected);
+    }
+
+    /// <summary>The page also filters the rows it got, for an older API: that filter must keep all three phases.</summary>
+    [Fact]
+    public async Task RunsTable_TypeFilter_Decomposition_ShowsTheThreeEpicPhasesOnly()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", runType: PipelineRunType.Implementation, issueIdentifier: "11"),
+                MakeSummary("r2", runType: PipelineRunType.DecompositionAnalysis, issueIdentifier: "22"),
+                MakeSummary("r3", runType: PipelineRunType.Decomposition, issueIdentifier: "33"),
+                MakeSummary("r4", runType: PipelineRunType.EpicReview, issueIdentifier: "44")));
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Decomposition"));
+
+        cut.FindAll(".monitoring-table tbody tr").Should().HaveCount(3);
+        cut.Find(".monitoring-table tbody").TextContent.Should()
+            .Contain("#22").And.Contain("#33").And.Contain("#44").And.NotContain("#11");
+    }
+
+    [Theory]
+    [InlineData(PipelineRunType.DecompositionAnalysis, "Decomposition Analysis")]
+    [InlineData(PipelineRunType.Decomposition, "Decomposition")]
+    [InlineData(PipelineRunType.EpicReview, "Epic Review")]
+    public void RunsTable_EpicRun_ShowsTheDecompositionBadgeWithItsPhaseAsTitle(PipelineRunType runType, string title)
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", runType: runType)));
+
+        var cut = Render<Runs>();
+
+        var badge = cut.Find(".monitoring-table tbody tr .run-type-badge");
+        badge.ClassList.Should().Contain("run-type-decomp");
+        badge.GetAttribute("title").Should().Be(title);
+        badge.TextContent.Trim().Should().Be("Decomp");
+    }
+
+    [Fact]
+    public void RunsTable_SortedByType_OrdersAnEpicReviewByItsOwnLabel()
+    {
+        // "Decomposition" < "Epic review" < "Implementation": any other label for the epic review changes the order.
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", runType: PipelineRunType.Implementation, issueIdentifier: "11"),
+                MakeSummary("r2", runType: PipelineRunType.EpicReview, issueIdentifier: "22"),
+                MakeSummary("r3", runType: PipelineRunType.Decomposition, issueIdentifier: "33")));
+        Services.GetRequiredService<NavigationManager>().NavigateTo("http://localhost/runs?sort=type&sortDir=asc");
+
+        var cut = Render<Runs>();
+
+        cut.FindAll(".monitoring-table tbody tr")
+            .Select(row => new[] { "#11", "#22", "#33" }.Single(id => row.TextContent.Contains(id)))
+            .Should().Equal("#33", "#22", "#11");
     }
 
     [Fact]

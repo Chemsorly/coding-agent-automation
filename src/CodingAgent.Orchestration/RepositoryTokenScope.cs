@@ -45,8 +45,8 @@ public static class RepositoryTokenScopes
         {
             PipelineRunType.Implementation or PipelineRunType.Rework => RepositoryTokenScope.Push,
             PipelineRunType.Review => RepositoryTokenScope.Review,
-            PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition or PipelineRunType.Triage
-                => RepositoryTokenScope.Read,
+            PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition or PipelineRunType.EpicReview
+                or PipelineRunType.Triage => RepositoryTokenScope.Read,
             PipelineRunType.Consolidation when consolidationType == ConsolidationRunType.RefactoringDetection
                 => RepositoryTokenScope.ReadAndIssues,
             _ => RepositoryTokenScope.Read

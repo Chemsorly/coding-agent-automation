@@ -323,6 +323,47 @@ public class AgentProviderResolverTests
         jobFactory.Verify(f => f.CreateRepositoryProvider(webConfig), Times.Never);
     }
 
+    [Fact]
+    public async Task ResolveAsync_EpicReviewOfAProjectEpic_CreatesTheOtherProjectRepos()
+    {
+        var resolver = new AgentProviderResolver(_mockLogger.Object);
+        var apiConfig = new ProviderConfig { Id = "repo-api", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "api" };
+        var webConfig = new ProviderConfig { Id = "repo-web", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "web" };
+        var agentConfig = new ProviderConfig { Id = "agent-1", Kind = ProviderKind.Agent, ProviderType = "KiroCli", DisplayName = "Agent" };
+        var jobFactory = new Mock<IProviderFactory>();
+        jobFactory.Setup(f => f.CreateRepositoryProvider(apiConfig)).Returns(Mock.Of<IRepositoryProvider>());
+        jobFactory.Setup(f => f.CreateAgentProvider(agentConfig)).Returns(Mock.Of<IAgentProvider>());
+        var projectRepoFactory = new Mock<IProviderFactory>();
+        projectRepoFactory.Setup(f => f.CreateRepositoryProvider(webConfig)).Returns(Mock.Of<IRepositoryProvider>());
+
+        var job = new JobAssignmentMessage
+        {
+            JobId = "test-job-epic-review",
+            IssueIdentifier = "7",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "7", Title = "Epic", Description = "", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RunType = PipelineRunType.EpicReview,
+            RepoProviderConfigId = "repo-api",
+            AgentProviderConfigId = "agent-1",
+            PipelineConfiguration = new PipelineConfiguration(),
+            ProviderConfigs = [apiConfig, webConfig, agentConfig],
+            ProjectContext = new DecompositionProjectContext
+            {
+                ProjectName = "Shop",
+                Repositories = [new RepositoryTarget { TemplateName = "web", Description = "", RepoProviderId = "repo-web" }]
+            },
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test-user"
+        };
+
+        var result = await resolver.ResolveAsync(
+            job, jobFactory.Object, projectRepoFactory.Object, apiConfig, agentConfig, CancellationToken.None);
+
+        result.AdditionalRepoProviders.Should().ContainSingle().Which.TemplateName.Should().Be("web");
+    }
+
     [Theory]
     [InlineData(PipelineRunType.Implementation, true, true)]
     [InlineData(PipelineRunType.Review, true, true)]

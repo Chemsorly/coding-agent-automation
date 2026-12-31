@@ -104,6 +104,40 @@ public class NotificationEventFactoryTests
     }
 
     [Fact]
+    public void ForRun_EpicReviewThatWaitsForAPerson_IsPlanReady()
+    {
+        var run = CreateRun(runType: PipelineRunType.EpicReview);
+        run.FinalLabel = AgentLabels.Review;
+
+        var result = NotificationEventFactory.ForRun(run, RunOutcome.Succeeded, OccurredAt);
+
+        result.Should().NotBeNull();
+        result!.Kind.Should().Be(NotificationEventKinds.PlanReady);
+        result.Values["run.type"].Should().Be("Epic review");
+    }
+
+    [Fact]
+    public void ForRun_EpicReviewThatEndsDone_SendsNothing()
+    {
+        var run = CreateRun(runType: PipelineRunType.EpicReview);
+        run.FinalLabel = AgentLabels.Done;
+
+        NotificationEventFactory.ForRun(run, RunOutcome.Succeeded, OccurredAt).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(PipelineRunType.Implementation)]
+    [InlineData(PipelineRunType.Review)]
+    [InlineData(PipelineRunType.Decomposition)]
+    public void ForRun_AnotherSucceededRunWithTheReviewLabel_SendsNothing(PipelineRunType runType)
+    {
+        var run = CreateRun(runType: runType);
+        run.FinalLabel = AgentLabels.Review;
+
+        NotificationEventFactory.ForRun(run, RunOutcome.Succeeded, OccurredAt).Should().BeNull();
+    }
+
+    [Fact]
     public void ForRun_FillsEveryPlaceholderOfTheKind()
     {
         var run = CreateRun(runType: PipelineRunType.DecompositionAnalysis);

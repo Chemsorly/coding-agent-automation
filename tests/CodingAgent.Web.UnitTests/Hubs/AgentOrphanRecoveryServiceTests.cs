@@ -4296,6 +4296,47 @@ public sealed class AgentOrphanRecoveryServiceTests
         entry.ActiveJobId.Should().Be(runId);
     }
 
+    /// <summary>The database stores the task, not the phase: a restored epic review must not become an analysis.</summary>
+    [Fact]
+    public async Task VerifiedClaim_DecompositionWorkItem_AgentReportsEpicReview_KeepsIt()
+    {
+        var restored = await RestoreFromWorkItemAsync(WorkItemTaskType.Decomposition, PipelineRunType.EpicReview);
+
+        restored.RunType.Should().Be(PipelineRunType.EpicReview);
+    }
+
+    /// <summary>The agent's report only chooses between the phases of a decomposition work item.</summary>
+    [Theory]
+    [InlineData(WorkItemTaskType.Decomposition, PipelineRunType.Implementation, PipelineRunType.DecompositionAnalysis)]
+    [InlineData(WorkItemTaskType.Implementation, PipelineRunType.EpicReview, PipelineRunType.Implementation)]
+    public async Task VerifiedClaim_ReportOutsideTheWorkItemsTask_IsIgnored(
+        WorkItemTaskType taskType, PipelineRunType reported, PipelineRunType expected)
+    {
+        var restored = await RestoreFromWorkItemAsync(taskType, reported);
+
+        restored.RunType.Should().Be(expected);
+    }
+
+    /// <summary>Restores the run of a work item of <paramref name="taskType"/> whose agent reports <paramref name="reported"/>.</summary>
+    private async Task<PipelineRun> RestoreFromWorkItemAsync(WorkItemTaskType taskType, PipelineRunType reported)
+    {
+        const string agentId = "caa-phase";
+        const string runId = "run-phase";
+        WithWorkItemStore(runId, OwnedRecord(agentId, taskType));
+        _mockFacade.Setup(f => f.GetRun(runId)).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(CreateEntry(agentId));
+        _mockFacade.Setup(f => f.GetRunSummaryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((PipelineRunSummary?)null);
+        _mockFacade.Setup(f => f.GetActiveRunsByAgent(agentId)).Returns([]);
+        PipelineRun? restored = null;
+        _mockFacade.Setup(f => f.AddRun(It.IsAny<PipelineRun>())).Callback<PipelineRun>(r => restored = r);
+
+        var activeJob = CreateActiveJob(runId) with { RunType = reported };
+        await _service.RecoverOrphanedStateAsync(CreateMessage(agentId, activeJob), agentId);
+
+        restored.Should().NotBeNull();
+        return restored!;
+    }
+
     // ── HandleCrashRecovery: TryReconstructRunFromDbAsync swallows non-OCE DB failures (issue #3903) ──
 
     /// <summary>

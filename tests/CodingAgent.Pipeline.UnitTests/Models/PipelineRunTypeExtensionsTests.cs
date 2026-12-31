@@ -14,4 +14,12 @@ public sealed class PipelineRunTypeExtensionsTests
         Enum.GetValues<PipelineRunType>().Where(t => t.IsPullRequestRun())
             .Should().Equal(PipelineRunType.Review, PipelineRunType.Rework);
     }
+
+    [Fact]
+    public void IsEpicRun_IsTrueForTheThreePhasesOnly()
+    {
+        Enum.GetValues<PipelineRunType>().Where(t => t.IsEpicRun())
+            .Should().Equal(
+                PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition, PipelineRunType.EpicReview);
+    }
 }

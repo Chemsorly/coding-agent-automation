@@ -200,8 +200,9 @@ public record JobDistributionRequest
     public FeedbackCategoryLabels? PreviousFeedbackCategories { get; init; }
 
     /// <summary>
-    /// For implementation runs: the epic the issue is a part of, with all its parts. Set at delivery time by the
-    /// assignment enricher; never part of the stored payload.
+    /// For implementation runs: the epic the issue is a part of, with all its parts. For an epic review: the epic
+    /// itself, with its parts and their descriptions. Set at delivery time by the assignment enricher; never part of
+    /// the stored payload.
     /// </summary>
     public EpicScope? EpicScope { get; init; }
 

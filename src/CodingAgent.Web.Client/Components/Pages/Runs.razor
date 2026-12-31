@@ -189,9 +189,9 @@
                                     {
                                         <span class="run-type-badge run-type-impl" title="PR Rework"><Icon Name="hammer" Size="14" /> Rework</span>
                                     }
-                                    else if (run.RunType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition)
+                                    else if (run.RunType.IsEpicRun())
                                     {
-                                        <span class="run-type-badge run-type-decomp" title="@(run.RunType == PipelineRunType.DecompositionAnalysis ? "Decomposition Analysis" : "Decomposition")"><Icon Name="puzzle" Size="14" /> Decomp</span>
+                                        <span class="run-type-badge run-type-decomp" title="@EpicPhaseTitle(run.RunType)"><Icon Name="puzzle" Size="14" /> Decomp</span>
                                     }
                                     else if (run.RunType == PipelineRunType.Consolidation)
                                     {
@@ -338,7 +338,7 @@
         "Implementation" => [PipelineRunType.Implementation],
         "Review" => [PipelineRunType.Review],
         "Rework" => [PipelineRunType.Rework],
-        "Decomposition" => [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition],
+        "Decomposition" => [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition, PipelineRunType.EpicReview],
         "Triage" => [PipelineRunType.Triage],
         "Consolidation" => [PipelineRunType.Consolidation],
         _ => null,
@@ -530,8 +530,8 @@
 
         // ── Client-side column filters ────────────────────────────────────────
         // The API filters by type too (RunTypes); this line covers an older API during a rolling update.
-        if (!string.IsNullOrEmpty(_typeFilter))
-            items = items.Where(r => RunTypeLabel(r) == _typeFilter);
+        if (RunTypesFilter is { } types)
+            items = items.Where(r => types.Contains(r.RunType));
 
         if (!string.IsNullOrEmpty(_initiatedByFilter))
             items = items.Where(r => r.InitiatedBy == _initiatedByFilter);
@@ -563,10 +563,19 @@
     {
         PipelineRunType.Review => "Review",
         PipelineRunType.Rework => "Rework",
-        PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition => "Decomposition",
+        PipelineRunType.EpicReview => "Epic review",
+        _ when r.RunType.IsEpicRun() => "Decomposition",
         PipelineRunType.Consolidation => "Consolidation",
         PipelineRunType.Triage => "Triage",
         _ => "Implementation"
+    };
+
+    /// <summary>The badge title of an epic run: which phase of the epic flow it is.</summary>
+    private static string EpicPhaseTitle(PipelineRunType runType) => runType switch
+    {
+        PipelineRunType.DecompositionAnalysis => "Decomposition Analysis",
+        PipelineRunType.EpicReview => "Epic Review",
+        _ => "Decomposition"
     };
 
     private static double DurationSeconds(PipelineRunSummary r)

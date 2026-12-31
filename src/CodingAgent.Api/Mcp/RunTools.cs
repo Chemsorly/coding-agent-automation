@@ -28,7 +28,7 @@ internal sealed class RunTools(
         "A failed run is Failed or Timeout.";
 
     internal const string TypesDescription =
-        "Only runs of these types: Implementation, Review, DecompositionAnalysis, Decomposition, Consolidation, Triage, Rework.";
+        "Only runs of these types: Implementation, Review, DecompositionAnalysis, Decomposition, Consolidation, Triage, Rework, EpicReview.";
 
     [McpServerTool(Name = "find_runs", Title = "Find runs", ReadOnly = true, OpenWorld = false)]
     [Description("Lists agent runs, newest first, running ones included. Filter by issue or pull request number, outcome, type and start time.")]

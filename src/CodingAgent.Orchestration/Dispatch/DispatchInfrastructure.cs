@@ -255,6 +255,46 @@ public class DispatchInfrastructure
         }
     }
 
+    /// <summary>The most characters of a part's description an epic review gets.</summary>
+    internal const int MaxEpicPartDescriptionChars = 4_000;
+
+    /// <summary>
+    /// The epic an epic review is about, with its parts. Not best effort: without the parts the agent cannot do the
+    /// review, so a failure propagates, and the agent asks for its assignment again.
+    /// </summary>
+    internal virtual async Task<EpicScope> ReadEpicScopeAsync(
+        string issueProviderConfigId, IssueDetail epic, CancellationToken ct)
+    {
+        var issueConfig = await Resolution.ConfigStore.GetProviderConfigByIdAsync(issueProviderConfigId, ProviderKind.Issue, ct)
+            ?? throw new InvalidOperationException($"The tracker of epic {epic.Identifier} is not configured");
+
+        await using var issueProvider = ProviderFactory.CreateIssueProvider(issueConfig);
+        var parts = await issueProvider.ListEpicPartsAsync(epic.Identifier, ct);
+        if (parts.Count == 0)
+            throw new InvalidOperationException($"Epic {epic.Identifier} has no linked parts any more");
+
+        return new EpicScope
+        {
+            Identifier = epic.Identifier,
+            Title = epic.Title,
+            Url = epic.Url,
+            IsAuthorVerified = epic.IsAuthorVerified,
+            Parts = parts.Select(CutDescription).ToList()
+        };
+    }
+
+    private static EpicPart CutDescription(EpicPart part)
+    {
+        if (part.Description.Length <= MaxEpicPartDescriptionChars)
+            return part;
+
+        // Never between the two halves of a surrogate pair
+        var cut = char.IsHighSurrogate(part.Description[MaxEpicPartDescriptionChars - 1])
+            ? MaxEpicPartDescriptionChars - 1
+            : MaxEpicPartDescriptionChars;
+        return part with { Description = part.Description[..cut] + "\n\n…(cut)" };
+    }
+
     /// <summary>The repositories of the project's enabled templates other than <paramref name="ownRepoProviderId"/>, each once.</summary>
     internal static List<RepositoryTarget> OtherRepositories(
         PipelineProject project, IReadOnlyList<PipelineJobTemplate> allTemplates, string ownRepoProviderId, ILogger logger) =>

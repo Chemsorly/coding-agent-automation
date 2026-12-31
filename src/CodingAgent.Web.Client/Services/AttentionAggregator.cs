@@ -35,8 +35,9 @@ public sealed record AttentionResult(
 /// Algorithm:
 /// 1. Exclude <see cref="PipelineRunType.Consolidation"/> runs — they are tracked separately (#2567).
 /// 2. Group by (IssueIdentifier, normalised run type):
-///    - <see cref="PipelineRunType.DecompositionAnalysis"/> and <see cref="PipelineRunType.Decomposition"/>
-///      merge into one bucket ("decomp") so that a Phase-2 run supersedes the Phase-1 plan.
+///    - <see cref="PipelineRunType.DecompositionAnalysis"/>, <see cref="PipelineRunType.Decomposition"/> and
+///      <see cref="PipelineRunType.EpicReview"/> merge into one bucket ("decomp") so that a later run of the epic
+///      supersedes its earlier plan.
 ///    - All other run types (<see cref="PipelineRunType.Implementation"/>,
 ///      <see cref="PipelineRunType.Review"/>) keep their own bucket per issue, because a completed
 ///      code review does not resolve a failed implementation.
@@ -45,8 +46,9 @@ public sealed record AttentionResult(
 ///    - NeedsRefinement  → AnalysisRecommendation == NotReady
 ///    - FailedRuns       → <see cref="RunOutcomeDisplay.Classify(PipelineRunSummary)"/> == Failed,
 ///                         except NotReady runs (those are NeedsRefinement)
-///    - PlansToApprove   → RunType == DecompositionAnalysis &amp;&amp; FinalStep == Completed
-///      (once Phase-2 ran, the representative is a Decomposition run, automatically excluded)
+///    - PlansToApprove   → RunType is DecompositionAnalysis or EpicReview &amp;&amp; FinalStep == Completed
+///      (once Phase-2 ran, the representative is a Decomposition run, automatically excluded). A completed
+///      EpicReview counts whatever its result.
 /// </summary>
 public static class AttentionAggregator
 {
@@ -147,7 +149,7 @@ public static class AttentionAggregator
             .ToList();
 
         var plansToApprove = representatives
-            .Where(r => r.RunType == PipelineRunType.DecompositionAnalysis
+            .Where(r => r.RunType is PipelineRunType.DecompositionAnalysis or PipelineRunType.EpicReview
                      && r.FinalStep == PipelineStep.Completed)
             .ToList();
 
@@ -282,7 +284,7 @@ public static class AttentionAggregator
     }
 
     private static string NormaliseRunType(PipelineRunType runType) =>
-        runType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition
+        runType.IsEpicRun()
             ? DecompBucket
             : runType.ToString();
 

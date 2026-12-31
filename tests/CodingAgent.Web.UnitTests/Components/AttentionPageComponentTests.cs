@@ -134,6 +134,28 @@ public class AttentionPageComponentTests : BunitContext
         RunRows(cut).Should().Equal("attention-row-77");
     }
 
+    // ── Plans to approve ─────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(PipelineRunType.EpicReview, "Epic reviewed — approve the missing parts or close the epic, see its last comment")]
+    [InlineData(PipelineRunType.DecompositionAnalysis, "Plan posted — approve by adding agent:epic-approved on the issue")]
+    public void PlansSection_TellsWhatToDoForTheRunType(PipelineRunType runType, string subline)
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = "run-7",
+            IssueIdentifier = "7",
+            IssueTitle = "Epic",
+            RunType = runType,
+            FinalStep = PipelineStep.Completed,
+        };
+        SetupHistory("", Task.FromResult(HistoryOf(run)));
+
+        var cut = Render<Attention>();
+
+        cut.Find("[data-testid='attention-row-7']").TextContent.Should().Contain(subline);
+    }
+
     // ── Blocked issues ───────────────────────────────────────────────────────
 
     [Fact]

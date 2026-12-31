@@ -628,6 +628,15 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
         (await Runs(ReaderOfR).GetRunsWithClosedIssuesAsync([runId])).Should().Equal(runId);
     }
 
+    [Fact]
+    public async Task ClosedIssues_EpicReviewWhoseEpicIsQueuedAgain_IsInTheAnswer()
+    {
+        var runId = await SeedFailedRunAsync(
+            ProjectR, PipelineRunType.EpicReview, WorkItemTaskType.Decomposition, WorkItemStatus.Pending);
+
+        (await Runs(ReaderOfR).GetRunsWithClosedIssuesAsync([runId])).Should().Equal(runId);
+    }
+
     [Theory]
     [InlineData(WorkItemStatus.Failed, WorkItemTaskType.Implementation, "prov-1")]
     [InlineData(WorkItemStatus.Running, WorkItemTaskType.Review, "prov-1")]

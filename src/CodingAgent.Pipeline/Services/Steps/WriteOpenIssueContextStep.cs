@@ -71,9 +71,8 @@ public sealed class WriteOpenIssueContextStep : IPipelineStep
     }
 
     /// <summary>
-    /// Determines whether the run is epic-scoped (decomposition phase 1 or 2).
+    /// Determines whether the run is epic-scoped (decomposition phase 1 or 2, or the epic review).
     /// Epic-scoped runs benefit from seeing recently-closed sibling issues.
     /// </summary>
-    internal static bool IsEpicScopedRun(PipelineRunType runType) =>
-        runType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition;
+    internal static bool IsEpicScopedRun(PipelineRunType runType) => runType.IsEpicRun();
 }

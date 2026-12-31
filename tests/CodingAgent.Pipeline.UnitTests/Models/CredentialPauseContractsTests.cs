@@ -329,6 +329,7 @@ public class WorkItemHoldsTests
     [InlineData(PipelineRunType.Review, "agent:next")]
     [InlineData(PipelineRunType.DecompositionAnalysis, "agent:epic")]
     [InlineData(PipelineRunType.Decomposition, "agent:epic-approved")]
+    [InlineData(PipelineRunType.EpicReview, "agent:state:epic")]
     [InlineData(PipelineRunType.Triage, "agent:triage")]
     [InlineData(PipelineRunType.Consolidation, null)]
     public void QueueLabels_For_ShouldBeTheLabelThatQueuesTheRunType(PipelineRunType runType, string? expected) =>

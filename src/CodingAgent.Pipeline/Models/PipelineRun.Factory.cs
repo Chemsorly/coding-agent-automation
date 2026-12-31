@@ -31,7 +31,7 @@ public sealed partial class PipelineRun
         return p.RunType switch
         {
             PipelineRunType.Review or PipelineRunType.Rework => CreateReview(p),
-            PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition => CreateDecomposition(p),
+            _ when p.RunType.IsEpicRun() => CreateDecomposition(p),
             PipelineRunType.Consolidation => CreateImplementation(p), // intentional: Consolidation uses the implementation pipeline; RunType is passed through by CreateCore
             _ => CreateImplementation(p)
         };
@@ -61,16 +61,18 @@ public sealed partial class PipelineRun
     public static PipelineRun CreateReview(PipelineRunCreationParams p) => CreateCore(p);
 
     /// <summary>
-    /// Creates a new <see cref="PipelineRun"/> for a decomposition (epic → sub-issues) workflow.
+    /// Creates a new <see cref="PipelineRun"/> for a run of the epic flow (epic → sub-issues → epic review).
     /// </summary>
     /// <param name="p">
     /// Creation parameters. <see cref="PipelineRunCreationParams.RunType"/> must be
-    /// <see cref="PipelineRunType.DecompositionAnalysis"/> or <see cref="PipelineRunType.Decomposition"/>.
+    /// <see cref="PipelineRunType.DecompositionAnalysis"/>, <see cref="PipelineRunType.Decomposition"/> or
+    /// <see cref="PipelineRunType.EpicReview"/>.
     /// </param>
     public static PipelineRun CreateDecomposition(PipelineRunCreationParams p)
     {
-        if (p.RunType != PipelineRunType.DecompositionAnalysis && p.RunType != PipelineRunType.Decomposition)
-            throw new ArgumentOutOfRangeException(nameof(p), p.RunType, "RunType must be DecompositionAnalysis or Decomposition.");
+        if (!p.RunType.IsEpicRun())
+            throw new ArgumentOutOfRangeException(
+                nameof(p), p.RunType, "RunType must be DecompositionAnalysis, Decomposition or EpicReview.");
         return CreateCore(p);
     }
 

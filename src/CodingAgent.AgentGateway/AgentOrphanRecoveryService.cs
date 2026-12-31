@@ -326,8 +326,9 @@ public sealed class AgentOrphanRecoveryService(
             // The database records the task, not the decomposition phase: take the phase from the
             // agent as long as it stays within the decomposition task.
             var runType = record.TaskType.ToDefaultRunType();
-            if (runType == PipelineRunType.DecompositionAnalysis && activeJob.RunType == PipelineRunType.Decomposition)
-                runType = PipelineRunType.Decomposition;
+            if (runType == PipelineRunType.DecompositionAnalysis
+                && activeJob.RunType is PipelineRunType.Decomposition or PipelineRunType.EpicReview)
+                runType = activeJob.RunType;
 
             return new(
                 record.TaskType == WorkItemTaskType.Consolidation,

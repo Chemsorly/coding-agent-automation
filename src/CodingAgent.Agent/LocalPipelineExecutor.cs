@@ -271,7 +271,8 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
                 PipelineRunType.DecompositionAnalysis => AgentStepPipelineBuilder.BuildDecompositionAnalysisStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.Decomposition => AgentStepPipelineBuilder.BuildDecompositionStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.Triage => AgentStepPipelineBuilder.BuildTriageStepPipeline(job, issueOps, repoConfig),
-                _ => AgentStepPipelineBuilder.BuildAgentStepPipeline(job, issueOps, repoConfig)
+                PipelineRunType.Implementation => AgentStepPipelineBuilder.BuildAgentStepPipeline(job, issueOps, repoConfig),
+                _ => throw new NotSupportedException($"This agent image cannot run a {run.RunType} run; update the agent image")
             };
 
             var outcome = await PipelineRunExecutionHost.ExecuteStepsAsync(steps, stepContext, linkedCt);
@@ -289,8 +290,7 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
                     // asymmetry where pre-run brain metrics exist but post-run metrics are absent.
                     // Triage runs end at ReportingRca the same way; a tracker triage's final label is
                     // agent:state:review, set by ReportTriageResultStep.
-                    if (run.RunType is PipelineRunType.Review or PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition
-                            or PipelineRunType.Triage
+                    if ((run.RunType == PipelineRunType.Review || run.RunType.IsEpicRun() || run.RunType == PipelineRunType.Triage)
                         && run.CurrentStep is not PipelineStep.Failed and not PipelineStep.Cancelled
                                and not PipelineStep.PrMerged and not PipelineStep.PrClosed)
                     {
@@ -454,8 +454,8 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
     /// </summary>
     internal void WarnIfNoBrainProvider(JobAssignmentMessage job)
     {
-        if (job.RunType is not (PipelineRunType.Review or PipelineRunType.Rework or PipelineRunType.DecompositionAnalysis
-                or PipelineRunType.Decomposition or PipelineRunType.Triage)
+        if (job.RunType is not (PipelineRunType.Review or PipelineRunType.Rework or PipelineRunType.Triage)
+            && !job.RunType.IsEpicRun()
             && string.IsNullOrEmpty(job.BrainProviderConfigId))
         {
             _logger.Warning(

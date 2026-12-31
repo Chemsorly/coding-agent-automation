@@ -60,27 +60,30 @@ public sealed class PipelineStepOrdinalStabilityTests
     [InlineData(PipelineStep.ReviewingRca, 48)]
     [InlineData(PipelineStep.ReportingRca, 49)]
     [InlineData(PipelineStep.AwaitingBaseline, 50)]
+    [InlineData(PipelineStep.ReviewingEpic, 51)]
+    [InlineData(PipelineStep.CheckingEpicReview, 52)]
+    [InlineData(PipelineStep.PostingEpicReview, 53)]
     public void Member_HasExpectedOrdinal(PipelineStep step, int expectedOrdinal)
     {
         ((int)step).Should().Be(expectedOrdinal);
     }
 
     [Fact]
-    public void EnumHasExactly47Members()
+    public void EnumHasExactly50Members()
     {
         // Guard against adding new members without updating the ordinal stability test.
         // If a new step is added, this test forces the developer to add a corresponding
         // [InlineData] assertion above and verify the wire protocol is not broken.
-        Enum.GetValues<PipelineStep>().Should().HaveCount(47);
+        Enum.GetValues<PipelineStep>().Should().HaveCount(50);
     }
 
     [Fact]
-    public void MaxOrdinalIs50()
+    public void MaxOrdinalIs53()
     {
         // Documents the current maximum ordinal value.
-        // New members MUST use the next sequential value (51, 52, ...).
+        // New members MUST use the next sequential value (54, 55, ...).
         // Ordinals 44–46 remain vacant within the consolidation reservation range.
         var maxOrdinal = Enum.GetValues<PipelineStep>().Cast<int>().Max();
-        maxOrdinal.Should().Be(50);
+        maxOrdinal.Should().Be(53);
     }
 }

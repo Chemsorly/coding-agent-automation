@@ -115,5 +115,14 @@ public enum PipelineStep
     /// Implementation runs: the analysis is done and code generation waits for the workspace baseline that
     /// <c>VerifyingBaseline</c> started. Entered only when the baseline is still running.
     /// </summary>
-    AwaitingBaseline = 50
+    AwaitingBaseline = 50,
+
+    /// <summary>Epic review: the agent compares the epic's goals with the code.</summary>
+    ReviewingEpic = 51,
+
+    /// <summary>Epic review: a second agent checks the result.</summary>
+    CheckingEpicReview = 52,
+
+    /// <summary>Epic review: the result is posted on the epic.</summary>
+    PostingEpicReview = 53
 }

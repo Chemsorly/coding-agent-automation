@@ -564,6 +564,16 @@ public class InsightsPageComponentTests : BunitContext
         cut.Find("[data-testid='insights-routes']").TextContent.Should().Contain("Rework · 1 run");
     }
 
+    [Fact]
+    public void RoutesCard_NamesTheEpicReviewGroup()
+    {
+        Returns(RouteRun("claude", "opus", runType: PipelineRunType.EpicReview));
+
+        var cut = Render<Insights>();
+
+        cut.Find("[data-testid='insights-routes']").TextContent.Should().Contain("Epic review · 1 run");
+    }
+
     // ── Issue #4986: both durations come from UiFormatters.FormatElapsed ──────
 
     [Fact]

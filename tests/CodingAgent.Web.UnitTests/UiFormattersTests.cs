@@ -261,6 +261,12 @@ public class UiFormattersTests
     }
 
     [Fact]
+    public void FormatRunType_EpicReview_IsEpicReview()
+    {
+        UiFormatters.FormatRunType(PipelineRunType.EpicReview).Should().Be("Epic Review");
+    }
+
+    [Fact]
     public void GetLabelClass_Rework_LooksLikeTheNextLabel()
     {
         UiFormatters.GetLabelClass(AgentLabels.Rework).Should().Be("label-agent-next");

@@ -704,6 +704,73 @@ public class LocalPipelineExecutorTests : IDisposable
         }
     }
 
+    // ── Unknown run type ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// A run type this agent image has no steps for must not fall back to the implementation pipeline: for an epic
+    /// that would write code.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_UnknownRunType_Throws_AndRunsNoStep()
+    {
+        var mockFactory = new Mock<IProviderFactory>();
+        var mockRepo = new Mock<IRepositoryProvider>();
+        var mockAgent = new Mock<IAgentProvider>();
+
+        mockRepo.Setup(r => r.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        // Cloning is the first step of every pipeline; it ends the run quickly if a step pipeline does run.
+        mockRepo.Setup(r => r.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        mockAgent.Setup(a => a.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        mockAgent.SetupGet(a => a.PipelineInjectedPaths).Returns([]);
+        mockAgent.SetupGet(a => a.ProviderType).Returns(AgentProviderType.KiroCli);
+        mockFactory.Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>())).Returns(mockRepo.Object);
+        mockFactory.Setup(f => f.CreateAgentProvider(It.IsAny<ProviderConfig>())).Returns(mockAgent.Object);
+
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, _defaultConfig,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ProviderFactoryOverride: mockFactory.Object));
+
+        var jobId = Guid.NewGuid().ToString();
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#42",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#42", Title = "Test", Description = "", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            RunType = (PipelineRunType)999,
+            PipelineConfiguration = new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() },
+            ProviderConfigs = [],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+
+        try
+        {
+            await using var connection = CreateDisconnectedHubConnection();
+            await using var batcher = new OutputBatcher();
+
+            var run = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
+
+            await run.Should().ThrowAsync<NotSupportedException>()
+                .WithMessage("This agent image cannot run a 999 run; update the agent image");
+            mockRepo.Verify(
+                r => r.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally
+        {
+            var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+    }
+
     // ── BuildCompletionPayload ───────────────────────────────────────────
 
     [Fact]

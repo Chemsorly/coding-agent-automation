@@ -75,6 +75,9 @@ public static class PipelineStepExtensions
         PipelineStep.Investigating => "Investigating",
         PipelineStep.ReviewingRca => "Reviewing RCA",
         PipelineStep.ReportingRca => "Reporting RCA",
+        PipelineStep.ReviewingEpic => "Reviewing Epic",
+        PipelineStep.CheckingEpicReview => "Checking the Review",
+        PipelineStep.PostingEpicReview => "Posting Epic Review",
         _ => step.ToString()
     };
 }
