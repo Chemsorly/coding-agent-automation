@@ -25,6 +25,8 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     private readonly IEpicDrawerService _epicDrawerService;
     private readonly CurrentAccess _access;
     private readonly IAccessGuard _guard;
+    // A save replaces the whole template, so the saves run one after another.
+    private readonly SemaphoreSlim _templateSaveLock = new(1, 1);
 
     public AgentCodingPageService(
         IUiLoopClient loopClient,
@@ -139,22 +141,33 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     public Task<(bool Success, string? Error)> ToggleBranchCleanupEnabledAsync(PipelineJobTemplate template, bool enabled)
         => TogglePropertyAsync(template, (t, e) => t with { HousekeepingBranchCleanupEnabled = e }, enabled);
 
+    /// <summary>
+    /// Saves one switch of the template with <paramref name="template"/>'s ID. Template saves run one after another, and
+    /// each starts from the page's current template: the caller's may be older than a save that was still pending.
+    /// </summary>
     private async Task<(bool Success, string? Error)> TogglePropertyAsync(
         PipelineJobTemplate template,
         Func<PipelineJobTemplate, bool, PipelineJobTemplate> updater,
         bool enabled)
     {
         if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied);
-        var idx = Templates.FindIndex(t => t.Id == template.Id);
-        if (idx < 0) return (true, null);
-        var updated = updater(template, enabled);
-        var projectId = GetParentProject(template.Id)?.Id ?? WellKnownIds.DefaultProjectId;
-        // Spec 053 req 3.6: no routes in the body, so the API keeps the stored ones; rows saved after this page loaded
-        // stay.
-        try { await _settings.SaveTemplateAsync(projectId, updated with { AgentRoutes = null }, CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}"); }
-        Templates[idx] = updated;
-        return (true, null);
+        await _templateSaveLock.WaitAsync();
+        try
+        {
+            var current = Templates.Find(t => t.Id == template.Id);
+            if (current is null) return (true, null);
+            var updated = updater(current, enabled);
+            var projectId = GetParentProject(template.Id)?.Id ?? WellKnownIds.DefaultProjectId;
+            // Spec 053 req 3.6: no routes in the body, so the API keeps the stored ones; rows saved after this page
+            // loaded stay.
+            try { await _settings.SaveTemplateAsync(projectId, updated with { AgentRoutes = null }, CancellationToken.None); }
+            catch (Exception ex) { return (false, $"Failed to save: {ex.Message}"); }
+            // The page may have been loaded again while the save was pending, so the position is looked up only now.
+            var idx = Templates.FindIndex(t => t.Id == updated.Id);
+            if (idx >= 0) Templates[idx] = updated;
+            return (true, null);
+        }
+        finally { _templateSaveLock.Release(); }
     }
 
     // ── Loop Controls ──
