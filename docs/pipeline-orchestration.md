@@ -695,6 +695,8 @@ Review findings are posted as a PR review comment with the following structure:
 
 [Table of the acceptance criteria, when the check ran]
 
+[Notice about the inline comments: how many were posted, that they could not be posted, or that a follow-up was skipped]
+
 [Footer with the model and the cost]
 ```
 
