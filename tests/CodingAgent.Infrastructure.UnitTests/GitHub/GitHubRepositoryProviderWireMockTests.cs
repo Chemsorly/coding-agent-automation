@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Models;
@@ -614,6 +616,84 @@ public class GitHubRepositoryProviderWireMockTests : WireMockTestBase
             .ToList();
 #pragma warning restore CS8602
         patchCalls.Should().BeEmpty("null body must not trigger a PATCH to the pull request endpoint");
+    }
+
+    [Fact]
+    public async Task UpdatePullRequestAsync_MarkReadyNull_LeavesDraftStateAlone()
+    {
+        StubPatch(ApiPath($"/repos/{Owner}/{Repo}/pulls/42"),
+            BuildDetailedPullRequestJson(42, "feature/branch", draft: true, mergeable: true));
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/42"),
+            BuildDetailedPullRequestJson(42, "feature/branch", draft: true, mergeable: true));
+
+        await using var provider = CreateProvider();
+        await provider.UpdatePullRequestAsync(42, "body", null, CancellationToken.None);
+
+        Server.LogEntries.Should().ContainSingle("there is neither a draft check nor a mutation")
+            .Which.RequestMessage!.Method.Should().Be("PATCH");
+    }
+
+    [Theory]
+    [InlineData(true, "GetPullRequestForDraftCheck", "MarkPullRequestReadyForReview")]
+    [InlineData(false, "GetPullRequestForDraftConversion", "ConvertPullRequestToDraft")]
+    public async Task UpdatePullRequestAsync_DraftChange_CountsBothRequestsUnderTheirOperationNames(
+        bool markReady, string readOperation, string mutationOperation)
+    {
+        // A PR needs the change when it is in the opposite state: a draft to mark ready, a ready one to convert.
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/42"),
+            BuildDetailedPullRequestJson(42, "feature/branch", draft: markReady, mergeable: true));
+        StubPost("/graphql", new { });
+
+        await using var provider = CreateProvider();
+        var requests = await RecordRequestsAsync(
+            () => provider.UpdatePullRequestAsync(42, null, markReady, CancellationToken.None));
+
+        requests.Should().Equal($"{readOperation} success", $"{mutationOperation} success");
+    }
+
+    [Fact]
+    public async Task UpdatePullRequestBranchAsync_CountsTheRequestUnderItsOperationName()
+    {
+        StubPut(ApiPath($"/repos/{Owner}/{Repo}/pulls/42/update-branch"));
+
+        await using var provider = CreateProvider();
+        var requests = await RecordRequestsAsync(
+            () => provider.UpdatePullRequestBranchAsync(42, CancellationToken.None));
+
+        requests.Should().Equal("UpdatePullRequestBranch success");
+    }
+
+    private static readonly string[] DraftAndBranchUpdateOperations =
+    [
+        "GetPullRequestForDraftCheck", "MarkPullRequestReadyForReview",
+        "GetPullRequestForDraftConversion", "ConvertPullRequestToDraft",
+        "UpdatePullRequestBranch"
+    ];
+
+    /// <summary>
+    /// Runs <paramref name="call"/> and returns what it added to <c>github.api.requests</c>, in order. The listener is
+    /// process-wide, so only the operations of the draft change and the branch update are kept.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> RecordRequestsAsync(Func<Task> call)
+    {
+        var requests = new ConcurrentQueue<string>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Meter.Name == GitHubTelemetry.MeterName && instrument.Name == "github.api.requests")
+                l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            var values = tags.ToArray().ToDictionary(tag => tag.Key, tag => tag.Value?.ToString());
+            if (DraftAndBranchUpdateOperations.Contains(values["operation"]))
+                requests.Enqueue($"{values["operation"]} {values["outcome"]}");
+        });
+        listener.Start();
+
+        await call();
+
+        return requests.ToList();
     }
 
     #endregion
