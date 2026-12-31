@@ -3,9 +3,8 @@ using CodingAgent.Pipeline.Interfaces;
 namespace CodingAgent.Pipeline.Models;
 
 /// <summary>
-/// Groups the inputs shared by <see cref="Services.PullRequestOrchestrator.CreatePullRequestAsync"/> and
-/// <see cref="Services.PullRequestOrchestrator.FinalizePullRequestAsync"/> into a single parameter
-/// object to satisfy S107.
+/// Groups the inputs of <see cref="Services.PullRequestOrchestrator.CreatePullRequestAsync"/> into a single
+/// parameter object to satisfy S107.
 /// </summary>
 public sealed record PullRequestPublishRequest
 {
