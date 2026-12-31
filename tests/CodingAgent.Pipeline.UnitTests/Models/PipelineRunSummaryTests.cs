@@ -55,8 +55,9 @@ public class PipelineRunSummaryTests
         var summary = run.ToSummary();
 
         summary.QualityGateOutcomes.Should().NotBeNull();
-        summary.QualityGateOutcomes!.Should().Contain(g => g.GateName == "Compilation" && g.Passed);
-        summary.QualityGateOutcomes!.Should().Contain(g => g.GateName == "Tests" && !g.Passed);
+        summary.QualityGateOutcomes!.Should().Equal(
+            new GateOutcome("Compilation", true),
+            new GateOutcome("Tests", false));
     }
 
     [Fact]
@@ -73,6 +74,88 @@ public class PipelineRunSummaryTests
         };
 
         run.ToSummary().QualityGateOutcomes.Should().BeNull();
+    }
+
+    [Fact]
+    public void ToSummary_ConfiguredGates_UsesEachGatesDisplayNameAndResult()
+    {
+        var run = RunWithReport(TwoGateReport());
+
+        var summary = run.ToSummary();
+
+        summary.QualityGateOutcomes!.Should().Equal(
+            new GateOutcome("Web (npm)", false),
+            new GateOutcome("API (dotnet)", true));
+    }
+
+    [Fact]
+    public void ToSummary_ConfiguredGatesWithExternalCi_AddsExternalCiLast()
+    {
+        var run = RunWithReport(TwoGateReport(externalCi: Gate("External CI", passed: false)));
+
+        var summary = run.ToSummary();
+
+        summary.QualityGateOutcomes!.Should().Equal(
+            new GateOutcome("Web (npm)", false),
+            new GateOutcome("API (dotnet)", true),
+            new GateOutcome("External CI", false));
+    }
+
+    [Fact]
+    public void ToSummary_SingleConfiguredGate_UsesItsDisplayName()
+    {
+        var run = RunWithReport(new QualityGateReport
+        {
+            Compilation = Gate("Compilation", passed: true),
+            Tests = Gate("Tests", passed: true),
+            // A gate whose build fails has no test result, as QualityGateValidator builds it.
+            QgcResults =
+            [
+                new QgcExecutionResult
+                {
+                    QgcId = "qgc-1",
+                    DisplayName = "API (dotnet)",
+                    Compilation = Gate("Compilation", passed: false),
+                    Tests = null
+                }
+            ]
+        });
+
+        var summary = run.ToSummary();
+
+        summary.QualityGateOutcomes!.Should().Equal(new GateOutcome("API (dotnet)", false));
+    }
+
+    [Fact]
+    public void ToSummary_NoConfiguredGatesWithExternalCi_ListsCompilationTestsThenExternalCi()
+    {
+        var run = RunWithReport(new QualityGateReport
+        {
+            Compilation = Gate("Compilation", passed: true),
+            Tests = Gate("Tests", passed: false),
+            ExternalCi = Gate("External CI", passed: true)
+        });
+
+        var summary = run.ToSummary();
+
+        summary.QualityGateOutcomes!.Should().Equal(
+            new GateOutcome("Compilation", true),
+            new GateOutcome("Tests", false),
+            new GateOutcome("External CI", true));
+    }
+
+    [Fact]
+    public void ToSummary_NoConfiguredGatesAndNullTests_ListsCompilationOnly()
+    {
+        var run = RunWithReport(new QualityGateReport
+        {
+            Compilation = Gate("Compilation", passed: false),
+            Tests = null! // Required and non-nullable, but the code guards against null.
+        });
+
+        var summary = run.ToSummary();
+
+        summary.QualityGateOutcomes!.Should().Equal(new GateOutcome("Compilation", false));
     }
 
     [Fact]
@@ -702,4 +785,38 @@ public class PipelineRunSummaryTests
 
         run.WithoutLogTails().Should().BeSameAs(run);
     }
+
+    private static PipelineRun RunWithReport(QualityGateReport report) => new()
+    {
+        RunId = "r1",
+        IssueIdentifier = "42",
+        IssueTitle = "Test Issue",
+        IssueProviderConfigId = "ip",
+        RepoProviderConfigId = "rp",
+        StartedAt = DateTime.UtcNow,
+        LatestQualityReport = report
+    };
+
+    private static GateResult Gate(string name, bool passed) => new() { GateName = name, Passed = passed };
+
+    private static QgcExecutionResult ConfiguredGate(string qgcId, string displayName, bool testsPassed) => new()
+    {
+        QgcId = qgcId,
+        DisplayName = displayName,
+        Compilation = Gate("Compilation", passed: true),
+        Tests = Gate("Tests", testsPassed)
+    };
+
+    // The first gate fails and the second passes. The general results say the opposite, so using them would show.
+    private static QualityGateReport TwoGateReport(GateResult? externalCi = null) => new()
+    {
+        Compilation = Gate("Compilation", passed: true),
+        Tests = Gate("Tests", passed: false),
+        QgcResults =
+        [
+            ConfiguredGate("qgc-1", "Web (npm)", testsPassed: false),
+            ConfiguredGate("qgc-2", "API (dotnet)", testsPassed: true)
+        ],
+        ExternalCi = externalCi
+    };
 }
