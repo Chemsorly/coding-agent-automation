@@ -97,6 +97,7 @@ Defaults and ranges: [Configuration — Code Review](configuration.md#code-revie
 - **When enabled**: Review agents output findings in `[SEVERITY] path/to/file.ext:LINE — message` format. The pipeline parses these, filters by severity threshold, caps at the configured limit, and posts them as inline comments via the Pull Request Reviews API.
 - **When disabled**: A single body-level review comment is posted. No parsing or prompt enhancement occurs.
 - **Graceful degradation**: If structured output parsing fails or the API rejects inline comments (HTTP 422), the pipeline falls back to body-only submission. Inline comments never fail the pipeline.
+- **Notices**: The review body says how many inline comments were posted, that they could not be posted, or that the follow-up for missing line references was skipped.
 - **Findings without location**: Findings that don't reference a specific file:line appear only in the body summary.
 
 ## Template Configuration
