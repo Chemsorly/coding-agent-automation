@@ -1915,6 +1915,135 @@ public partial class DispatchOrchestrationServiceTests
         result.Should().BeNull();
     }
 
+    // ── Triage preparation ─────────────────────────────────────────────────────
+
+    /// <summary>Every identity field has its own value, so that two swapped values fail a test.</summary>
+    private static TriageDispatchOrchestrationRequest TriageRequest(
+        PipelineProject project, string repoProviderId = "repo-1") => new()
+        {
+            IssueIdentifier = "issue-42",
+            IssueProviderId = "issue-1",
+            RepoProviderId = repoProviderId,
+            BrainProviderId = "brain-1",
+            InitiatedBy = "triage-tester",
+            Project = project
+        };
+
+    [Fact]
+    public async Task PrepareTriageDistributionRequestAsync_ReturnsATriageRequestForTheIssueAndProviders()
+    {
+        SetupStandardMocks();
+        // A brain that is not found is skipped without an error, so it is stored here to show up in the provider configs
+        var brainConfig = new ProviderConfig
+        {
+            Id = "brain-1",
+            DisplayName = "Brain",
+            ProviderType = "github",
+            Kind = ProviderKind.Repository
+        };
+        _mockProviderConfigStore
+            .Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { TestRepoConfig, brainConfig });
+        var service = CreateService();
+
+        var result = await service.PrepareTriageDistributionRequestAsync(
+            TriageRequest(TestProject), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.TaskType.Should().Be(WorkItemTaskType.Triage);
+        result.RunType.Should().Be(PipelineRunType.Triage);
+        result.IssueIdentifier.Value.Should().Be("issue-42");
+        result.IssueProviderConfigId.Should().Be("issue-1");
+        result.RepoProviderConfigId.Should().Be("repo-1");
+        result.BrainProviderConfigId.Should().Be("brain-1");
+        result.PipelineProviderConfigId.Should().BeNull("a triage has no CI provider");
+        result.InitiatedBy.Should().Be("triage-tester");
+        result.ProviderConfigs!.Select(c => c.Id).Should().Equal("repo-1", "brain-1");
+    }
+
+    [Fact]
+    public async Task PrepareTriageDistributionRequestAsync_VendsAReadOnlyRepositoryToken()
+    {
+        SetupStandardMocks();
+        var service = CreateService();
+        using var cts = new CancellationTokenSource();
+
+        await service.PrepareTriageDistributionRequestAsync(TriageRequest(TestProject), cts.Token);
+
+        _mockTokenVending.Verify(
+            t => t.PrepareAgentConfigsAsync(
+                It.IsAny<IReadOnlyList<ProviderConfig>>(), "repo-1",
+                RepositoryTokenScope.Read, cts.Token, It.IsAny<IReadOnlySet<string>?>()),
+            Times.Once);
+        _mockTokenVending.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task PrepareTriageDistributionRequestAsync_IssueInATemplatesOwnTracker_ListsEveryRepositoryOfTheProject()
+    {
+        SetupStandardMocks();
+        _mockProviderConfigStore
+            .Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { ScopeTemplate("t-api", "issue-1", "repo-1"), ScopeTemplate("t-web", "issue-web", "repo-web") });
+        // The issue is not in the project's epic tracker: a decomposition would get no repository list here
+        var project = TestProject with { EpicIssueProviderId = "issue-epics", TemplateIds = ["t-api", "t-web"] };
+        var service = CreateService();
+
+        var result = await service.PrepareTriageDistributionRequestAsync(TriageRequest(project), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.ProjectContext.Should().NotBeNull();
+        result.ProjectContext!.ProjectName.Should().Be("TestProject");
+        result.ProjectContext.Repositories.Select(r => (r.TemplateName, r.IssueProviderId, r.RepoProviderId))
+            .Should().Equal(("t-api", "issue-1", "repo-1"), ("t-web", "issue-web", "repo-web"));
+    }
+
+    [Fact]
+    public async Task PrepareTriageDistributionRequestAsync_UnknownRepositoryProvider_ReturnsNull()
+    {
+        SetupStandardMocks();
+        var service = CreateService();
+
+        var result = await service.PrepareTriageDistributionRequestAsync(
+            TriageRequest(TestProject, repoProviderId: "repo-unknown"), CancellationToken.None);
+
+        result.Should().BeNull();
+        // The preparation failed at the repository lookup, before any token was vended
+        _mockProviderConfigStore.Verify(
+            s => s.GetProviderConfigByIdAsync("repo-unknown", ProviderKind.Repository, It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mockTokenVending.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task PrepareTriageDistributionRequestAsync_NullRequest_Throws()
+    {
+        SetupStandardMocks();
+        var service = CreateService();
+
+        var act = () => service.PrepareTriageDistributionRequestAsync(null!, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ArgumentNullException>()).WithParameterName("request");
+    }
+
+    [Fact]
+    public async Task PrepareTriageDistributionRequestAsync_NullProject_Throws()
+    {
+        SetupStandardMocks();
+        var service = CreateService();
+        var withoutProject = TriageRequest(null!);
+        // PrepareAsync checks InitiatedBy before the project, so only the triage method's own check
+        // still names the project here
+        var withoutProjectAndInitiator = withoutProject with { InitiatedBy = null! };
+
+        foreach (var request in new[] { withoutProject, withoutProjectAndInitiator })
+        {
+            var act = () => service.PrepareTriageDistributionRequestAsync(request, CancellationToken.None);
+
+            (await act.Should().ThrowAsync<ArgumentNullException>()).WithParameterName("request.Project");
+        }
+    }
+
     [Fact]
     public async Task PrepareDistributionRequestAsync_PropagatesPipelineProviderId_ToPipelineProviderConfigId()
     {
