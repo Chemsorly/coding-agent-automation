@@ -35,7 +35,7 @@ public class GitLabRepositoryProviderChangedFilesTests
             DiffRefs = new DiffRefs { HeadSha = "h1" }
         });
         mrClientMock.Setup(c => c.GetDiffsAsync(7L))
-            .Returns(new Diffs(
+            .Returns(new FakeGitLabCollectionResponse<Diff>(
                 new Diff { NewPath = "a.cs", OldPath = "a.cs" },
                 new Diff { NewPath = "b.cs", OldPath = "b.cs" }));
 
@@ -59,7 +59,7 @@ public class GitLabRepositoryProviderChangedFilesTests
             DiffRefs = new DiffRefs { HeadSha = "h1" }
         });
         mrClientMock.Setup(c => c.GetDiffsAsync(7L))
-            .Returns(new Diffs(
+            .Returns(new FakeGitLabCollectionResponse<Diff>(
                 new Diff { NewPath = "new-name.cs", OldPath = "sonar-project.properties" }));
 
         var result = await CreateProvider(mrClientMock.Object)
@@ -78,7 +78,7 @@ public class GitLabRepositoryProviderChangedFilesTests
             ChangesCount = "1000+",
             DiffRefs = new DiffRefs { HeadSha = "h1" }
         });
-        mrClientMock.Setup(c => c.GetDiffsAsync(7L)).Returns(new Diffs());
+        mrClientMock.Setup(c => c.GetDiffsAsync(7L)).Returns(new FakeGitLabCollectionResponse<Diff>());
 
         var result = await CreateProvider(mrClientMock.Object)
             .GetPullRequestChangedFilesAsync(7, CancellationToken.None);
@@ -96,7 +96,7 @@ public class GitLabRepositoryProviderChangedFilesTests
             ChangesCount = null,
             DiffRefs = new DiffRefs { HeadSha = "h1" }
         });
-        mrClientMock.Setup(c => c.GetDiffsAsync(7L)).Returns(new Diffs());
+        mrClientMock.Setup(c => c.GetDiffsAsync(7L)).Returns(new FakeGitLabCollectionResponse<Diff>());
 
         var result = await CreateProvider(mrClientMock.Object)
             .GetPullRequestChangedFilesAsync(7, CancellationToken.None);
@@ -115,30 +115,11 @@ public class GitLabRepositoryProviderChangedFilesTests
             DiffRefs = null
         });
         mrClientMock.Setup(c => c.GetDiffsAsync(7L))
-            .Returns(new Diffs(new Diff { NewPath = "a.cs", OldPath = "a.cs" }));
+            .Returns(new FakeGitLabCollectionResponse<Diff>(new Diff { NewPath = "a.cs", OldPath = "a.cs" }));
 
         var result = await CreateProvider(mrClientMock.Object)
             .GetPullRequestChangedFilesAsync(7, CancellationToken.None);
 
         result!.HeadSha.Should().Be(string.Empty);
-    }
-
-    /// <summary>
-    /// Concrete subclass of the abstract <see cref="GitLabCollectionResponse{T}"/>
-    /// that yields a fixed array of items for test use.
-    /// </summary>
-    private sealed class Diffs(params Diff[] items) : GitLabCollectionResponse<Diff>
-    {
-        public override IEnumerator<Diff> GetEnumerator() =>
-            ((IEnumerable<Diff>)items).GetEnumerator();
-
-        public override async IAsyncEnumerator<Diff> GetAsyncEnumerator(CancellationToken cancellationToken = default)
-        {
-            foreach (var item in items)
-            {
-                yield return item;
-                await Task.Yield();
-            }
-        }
     }
 }

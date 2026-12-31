@@ -305,8 +305,8 @@ public class GitLabRepositoryProviderMergeRequestTests
     [Fact]
     public async Task SubmitPullRequestReviewAsync_WithComments_FallsBackToNotes()
     {
-        // NGitLab.Mock likely doesn't support GetVersionsAsync, so the code will
-        // catch the exception and fall back to non-inline notes
+        // NGitLab.Mock returns no versions for this merge request, so the comment is posted
+        // as a note without a position
         var (client, projectId) = CreateServerWithMergeRequest(
             "Test MR", "description", "branch", "main");
         var provider = new GitLabRepositoryProvider(client, projectId, "main");
@@ -337,6 +337,281 @@ public class GitLabRepositoryProviderMergeRequestTests
             .FirstOrDefault(n => n.Body != null && n.Body.Contains("src/file.cs:10"));
 
         fallbackNote.Should().NotBeNull();
+    }
+
+    #endregion
+
+    #region SubmitPullRequestReviewAsync — inline discussions
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // with the newest version listed first, taking the first one without sorting would pass too
+    public async Task SubmitPullRequestReviewAsync_TwoVersions_PostsBothCommentsInlineAtTheNewestOne(bool newestFirst)
+    {
+        var review = CreateProviderWithMockedMergeRequest(
+            newestFirst ? [NewerVersion, OlderVersion] : [OlderVersion, NewerVersion]);
+
+        await review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        review.Notes.Should().Equal("Review summary");
+        review.Discussions.Should().HaveCount(2);
+        AssertInlineDiscussion(review.Discussions[0], NewerVersion, "src/A.cs", 10, "First finding");
+        AssertInlineDiscussion(review.Discussions[1], NewerVersion, "src/B.cs", 27, "Second finding");
+    }
+
+    [Fact]
+    public async Task SubmitPullRequestReviewAsync_RejectedPosition_PostsThatCommentAsNoteAndTheNextOneInline()
+    {
+        var review = CreateProviderWithMockedMergeRequest([NewerVersion, OlderVersion], discussion =>
+        {
+            if (discussion is { Body: "First finding", Position: not null })
+                throw GitLabError(HttpStatusCode.BadRequest);
+        });
+
+        await review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        review.Discussions.Should().HaveCount(3);
+        AssertInlineDiscussion(review.Discussions[0], NewerVersion, "src/A.cs", 10, "First finding");
+        review.Discussions[1].Position.Should().BeNull();
+        review.Discussions[1].Body.Should().Be("**src/A.cs:10**\n\nFirst finding");
+        AssertInlineDiscussion(review.Discussions[2], NewerVersion, "src/B.cs", 27, "Second finding");
+    }
+
+    [Fact]
+    public async Task SubmitPullRequestReviewAsync_FallbackNoteFailsToo_DoesNotThrowAndPostsTheNextComment()
+    {
+        // The first comment is rejected both with a position and as a note
+        var review = CreateProviderWithMockedMergeRequest([NewerVersion], discussion =>
+        {
+            if (discussion.Body.Contains("First finding", StringComparison.Ordinal))
+                throw GitLabError(HttpStatusCode.BadRequest);
+        });
+
+        var act = () => review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        review.Discussions.Should().HaveCount(3);
+        review.Discussions[1].Position.Should().BeNull("the second attempt at the first comment is the note");
+        AssertInlineDiscussion(review.Discussions[2], NewerVersion, "src/B.cs", 27, "Second finding");
+    }
+
+    [Fact]
+    public async Task SubmitPullRequestReviewAsync_SummaryNoteNotFound_ThrowsAndCreatesNoDiscussion()
+    {
+        var review = CreateProviderWithMockedMergeRequest(
+            [NewerVersion], onNote: () => throw GitLabError(HttpStatusCode.NotFound));
+
+        var act = () => review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        var thrown = await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Merge request !42 not found in project 1.");
+        thrown.Which.InnerException.Should().BeOfType<GitLabException>();
+        review.Notes.Should().Equal("Review summary");
+        review.Discussions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SubmitPullRequestReviewAsync_SummaryNoteForbidden_PropagatesTheGitLabException()
+    {
+        var review = CreateProviderWithMockedMergeRequest(
+            [NewerVersion], onNote: () => throw GitLabError(HttpStatusCode.Forbidden));
+
+        var act = () => review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<GitLabException>()).Which.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        review.Discussions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SubmitPullRequestReviewAsync_VersionsCannotBeRead_PostsEveryCommentAsNote()
+    {
+        var review = CreateProviderWithMockedMergeRequest([]);
+        review.MergeRequests.Setup(m => m.GetVersionsAsync(ReviewMrIid))
+            .Throws(GitLabError(HttpStatusCode.Forbidden));
+
+        await review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        review.Notes.Should().Equal("Review summary");
+        review.Discussions.Select(d => d.Body).Should().Equal(
+            "**src/A.cs:10**\n\nFirst finding",
+            "**src/B.cs:27**\n\nSecond finding");
+        review.Discussions.Should().AllSatisfy(d => d.Position.Should().BeNull());
+    }
+
+    [Fact]
+    public async Task SubmitPullRequestReviewAsync_VersionReadCancelled_PropagatesAndPostsNothing()
+    {
+        // The caller's token stays live, so only the provider's exception filter lets the cancellation through
+        var review = CreateProviderWithMockedMergeRequest([]);
+        review.MergeRequests.Setup(m => m.GetVersionsAsync(ReviewMrIid)).Throws(new OperationCanceledException());
+
+        var act = () => review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        review.Notes.Should().BeEmpty();
+        review.Discussions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true, 1)]  // the discussion with the position is cancelled
+    [InlineData(false, 2)] // the position is rejected, then the note is cancelled
+    public async Task SubmitPullRequestReviewAsync_CommentCancelled_PropagatesAndPostsNothingMore(
+        bool cancelInline, int expectedAttempts)
+    {
+        var review = CreateProviderWithMockedMergeRequest([NewerVersion], discussion =>
+        {
+            if (!cancelInline && discussion.Position is not null)
+                throw GitLabError(HttpStatusCode.BadRequest);
+            throw new OperationCanceledException();
+        });
+
+        var act = () => review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, TwoCommentReview(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        review.Discussions.Should().HaveCount(expectedAttempts);
+    }
+
+    [Fact]
+    public async Task SubmitPullRequestReviewAsync_NoComments_PostsOnlyTheBodyWithoutReadingVersions()
+    {
+        var review = CreateProviderWithMockedMergeRequest([NewerVersion]);
+        var submission = new ReviewSubmission
+        {
+            Body = "Review summary",
+            Type = PullRequestReviewType.Comment,
+            Comments = []
+        };
+
+        await review.Provider.SubmitPullRequestReviewAsync(ReviewMrIid, submission, CancellationToken.None);
+
+        review.Notes.Should().Equal("Review summary");
+        review.Discussions.Should().BeEmpty();
+        review.MergeRequests.Verify(m => m.GetVersionsAsync(It.IsAny<long>()), Times.Never);
+    }
+
+    private const int ReviewMrIid = 42;
+
+    private static readonly NGitLab.Models.MergeRequestVersion OlderVersion = new()
+    {
+        CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+        BaseCommitSha = new string('1', 40),
+        HeadCommitSha = new string('2', 40),
+        StartCommitSha = new string('3', 40)
+    };
+
+    private static readonly NGitLab.Models.MergeRequestVersion NewerVersion = new()
+    {
+        CreatedAt = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+        BaseCommitSha = new string('a', 40),
+        HeadCommitSha = new string('b', 40),
+        StartCommitSha = new string('c', 40)
+    };
+
+    private static ReviewSubmission TwoCommentReview() => new()
+    {
+        Body = "Review summary",
+        Type = PullRequestReviewType.Comment,
+        Comments =
+        [
+            new ReviewComment { Path = "src/A.cs", Line = 10, Body = "First finding" },
+            new ReviewComment { Path = "src/B.cs", Line = 27, Body = "Second finding" }
+        ]
+    };
+
+    private static GitLabException GitLabError(HttpStatusCode status) =>
+        new($"GitLab answered {(int)status}") { StatusCode = status };
+
+    private sealed record MockedMergeRequest(
+        GitLabRepositoryProvider Provider,
+        Mock<IMergeRequestClient> MergeRequests,
+        List<string> Notes,
+        List<NGitLab.Models.MergeRequestDiscussionCreate> Discussions);
+
+    /// <summary>
+    /// Builds a provider for project 1 over a Moq IGitLabClient whose merge request !42 has the given diff versions.
+    /// Every note and discussion is recorded before <paramref name="onNote"/> or <paramref name="onDiscussion"/> runs,
+    /// so a call that throws is recorded too. NGitLab.Mock cannot reject a single discussion, so these tests use Moq.
+    /// </summary>
+    private static MockedMergeRequest CreateProviderWithMockedMergeRequest(
+        NGitLab.Models.MergeRequestVersion[] versions,
+        Action<NGitLab.Models.MergeRequestDiscussionCreate>? onDiscussion = null,
+        Action? onNote = null)
+    {
+        var notes = new List<string>();
+        var noteClient = new Mock<IMergeRequestCommentClient>();
+        noteClient
+            .Setup(c => c.Add(It.IsAny<MergeRequestCommentCreate>()))
+            .Returns((MergeRequestCommentCreate note) =>
+            {
+                notes.Add(note.Body);
+                onNote?.Invoke();
+                return new NGitLab.Models.MergeRequestComment();
+            });
+
+        var discussions = new List<NGitLab.Models.MergeRequestDiscussionCreate>();
+        var discussionClient = new Mock<IMergeRequestDiscussionClient>();
+        discussionClient
+            .Setup(d => d.Add(It.IsAny<NGitLab.Models.MergeRequestDiscussionCreate>()))
+            .Returns((NGitLab.Models.MergeRequestDiscussionCreate discussion) =>
+            {
+                discussions.Add(discussion);
+                onDiscussion?.Invoke(discussion);
+                return new NGitLab.Models.MergeRequestDiscussion();
+            });
+
+        var mergeRequestClient = new Mock<IMergeRequestClient>();
+        mergeRequestClient.Setup(m => m.GetVersionsAsync(ReviewMrIid))
+            .Returns(new FakeGitLabCollectionResponse<NGitLab.Models.MergeRequestVersion>(versions));
+        mergeRequestClient.Setup(m => m.Comments(ReviewMrIid)).Returns(noteClient.Object);
+        mergeRequestClient.Setup(m => m.Discussions(ReviewMrIid)).Returns(discussionClient.Object);
+
+        var client = new Mock<IGitLabClient>();
+        client.Setup(c => c.GetMergeRequest((NGitLab.Models.ProjectId)1L)).Returns(mergeRequestClient.Object);
+
+        var provider = new GitLabRepositoryProvider(client.Object, 1, "main");
+        return new MockedMergeRequest(provider, mergeRequestClient, notes, discussions);
+    }
+
+    private static void AssertInlineDiscussion(
+        NGitLab.Models.MergeRequestDiscussionCreate discussion,
+        NGitLab.Models.MergeRequestVersion version,
+        string path,
+        int line,
+        string body)
+    {
+        discussion.Body.Should().Be(body);
+        var position = discussion.Position;
+        position.Should().NotBeNull();
+        position.BaseSha.Should().Be(new Sha1(version.BaseCommitSha));
+        position.HeadSha.Should().Be(new Sha1(version.HeadCommitSha));
+        position.StartSha.Should().Be(new Sha1(version.StartCommitSha));
+        position.PositionType.EnumValue.Should().Be(NGitLab.Models.PositionType.Text);
+        position.OldPath.Should().Be(path);
+        position.NewPath.Should().Be(path);
+        position.NewLine.Should().Be(line);
+        position.OldLine.Should().BeNull();
+    }
+
+    #endregion
+
+    #region ClosePullRequestAsync
+
+    [Fact]
+    public async Task ClosePullRequestAsync_UpdatesThatMergeRequestWithStateClose()
+    {
+        var review = CreateProviderWithMockedMergeRequest([]);
+        var updates = new List<(long Iid, string State)>();
+        review.MergeRequests
+            .Setup(m => m.Update(It.IsAny<long>(), It.IsAny<MergeRequestUpdate>()))
+            .Returns((long iid, MergeRequestUpdate update) =>
+            {
+                updates.Add((iid, update.NewState));
+                return new NGitLab.Models.MergeRequest();
+            });
+
+        await review.Provider.ClosePullRequestAsync(ReviewMrIid, CancellationToken.None);
+
+        updates.Should().Equal((ReviewMrIid, "close"));
     }
 
     #endregion
