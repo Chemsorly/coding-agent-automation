@@ -63,8 +63,8 @@ public static class ApiDispatchServiceExtensions
         // DispatchInfrastructure aggregates ITokenVendingService, IProviderFactory,
         // ILabelService, and DispatchResolutionService. Used by AssignmentEnricher to
         // fetch fresh provider configs, steering, QGs, and issue context at assignment time.
-        // Cache disabled on IConfigurationStore (registered above) so every GetAssignment
-        // call sees the latest steering and QG config from the DB.
+        // IConfigurationStore (registered above) reads the database on every load, so every
+        // GetAssignment call sees the latest steering and QG config.
         // The API host does not have a IPipelineApiWorkItemClient in this host,
         // so includeWorkItemClient is false (workItemClient = null).
         services.AddDispatchResolutionServices(includeWorkItemClient: false);

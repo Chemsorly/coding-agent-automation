@@ -73,7 +73,6 @@ public interface IUiHubClient
     Task OnOutputLines(string jobId, IReadOnlyList<string> lines);
     Task OnStepTransition(string jobId, PipelineStep step, DateTimeOffset timestamp);
     Task OnRunCompleted(string jobId, JobCompletionPayload payload);
-    Task OnChatEntry(string jobId, ChatRole role, string content);
     Task OnQualityGateResult(string jobId, QualityGateReport report);
     Task OnChatResponse(string sessionId, IReadOnlyList<string> lines);
     Task OnChatCompleted(string sessionId, int exitCode, string? error);

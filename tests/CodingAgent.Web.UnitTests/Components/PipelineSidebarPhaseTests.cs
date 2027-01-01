@@ -928,27 +928,31 @@ public class PipelineSidebarPhaseTests : BunitContext
         Assert.Equal(PipelineStep.FinalizingPullRequest, run.GetLastReachedStep());
     }
 
-    /// <summary>Only implementation runs generate code, so chat history does not place other runs there.</summary>
+    /// <summary>Changed files place a run at code generation even when its mark is earlier.</summary>
+    [Theory]
+    [InlineData(0, PipelineStep.AnalyzingCode)]
+    [InlineData(1, PipelineStep.GeneratingCode)]
+    public void GetLastReachedStep_WithAnEarlierMark_ReturnsGeneratingCodeOnlyForChangedFiles(
+        int filesChanged, PipelineStep expected)
+    {
+        var run = CreateRun(PipelineStep.Failed, PipelineStep.AnalyzingCode);
+        run.FilesChangedCount = filesChanged;
+
+        Assert.Equal(expected, run.GetLastReachedStep());
+    }
+
+    /// <summary>Not every run type generates code: changed files do not place the others there.</summary>
     [Theory]
     [InlineData(PipelineRunType.Review, PipelineStep.ExtractingLinkedIssues)]
     [InlineData(PipelineRunType.Triage, PipelineStep.Investigating)]
     [InlineData(PipelineRunType.DecompositionAnalysis, PipelineStep.GeneratingPlan)]
     [InlineData(PipelineRunType.Decomposition, PipelineStep.CreatingIssues)]
-    public void GetLastReachedStep_OfARunWithoutCodeGeneration_IgnoresTheChatHistory(
+    public void GetLastReachedStep_OfARunWithoutCodeGeneration_IgnoresTheChangedFiles(
         PipelineRunType runType, PipelineStep mark)
     {
         var run = CreateRun(PipelineStep.Failed, mark, runType: runType);
-        run.ChatHistory.Add(new ChatEntry { Role = ChatRole.System, Content = "stalled" });
+        run.FilesChangedCount = 3;
 
         Assert.Equal(mark, run.GetLastReachedStep());
-    }
-
-    [Fact]
-    public void GetLastReachedStep_OfAnImplementationRunWithChatHistory_ReturnsGeneratingCode()
-    {
-        var run = CreateRun(PipelineStep.Failed, PipelineStep.AnalyzingCode);
-        run.ChatHistory.Add(new ChatEntry { Role = ChatRole.System, Content = "stalled" });
-
-        Assert.Equal(PipelineStep.GeneratingCode, run.GetLastReachedStep());
     }
 }
