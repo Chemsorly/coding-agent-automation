@@ -80,6 +80,16 @@ public sealed class ReconciliationServiceTests
         catch (OperationCanceledException) { /* expected on stop */ }
     }
 
+    // The 30s deadline only bounds a stalled test host.
+    private static async Task PollUntilAsync(Func<bool> condition, string because)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!condition() && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
+
+        condition().Should().BeTrue(because);
+    }
+
     // ── non-leader: inner loop never called ───────────────────────────────────
 
     [Fact]
@@ -278,124 +288,76 @@ public sealed class ReconciliationServiceTests
             Times.AtLeastOnce);
     }
 
-    // ── IReconciliationTrigger: early wake ────────────────────────────────────
+    // ── a new leadership term ──────────────────────────────────────────────────
 
     /// <summary>
-    /// After the first natural cycle completes, calling <see cref="ReconciliationService.RequestImmediateCycle"/>
-    /// must trigger a second cycle well before the 30-second poll interval expires.
-    /// Uses a <see cref="TestableReconciliationService"/> subclass that overrides
-    /// <see cref="LeaderElectedPollingService.PollIntervalSeconds"/> to return a very large value
-    /// so the test is not timing-sensitive to the real 30s interval.
+    /// The status of a finished Job is posted once per leadership term: later cycles of the same term skip
+    /// the Job, and a new term clears that cache, so a Job still in the cluster is posted once more.
     /// </summary>
     [Fact]
-    public async Task WhenRequestImmediateCycleSignalled_ReconciliationLoop_IsCalledEarlierThanPollInterval()
+    public async Task WhenLeadershipIsAcquiredAgain_PostsTheStatusOfAFinishedJobOnceMore()
     {
-        // Arrange: ReconciliationService with a near-infinite poll interval so only the
-        // trigger signal causes the second cycle — not a natural timer expiry.
-        var leaderCts = new CancellationTokenSource();
-        var leaderElection = MakeLeaderElection(isLeader: true, leaderCts);
-        var loop = new ReconciliationLoop(_workItemClient.Object, _k8sClient.Object, _options);
-        var svc = new TestableReconciliationService(leaderElection, loop);
-
-        using var stopCts = new CancellationTokenSource();
-        var executeTask = RunExecuteForDuration(svc, stopCts.Token);
-
-        // Wait for the first natural cycle to complete
-        var deadline = DateTime.UtcNow.AddSeconds(60);
-        while (DateTime.UtcNow < deadline)
+        // Arrange: a succeeded Job that stays in the cluster for the whole test
+        var workItemId = Guid.NewGuid();
+        var job = new V1Job
         {
-            var calls = _k8sClient.Invocations.Count(i => i.Method.Name == nameof(IKubernetesJobClient.ListJobsAsync));
-            if (calls >= 1) break;
-            await Task.Delay(20);
-        }
-        var callsAfterFirstCycle = _k8sClient.Invocations.Count(i => i.Method.Name == nameof(IKubernetesJobClient.ListJobsAsync));
-        callsAfterFirstCycle.Should().BeGreaterThanOrEqualTo(1, "first cycle must have fired before we signal");
-
-        // Act: signal early wake
-        svc.RequestImmediateCycle();
-
-        // Assert: second cycle fires well before the 30,000s poll interval. The wake normally takes
-        // a few ms; the 30s deadline only bounds a stalled test host (a 2s deadline failed whenever
-        // the host stalled past it).
-        //
-        // IMPORTANT: capture triggeredCalls INSIDE the polling loop (before cancellation).
-        // Capturing after stopCts.Cancel() + await executeTask would allow a cycle that was
-        // already mid-flight at cancellation time to satisfy the assertion even if the triggered
-        // wake never fired within the deadline (false positive).
-        int triggeredCalls = callsAfterFirstCycle; // will be updated inside the loop
-        var wakeDeadline = DateTime.UtcNow.AddSeconds(30);
-        while (DateTime.UtcNow < wakeDeadline)
-        {
-            triggeredCalls = _k8sClient.Invocations.Count(i => i.Method.Name == nameof(IKubernetesJobClient.ListJobsAsync));
-            if (triggeredCalls >= callsAfterFirstCycle + 1) break;
-            await Task.Delay(20);
-        }
-
-        stopCts.Cancel();
-        await executeTask;
-
-        triggeredCalls.Should().BeGreaterThanOrEqualTo(callsAfterFirstCycle + 1,
-            "RequestImmediateCycle must wake the poll loop before the 30,000s interval expires");
-    }
-
-    /// <summary>
-    /// Calling <see cref="ReconciliationService.RequestImmediateCycle"/> N times while a cycle
-    /// is running collapses into at most one extra cycle (the semaphore maxCount: 1 enforces this).
-    /// </summary>
-    [Fact]
-    public async Task WhenMultipleRequestImmediateCycleSignals_ProducesAtMostOneExtraCycle()
-    {
-        // Arrange: hold the first cycle open until the test has fired every signal, so the signals
-        // deterministically arrive while a cycle is running (the scenario under test).
-        var cycleRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseCycle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Metadata = new V1ObjectMeta
+            {
+                Name = "caa-finished-job",
+                Labels = new Dictionary<string, string> { ["caa/work-item-id"] = workItemId.ToString() }
+            },
+            Status = new V1JobStatus
+            {
+                CompletionTime = DateTime.UtcNow,
+                Conditions = [new V1JobCondition { Type = "Complete", Status = "True" }]
+            }
+        };
         _k8sClient
             .Setup(c => c.ListJobsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(async (string _, string _, CancellationToken _) =>
-            {
-                cycleRunning.TrySetResult();
-                await releaseCycle.Task;
-                return new V1JobList { Items = [] };
-            });
+            .ReturnsAsync(new V1JobList { Items = [job] });
+        _workItemClient
+            .Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
-        var leaderCts = new CancellationTokenSource();
-        var leaderElection = MakeLeaderElection(isLeader: true, leaderCts);
+        void VerifySucceededPosts(Times times) => _workItemClient.Verify(
+            c => c.PostStatusAsync(
+                workItemId,
+                It.Is<WorkItemStatusUpdate>(u => u.Status == "Succeeded"),
+                It.IsAny<CancellationToken>()),
+            times);
+
+        using var firstTerm = new CancellationTokenSource();
+        using var secondTerm = new CancellationTokenSource();
+        var leaderElection = MakeLeaderElection(isLeader: true, firstTerm);
         var loop = new ReconciliationLoop(_workItemClient.Object, _k8sClient.Object, _options);
-        var svc = new TestableReconciliationService(leaderElection, loop);
+        var svc = new TestableReconciliationService(leaderElection, loop, pollIntervalSeconds: 1);
 
         using var stopCts = new CancellationTokenSource();
         var executeTask = RunExecuteForDuration(svc, stopCts.Token);
+        try
+        {
+            // Act + Assert: two cycles of the first term post once
+            await PollUntilAsync(() => svc.CompletedCycles >= 2, "the first term must run two poll cycles");
+            VerifySucceededPosts(Times.Once());
 
-        var entered = await Task.WhenAny(cycleRunning.Task, Task.Delay(TimeSpan.FromSeconds(30)));
-        entered.Should().BeSameAs(cycleRunning.Task, "the first reconciliation cycle must start");
+            // Lose leadership in LeaderElectionService's order: clear the flag, then cancel the term's token
+            SetLeaderState(leaderElection, isLeader: false, firstTerm);
+            await firstTerm.CancelAsync();
+            await PollUntilAsync(() => svc.EndedTerms == 1, "the first term must end");
+            var cyclesOfFirstTerm = svc.CompletedCycles;
 
-        // Fire 5 signals while the first cycle is running — all should collapse into at most 1 wake
-        svc.RequestImmediateCycle();
-        svc.RequestImmediateCycle();
-        svc.RequestImmediateCycle();
-        svc.RequestImmediateCycle();
-        svc.RequestImmediateCycle();
-        releaseCycle.TrySetResult();
+            // Acquire it again: the new term's token is in place before the flag is set
+            SetLeaderState(leaderElection, isLeader: false, secondTerm);
+            SetLeaderState(leaderElection, isLeader: true, secondTerm);
+            await PollUntilAsync(() => svc.CompletedCycles > cyclesOfFirstTerm, "the second term must run a poll cycle");
 
-        // Wait for the first cycle plus the triggered one. Polls completed cycles instead of sleeping
-        // a fixed time: the 30s deadline only bounds a stalled test host.
-        var wakeDeadline = DateTime.UtcNow.AddSeconds(30);
-        while (svc.CompletedCycles < 2 && DateTime.UtcNow < wakeDeadline)
-            await Task.Delay(10, CancellationToken.None);
-        svc.CompletedCycles.Should().BeGreaterThanOrEqualTo(2,
-            "the signals must trigger one cycle before the 30,000s poll interval expires");
-
-        // Settle briefly so a surplus cycle (signals not collapsing) would have run. A stalled host
-        // can only hide surplus cycles here, never fail the test.
-        await Task.Delay(500);
-
-        stopCts.Cancel();
-        await executeTask;
-
-        // With a near-infinite poll interval (30,000s), only the natural start cycle + one
-        // triggered cycle may run. 5 uncollapsed signals would produce 5 extra cycles.
-        svc.CompletedCycles.Should().BeLessThanOrEqualTo(2,
-            "5 signals must collapse into at most 1 extra cycle (semaphore maxCount: 1)");
+            VerifySucceededPosts(Times.Exactly(2));
+        }
+        finally
+        {
+            await stopCts.CancelAsync();
+            await executeTask;
+        }
     }
 
     // ── Transient exception log-level classification ──────────────────────────
@@ -408,12 +370,12 @@ public sealed class ReconciliationServiceTests
 
     /// <summary>
     /// Regression test for Issue #2576: an HttpRequestException thrown by OnPollCycleAsync
-    /// (the outer poll-loop catch in ReconciliationService.RunLeadershipTermAsync) must log
+    /// (caught by the poll loop of <see cref="LeaderElectedPollingService"/>) must log
     /// at Warning, not Error, and must not terminate the loop.
     ///
     /// This test uses a subclass that overrides OnPollCycleAsync to throw directly, so the
-    /// exception reaches the outer poll-loop catch in RunLeadershipTermAsync rather than being
-    /// absorbed by ReconciliationLoop's internal per-method exception handlers.
+    /// exception reaches the poll-loop catch rather than being absorbed by ReconciliationLoop's
+    /// internal per-method exception handlers.
     /// </summary>
     [Fact]
     [Trait("Feature", "ConnectionResiliency")]
@@ -459,7 +421,7 @@ public sealed class ReconciliationServiceTests
             .Should().Contain(e =>
                 e.Level == LogEventLevel.Warning &&
                 e.Exception is HttpRequestException,
-            "HttpRequestException must log at Warning level in the outer poll-loop catch");
+            "HttpRequestException must log at Warning level in the poll-loop catch");
 
         sink.Events
             .Should().NotContain(e =>
@@ -509,7 +471,7 @@ public sealed class ReconciliationServiceTests
             .Should().Contain(e =>
                 e.Level == LogEventLevel.Error &&
                 e.Exception is InvalidOperationException,
-            "InvalidOperationException must log at Error level in the outer poll-loop catch");
+            "InvalidOperationException must log at Error level in the poll-loop catch");
     }
 
     /// <summary>
@@ -596,23 +558,35 @@ public sealed class ReconciliationServiceTests
     }
 
     /// <summary>
-    /// Subclass that overrides <see cref="LeaderElectedPollingService.PollIntervalSeconds"/> to
-    /// return a large value so tests don't have to wait 30 seconds for the natural timer to fire.
-    /// This lets us test the trigger wake path in isolation. Counts completed poll cycles so
-    /// tests can wait for whole cycles instead of inferring them from mock call counts.
+    /// Subclass that overrides <see cref="LeaderElectedPollingService.PollIntervalSeconds"/>. The default
+    /// is so large that only the first cycle of a leadership term runs; a test that needs further cycles
+    /// passes its own interval. Counts completed poll cycles and ended leadership terms so tests can wait
+    /// for them instead of inferring them from mock call counts.
     /// </summary>
     private sealed class TestableReconciliationService : ReconciliationService
     {
+        private readonly int _pollIntervalSeconds;
         private int _completedCycles;
+        private int _endedTerms;
 
-        // 30,000 seconds ≈ 8.3 hours — effectively infinite for tests
-        protected override int PollIntervalSeconds => 30_000;
+        protected override int PollIntervalSeconds => _pollIntervalSeconds;
 
         public int CompletedCycles => Volatile.Read(ref _completedCycles);
 
-        public TestableReconciliationService(ILeaderElectionService leaderElection, ReconciliationLoop loop)
+        public int EndedTerms => Volatile.Read(ref _endedTerms);
+
+        // 30,000 seconds ≈ 8.3 hours — effectively infinite for tests
+        public TestableReconciliationService(
+            ILeaderElectionService leaderElection, ReconciliationLoop loop, int pollIntervalSeconds = 30_000)
             : base(leaderElection, loop)
         {
+            _pollIntervalSeconds = pollIntervalSeconds;
+        }
+
+        protected override async Task RunLeadershipTermAsync(CancellationToken ct)
+        {
+            await base.RunLeadershipTermAsync(ct);
+            Interlocked.Increment(ref _endedTerms);
         }
 
         protected override async Task OnPollCycleAsync(CancellationToken ct)

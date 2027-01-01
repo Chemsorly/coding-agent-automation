@@ -867,6 +867,86 @@ public class ProjectDetailSectionMcpTabTests : BunitContext
         saved.McpServers.Should().OnlyContain(s => s.Name == "a" || s.AutoApprove.Single() == $"{s.Name[0]}-tool");
     }
 
+    private static PipelineProject ProjectWithAnEnabledAndADisabledServer() => new()
+    {
+        Id = "p1",
+        Name = "Test",
+        McpServers =
+        [
+            new McpServerConfig { Name = "context7", Command = "uvx" },
+            new McpServerConfig { Name = "search", Command = "npx", Disabled = true },
+        ]
+    };
+
+    [Theory]
+    [InlineData(AccessRole.Operator, false)]
+    [InlineData(AccessRole.Admin, true)]
+    public void McpTab_OffersToChangeTheServers_OnlyToAProjectAdmin(AccessRole role, bool canEdit)
+    {
+        // A role on the project only: a check for the global admin would hide the buttons from a project admin.
+        Services.AddTestAccess(TestAccess.Scoped(("p1", role)));
+        var cut = RenderProject(ProjectWithAnEnabledAndADisabledServer());
+
+        OpenTab(cut, "MCP Servers");
+
+        string[] columns = canEdit
+            ? ["Name", "Type", "Command / URL", "Enabled", "Actions"]
+            : ["Name", "Type", "Command / URL", "Enabled"];
+        cut.FindAll("th").Select(h => h.TextContent).Should().Equal(columns);
+        cut.FindAll("tbody tr td:first-child").Select(c => c.TextContent).Should().Equal("context7", "search");
+        cut.FindAll("tbody td").Should().HaveCount(canEdit ? 10 : 8);
+        cut.FindAll(".btn-edit").Should().HaveCount(canEdit ? 2 : 0);
+        cut.FindAll(".btn-delete").Should().HaveCount(canEdit ? 2 : 0);
+        cut.FindAll(".btn-add").Should().HaveCount(canEdit ? 1 : 0);
+        string[] saveButtons = canEdit ? ["Save MCP Servers"] : [];
+        cut.FindAll(".btn-save").Select(b => b.TextContent).Should().Equal(saveButtons);
+    }
+
+    [Fact]
+    public void McpTab_EnabledColumn_MarksEachServerAsEnabledOrDisabled()
+    {
+        var cut = RenderProject(ProjectWithAnEnabledAndADisabledServer());
+
+        OpenTab(cut, "MCP Servers");
+
+        cut.FindAll("tbody .status-icon")
+            .Select(i => (i.GetAttribute("aria-label"), i.GetAttribute("title"), i.ClassList.Contains("is-on")))
+            .Should().Equal(("Enabled", "Enabled", true), ("Disabled", "Disabled", false));
+    }
+
+    [Fact]
+    public void McpTab_WhenAnotherProjectIsLoaded_TheOpenServerFormCloses()
+    {
+        _mockStore.Setup(s => s.GetProjectByIdAsync("p2", It.IsAny<CancellationToken>())).ReturnsAsync(
+            new PipelineProject { Id = "p2", Name = "Other", McpServers = [new McpServerConfig { Name = "other-server", Command = "npx" }] });
+        var cut = RenderProject(ProjectWithAnEnabledAndADisabledServer());
+        OpenTab(cut, "MCP Servers");
+        cut.FindAll("tbody .btn-edit")[0].Click();
+        cut.FindAll("button").Should().Contain(b => b.TextContent == "Save Server");
+
+        cut.Render(p => p.Add(s => s.ProjectId, "p2"));
+
+        cut.FindAll("tbody tr td:first-child").Select(c => c.TextContent).Should().Equal("other-server");
+        cut.FindAll("button").Should().NotContain(b => b.TextContent == "Save Server");
+        cut.FindAll(".btn-add").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void McpTab_AHalfTypedServerForm_IsStillThereAfterATabSwitch()
+    {
+        var cut = RenderProject(new PipelineProject { Id = "p1", Name = "Test" });
+        OpenTab(cut, "MCP Servers");
+        cut.Find(".btn-add").Click();
+        cut.Find("input[placeholder='e.g. context7']").Change("typed");
+
+        OpenTab(cut, "Secrets");
+        cut.FindAll("input[placeholder='e.g. context7']").Should().BeEmpty("the other tab is shown");
+        OpenTab(cut, "MCP Servers");
+
+        cut.Find("input[placeholder='e.g. context7']").GetAttribute("value").Should().Be("typed");
+        cut.FindAll("button").Should().Contain(b => b.TextContent == "Save Server");
+    }
+
     // ── Project review ────────────────────────────────────────────────────────
 
     private IRenderedComponent<ProjectDetailSection> RenderProject(PipelineProject project, Action<PipelineProject>? onSave = null)

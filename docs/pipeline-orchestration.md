@@ -374,11 +374,17 @@ Each sweep:
 5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:state:done`. If it was Cancelled, the label becomes its final label, else `agent:state:cancelled`.
 6. Otherwise swaps the label to `agent:state:error`.
 7. Then scans open `agent:state:done`, `agent:state:error` and `agent:state:needs-refinement` issues and resolves any that carry a second status label (left behind by a label swap whose remove step failed) to one label, by `AgentLabels.DualLabelResolutionPrecedence`.
-8. Pull requests with `agent:state:in-progress` in the templates' repositories are checked the same way; their review work items are keyed by the repository.
+8. Pull requests with `agent:state:in-progress` in the templates' repositories are checked in the same order; their review and rework work items are keyed by the repository. A pull request whose work item is still active or ended in the last 5 minutes is left alone. Its labels are then re-read, and it is skipped when the read fails, it is no longer open or `agent:state:in-progress` is gone.
+   - With two or more status labels, `agent:rework` is kept when it is one of them: a swap removes all other status labels, so the request would be lost. This also starts a rework again when the run that picked it up has died before the label was removed.
+   - Else the label that comes first by `AgentLabels.DualLabelResolutionPrecedence` is kept, if it is a final one: `agent:state:done`, `agent:state:error`, `agent:state:needs-refinement`, `agent:state:wont-do`, `agent:state:cancelled` or `agent:state:review`.
+   - In every other case the pull request gets the label of the latest work item's outcome, as in steps 5 and 6.
+
+   Unlike issues (step 7), pull requests without `agent:state:in-progress` are not scanned.
 
 ### Error Handling
 
 - Individual sweep failures are logged as warnings and retried on the next interval
+- A sweep that is cancelled while the Scheduler keeps running (the leader lease is lost, or a call times out) is logged as interrupted; the service goes on, and only stopping the Scheduler ends it
 - Individual issue label-swap failures are logged and skipped (other issues continue processing)
 - Provider configuration lookup failures are logged and the provider is skipped
 

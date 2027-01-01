@@ -1036,6 +1036,521 @@ public class RepositoryPageServiceTests
         Assert.Contains("db unavailable", error);
     }
 
+    // ── Template saves run one after another ──────────────────────────────
+
+    private const string BindingSaved = "Binding saved. Changes apply from the next poll cycle.";
+    private const string BehaviourSaved = "Behaviour saved. Changes apply from the next poll cycle.";
+
+    /// <summary>
+    /// A second template, in a project of its own, whose connections are global ones. It has the name the Behaviour saves
+    /// give the first template: names are unique per project only, so a queued save is checked in its own project.
+    /// </summary>
+    private static readonly PipelineJobTemplate OtherTemplate = new()
+    {
+        Id = "tmpl-2",
+        Name = "Renamed Repo",
+        IssueProviderId = "ip-2",
+        RepoProviderId = "rp-2",
+        Enabled = true,
+    };
+
+    private static readonly Dictionary<WorkItemTaskType, AgentRoute> DecompositionRoutes = new()
+    {
+        [WorkItemTaskType.Decomposition] = new("p-claude", "claude-opus-5-5", "auto"),
+    };
+
+    [Fact]
+    public async Task BehaviourSave_DuringAPendingBindingSave_IsSentAfterIt_WithBothChanges()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+
+        sent.Should().HaveCount(1);
+        behaviour.IsCompleted.Should().BeFalse();
+        first.SetResult();
+
+        (await binding).Should().Be((true, (string?)null, (string?)BindingSaved));
+        (await behaviour).Should().Be((true, (string?)null, (string?)BehaviourSaved));
+        var both = DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" };
+        sent.Should().Equal((ProjectId, DefaultTemplate with { BrainProviderId = "brain-2" }), (ProjectId, both));
+        svc.Template.Should().Be(both);
+    }
+
+    [Fact]
+    public async Task BindingSave_DuringAPendingBehaviourSave_IsSentAfterIt_WithBothChanges()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+
+        sent.Should().HaveCount(1);
+        binding.IsCompleted.Should().BeFalse();
+        first.SetResult();
+
+        (await behaviour).Success.Should().BeTrue();
+        (await binding).Success.Should().BeTrue();
+        var both = DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" };
+        sent.Should().Equal((ProjectId, DefaultTemplate with { Name = "Renamed Repo" }), (ProjectId, both));
+        svc.Template.Should().Be(both);
+    }
+
+    [Fact]
+    public async Task RoutingSave_DuringAPendingBindingSave_IsSentAfterIt_WithBothChanges()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        var routing = Save(svc, nameof(RepositoryPageService.SaveRoutesAsync));
+
+        sent.Should().HaveCount(1);
+        routing.IsCompleted.Should().BeFalse();
+        first.SetResult();
+
+        (await binding).Success.Should().BeTrue();
+        (await routing).Success.Should().BeTrue();
+        sent.Should().HaveCount(2);
+        sent[1].Body.AgentRoutes.Should().BeEquivalentTo(DecompositionRoutes);
+        sent[1].Body.Should().Be(DefaultTemplate with { BrainProviderId = "brain-2", AgentRoutes = sent[1].Body.AgentRoutes });
+        svc.Template.Should().Be(sent[1].Body);
+    }
+
+    [Fact]
+    public async Task BehaviourSave_DuringAPendingRoutingSave_IsSentAfterIt_AndThePageKeepsTheRows()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+
+        var routing = Save(svc, nameof(RepositoryPageService.SaveRoutesAsync));
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+
+        sent.Should().HaveCount(1);
+        behaviour.IsCompleted.Should().BeFalse();
+        first.SetResult();
+
+        (await routing).Success.Should().BeTrue();
+        (await behaviour).Success.Should().BeTrue();
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(DefaultTemplate with { Name = "Renamed Repo" }, "it sends no rows, so the API keeps them");
+        svc.Template!.Name.Should().Be("Renamed Repo");
+        svc.Template.AgentRoutes.Should().BeEquivalentTo(DecompositionRoutes);
+    }
+
+    [Fact]
+    public async Task BehaviourSave_DuringAPendingProjectBindingSave_IsSentAfterIt_WithBothChanges()
+    {
+        var svc = await LoadedServiceAsync(TestAccess.Scoped((ProjectId, AccessRole.Admin)));
+        var (sent, settingsAnswer) = HoldTheFirstSave();
+        settingsAnswer.SetResult(); // Only the binding route stays pending here.
+        var pending = new TaskCompletionSource();
+        var bindings = RecordBindings(pending.Task);
+
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+
+        bindings.Should().HaveCount(1);
+        sent.Should().BeEmpty();
+        behaviour.IsCompleted.Should().BeFalse();
+        pending.SetResult();
+
+        (await binding).Should().Be((true, (string?)null, (string?)BindingSaved));
+        (await behaviour).Success.Should().BeTrue();
+        var both = DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" };
+        sent.Should().Equal((ProjectId, both));
+        svc.Template.Should().Be(both);
+    }
+
+    [Fact]
+    public async Task ProjectBindingSave_DuringAPendingBehaviourSave_IsSentAfterIt_AndThePageKeepsBothChanges()
+    {
+        var svc = await LoadedServiceAsync(TestAccess.Scoped((ProjectId, AccessRole.Admin)));
+        var (_, first) = HoldTheFirstSave();
+        var bindings = RecordBindings(Task.CompletedTask);
+
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+
+        bindings.Should().BeEmpty();
+        binding.IsCompleted.Should().BeFalse();
+        first.SetResult();
+
+        (await behaviour).Success.Should().BeTrue();
+        (await binding).Success.Should().BeTrue();
+        bindings.Should().Equal(new UiRepositoryBinding("brain-2", false, "ci-1", DefaultTemplate.RequiredLabels, true));
+        svc.Template.Should().Be(DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" });
+    }
+
+    [Theory]
+    [InlineData(nameof(RepositoryPageService.SaveBindingAsync), nameof(RepositoryPageService.SaveBehaviourAsync))]
+    [InlineData(nameof(RepositoryPageService.SaveBehaviourAsync), nameof(RepositoryPageService.SaveBindingAsync))]
+    [InlineData(nameof(RepositoryPageService.SaveRoutesAsync), nameof(RepositoryPageService.SaveBehaviourAsync))]
+    public async Task Save_AfterAFailedPendingSave_IsSentWithoutTheFailedChange(string failing, string following)
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+
+        var failed = Save(svc, failing);
+        var next = Save(svc, following);
+        sent.Should().HaveCount(1);
+        first.SetException(new InvalidOperationException("boom"));
+
+        (await failed).Should().Be((false, "Failed to save: boom", (string?)null));
+        (await next).Success.Should().BeTrue();
+        var expected = WithChangeOf(DefaultTemplate, following);
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(expected);
+        svc.Template.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Save_AfterAFailedPendingProjectBindingSave_IsSentWithoutTheFailedChange()
+    {
+        var svc = await LoadedServiceAsync(TestAccess.Scoped((ProjectId, AccessRole.Admin)));
+        var (sent, settingsAnswer) = HoldTheFirstSave();
+        settingsAnswer.SetResult();
+        var pending = new TaskCompletionSource();
+        RecordBindings(pending.Task);
+
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        sent.Should().BeEmpty();
+        pending.SetException(new InvalidOperationException("boom"));
+
+        (await binding).Should().Be((false, "Failed to save: boom", (string?)null));
+        (await behaviour).Success.Should().BeTrue();
+        sent.Should().Equal((ProjectId, DefaultTemplate with { Name = "Renamed Repo" }));
+    }
+
+    [Fact]
+    public async Task SaveRefusedForAConflict_DoesNotHoldUpTheNextOne()
+    {
+        var svc = await ServiceWithAConflictAsync(ProviderKind.Repository);
+
+        var refused = await svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel { Enabled = true });
+        var next = svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel { Enabled = false });
+
+        refused.Success.Should().BeFalse();
+        next.IsCompleted.Should().BeTrue();
+        (await next).Success.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task QueuedBehaviourSave_IsCheckedAfterThePendingSaveSwitchedTheTemplateOff()
+    {
+        var svc = await ServiceWithAConflictAsync(ProviderKind.Repository);
+        var (sent, first) = HoldTheFirstSave();
+        var form = BindingWithBrain(svc, "brain-2");
+        form.Enabled = false;
+
+        var binding = svc.SaveBindingAsync(form);
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        first.SetResult();
+
+        (await binding).Success.Should().BeTrue();
+        (await behaviour).Should().Be((true, (string?)null, (string?)BehaviourSaved));
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(DefaultTemplate with { BrainProviderId = "brain-2", Enabled = false, Name = "Renamed Repo" });
+    }
+
+    [Fact]
+    public async Task QueuedBindingSave_IsCheckedWithTheNameThePendingSaveGave()
+    {
+        // Stored before the rules were enforced: two enabled templates of the project share a name.
+        var twin = OtherTemplate with { Name = DefaultTemplate.Name };
+        _configClient.Setup(c => c.GetPipelinesPageAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiPipelinesPage(
+                Projects: [DefaultProject with { TemplateIds = [TemplateId, twin.Id] }],
+                Templates: [DefaultTemplate, twin],
+                IssueProviders: [],
+                RepoProviders: [],
+                PipelineProviders: [],
+                QualityGateConfigs: [],
+                ReviewerConfigs: [],
+                AgentProfiles: [],
+                Routes: new Dictionary<string, IReadOnlyList<UiResolvedRoute>>(),
+                MaxRetries: 3));
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+        var (sent, first) = HoldTheFirstSave();
+
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        first.SetResult();
+
+        (await behaviour).Success.Should().BeTrue();
+        (await binding).Should().Be((true, (string?)null, (string?)BindingSaved));
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" });
+    }
+
+    [Fact]
+    public async Task QueuedBehaviourSave_SendsTheFormAsItWasAtTheClick()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        var form = BehaviourWithName(svc, "Renamed Repo");
+
+        var behaviour = svc.SaveBehaviourAsync(form);
+        form.Name = "Typed after the click";
+        form.ImplementationEnabled = false;
+        first.SetResult();
+        await binding;
+        await behaviour;
+
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" });
+    }
+
+    [Fact]
+    public async Task QueuedBindingSave_SendsTheFormAsItWasAtTheClick()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        var form = BindingWithBrain(svc, "brain-2");
+
+        var binding = svc.SaveBindingAsync(form);
+        form.BrainProviderId = "brain-3";
+        form.Enabled = false;
+        first.SetResult();
+        await behaviour;
+        await binding;
+
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" });
+    }
+
+    [Fact]
+    public async Task QueuedProjectBindingSave_SendsTheFormAsItWasAtTheClick()
+    {
+        var svc = await LoadedServiceAsync(TestAccess.Scoped((ProjectId, AccessRole.Admin)));
+        var (_, first) = HoldTheFirstSave();
+        var bindings = RecordBindings(Task.CompletedTask);
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        var form = BindingWithBrain(svc, "brain-2");
+
+        var binding = svc.SaveBindingAsync(form);
+        form.BrainProviderId = "brain-3";
+        first.SetResult();
+        await behaviour;
+        await binding;
+
+        bindings.Should().Equal(new UiRepositoryBinding("brain-2", false, "ci-1", DefaultTemplate.RequiredLabels, true));
+    }
+
+    [Fact]
+    public async Task QueuedRoutingSave_SendsTheRowsAsTheyWereAtTheClick()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        var rows = DecompositionRows();
+
+        var routing = svc.SaveRoutesAsync(rows);
+        // The page asks before it saves a model that is not on the tool's list; a row edited now was not asked about.
+        rows[2].Model = "typed-after-the-click";
+        rows[0].UseRoute = true;
+        first.SetResult();
+        await binding;
+        await routing;
+
+        sent.Should().HaveCount(2);
+        sent[1].Body.AgentRoutes.Should().BeEquivalentTo(DecompositionRoutes);
+    }
+
+    [Fact]
+    public async Task QueuedProjectBindingSave_AfterThePageOpenedAnotherTemplate_KeepsTheSwitchDecisionOfTheClick()
+    {
+        // The project admin may switch the first template on and off (its connections are the project's), not the other.
+        SetupTwoTemplates();
+        var svc = CreateService(TestAccess.Scoped((ProjectId, AccessRole.Admin)));
+        await svc.InitializeAsync(TemplateId);
+        var (_, first) = HoldTheFirstSave();
+        var bindings = RecordBindings(Task.CompletedTask);
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        var form = BindingWithBrain(svc, "brain-2");
+        form.Enabled = false;
+
+        var binding = svc.SaveBindingAsync(form);
+        form.Enabled = true;
+        await svc.InitializeAsync(OtherTemplate.Id);
+        first.SetResult();
+        await behaviour;
+        await binding;
+
+        bindings.Should().Equal(new UiRepositoryBinding("brain-2", false, "ci-1", DefaultTemplate.RequiredLabels, false));
+        svc.Template.Should().Be(OtherTemplate);
+    }
+
+    [Theory]
+    [InlineData(nameof(RepositoryPageService.SaveBindingAsync), nameof(RepositoryPageService.SaveBehaviourAsync), false)]
+    [InlineData(nameof(RepositoryPageService.SaveBindingAsync), nameof(RepositoryPageService.SaveBehaviourAsync), true)]
+    [InlineData(nameof(RepositoryPageService.SaveBehaviourAsync), nameof(RepositoryPageService.SaveBindingAsync), false)]
+    [InlineData(nameof(RepositoryPageService.SaveBindingAsync), nameof(RepositoryPageService.SaveRoutesAsync), false)]
+    public async Task QueuedSave_AfterThePageOpenedAnotherTemplate_IsStillSentForItsOwn(
+        string pending, string queued, bool pendingFails)
+    {
+        SetupTwoTemplates();
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+        var (sent, first) = HoldTheFirstSave();
+
+        var pendingSave = Save(svc, pending);
+        var queuedSave = Save(svc, queued);
+        await svc.InitializeAsync(OtherTemplate.Id);
+        if (pendingFails) first.SetException(new InvalidOperationException("boom"));
+        else first.SetResult();
+
+        (await pendingSave).Success.Should().Be(!pendingFails);
+        (await queuedSave).Success.Should().BeTrue();
+        var expected = WithChangeOf(pendingFails ? DefaultTemplate : WithChangeOf(DefaultTemplate, pending), queued);
+        sent.Should().HaveCount(2);
+        sent[1].Project.Should().Be(ProjectId);
+        (sent[1].Body with { AgentRoutes = null }).Should().Be(expected);
+        if (queued == nameof(RepositoryPageService.SaveRoutesAsync))
+            sent[1].Body.AgentRoutes.Should().BeEquivalentTo(DecompositionRoutes);
+        else
+            sent[1].Body.AgentRoutes.Should().BeNull();
+        svc.Template.Should().Be(OtherTemplate);
+        svc.Project!.Id.Should().Be("proj-2");
+    }
+
+    [Fact]
+    public async Task Save_AfterTheTemplateWasLoadedAgain_KeepsTheChangeOfThePendingSave()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+
+        var binding = Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+        // The page is left and opened again before the save is stored: the load still answers with the old brain.
+        await svc.InitializeAsync(TemplateId);
+        var behaviour = Save(svc, nameof(RepositoryPageService.SaveBehaviourAsync));
+        first.SetResult();
+        await binding;
+        await behaviour;
+
+        var both = DefaultTemplate with { BrainProviderId = "brain-2", Name = "Renamed Repo" };
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(both);
+        svc.Template.Should().Be(both);
+    }
+
+    [Fact]
+    public async Task Save_AfterAReload_StartsFromTheReloadedTemplate()
+    {
+        var svc = await LoadedServiceAsync();
+        var (sent, first) = HoldTheFirstSave();
+        first.SetResult();
+        SetupPage(DefaultTemplate with { SteeringContent = "changed elsewhere" });
+        await svc.InitializeAsync(TemplateId);
+
+        await Save(svc, nameof(RepositoryPageService.SaveBindingAsync));
+
+        sent.Should().Equal((ProjectId, DefaultTemplate with { BrainProviderId = "brain-2", SteeringContent = "changed elsewhere" }));
+    }
+
+    private async Task<RepositoryPageService> LoadedServiceAsync(AccessGrant? grant = null)
+    {
+        SetupPage();
+        var svc = CreateService(grant);
+        await svc.InitializeAsync(TemplateId);
+        return svc;
+    }
+
+    /// <summary>One page response with a template in each of two projects.</summary>
+    private void SetupTwoTemplates()
+    {
+        static ProviderConfig Connection(string id, ProviderKind kind, string? owner) =>
+            new() { Id = id, Kind = kind, ProviderType = ProviderTypes.GitHub, DisplayName = id, OwnerProjectId = owner };
+
+        _configClient.Setup(c => c.GetPipelinesPageAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiPipelinesPage(
+                Projects: [DefaultProject, new PipelineProject { Id = "proj-2", Name = "Other Project", TemplateIds = [OtherTemplate.Id], Enabled = true }],
+                Templates: [DefaultTemplate, OtherTemplate],
+                IssueProviders: [Connection("ip-1", ProviderKind.Issue, ProjectId), Connection("ip-2", ProviderKind.Issue, null)],
+                RepoProviders: [Connection("rp-1", ProviderKind.Repository, ProjectId), Connection("rp-2", ProviderKind.Repository, null)],
+                PipelineProviders: [],
+                QualityGateConfigs: [],
+                ReviewerConfigs: [],
+                AgentProfiles: [],
+                Routes: new Dictionary<string, IReadOnlyList<UiResolvedRoute>>(),
+                MaxRetries: 3));
+    }
+
+    /// <summary>Records every template save. The first one stays pending until the returned source is completed.</summary>
+    private (List<(string Project, PipelineJobTemplate Body)> Sent, TaskCompletionSource First) HoldTheFirstSave()
+    {
+        var sent = new List<(string, PipelineJobTemplate)>();
+        var first = new TaskCompletionSource();
+        _settings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Returns<ProjectId, PipelineJobTemplate, CancellationToken>((project, body, _) =>
+            {
+                sent.Add((project.Value, body));
+                return sent.Count == 1 ? first.Task : Task.CompletedTask;
+            });
+        return (sent, first);
+    }
+
+    /// <summary>Records every save through the project admin's binding route of the first template.</summary>
+    private List<UiRepositoryBinding> RecordBindings(Task answer)
+    {
+        var sent = new List<UiRepositoryBinding>();
+        _connections.Setup(c => c.SaveBindingAsync(ProjectId, TemplateId, It.IsAny<UiRepositoryBinding>(), It.IsAny<CancellationToken>()))
+            .Returns<string, string, UiRepositoryBinding, CancellationToken>((_, _, binding, _) =>
+            {
+                sent.Add(binding);
+                return answer;
+            });
+        return sent;
+    }
+
+    private static RepositoryPageService.BindingFormModel BindingWithBrain(RepositoryPageService svc, string brain)
+    {
+        var form = RepositoryPageService.BindingFormModel.FromTemplate(svc.Template!);
+        form.BrainProviderId = brain;
+        return form;
+    }
+
+    private static RepositoryPageService.BehaviourFormModel BehaviourWithName(RepositoryPageService svc, string name)
+    {
+        var form = RepositoryPageService.BehaviourFormModel.FromTemplate(svc.Template!);
+        form.Name = name;
+        return form;
+    }
+
+    private static List<CodingAgent.Web.Components.Shared.RouteRow> DecompositionRows()
+    {
+        var rows = CodingAgent.Web.Components.Shared.RouteRow.ForRepository(null);
+        rows[2].UseRoute = true;
+        rows[2].ProfileId = "p-claude";
+        rows[2].Model = "claude-opus-5-5";
+        return rows;
+    }
+
+    /// <summary>One card's Save with its usual change: a new brain, a new name or a route.</summary>
+    private static Task<(bool Success, string? Error, string? SuccessMessage)> Save(RepositoryPageService svc, string method) => method switch
+    {
+        nameof(RepositoryPageService.SaveBindingAsync) => svc.SaveBindingAsync(BindingWithBrain(svc, "brain-2")),
+        nameof(RepositoryPageService.SaveBehaviourAsync) => svc.SaveBehaviourAsync(BehaviourWithName(svc, "Renamed Repo")),
+        nameof(RepositoryPageService.SaveRoutesAsync) => svc.SaveRoutesAsync(DecompositionRows()),
+        _ => throw new ArgumentOutOfRangeException(nameof(method), method, "Unknown save method."),
+    };
+
+    /// <summary>The template with the change <see cref="Save"/> makes, apart from routes.</summary>
+    private static PipelineJobTemplate WithChangeOf(PipelineJobTemplate template, string method) => method switch
+    {
+        nameof(RepositoryPageService.SaveBindingAsync) => template with { BrainProviderId = "brain-2" },
+        nameof(RepositoryPageService.SaveBehaviourAsync) => template with { Name = "Renamed Repo" },
+        nameof(RepositoryPageService.SaveRoutesAsync) => template,
+        _ => throw new ArgumentOutOfRangeException(nameof(method), method, "Unknown save method."),
+    };
+
     // ── BehaviourFormModel.FromTemplate ───────────────────────────────────
 
     [Fact]

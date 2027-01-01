@@ -172,6 +172,137 @@ public class AgentCodingPageServiceTests
         Assert.Equal("Failed to save: disk full", error);
     }
 
+    // ── Template saves run one after another ──
+
+    /// <summary>Records every saved body. The first save stays pending until the returned source is completed.</summary>
+    private (List<(ProjectId Project, PipelineJobTemplate Body)> Sent, TaskCompletionSource First) HoldTheFirstSave()
+    {
+        var sent = new List<(ProjectId, PipelineJobTemplate)>();
+        var first = new TaskCompletionSource();
+        _mockSettings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Returns<ProjectId, PipelineJobTemplate, CancellationToken>((project, body, _) =>
+            {
+                sent.Add((project, body));
+                return sent.Count == 1 ? first.Task : Task.CompletedTask;
+            });
+        return (sent, first);
+    }
+
+    [Fact]
+    public async Task Toggle_WhileASaveIsPending_IsSentAfterIt_WithBothChanges()
+    {
+        var template = MakeTemplate() with { ImplementationEnabled = true, ReviewEnabled = true };
+        _service.Templates.Add(template);
+        var (sent, first) = HoldTheFirstSave();
+
+        var implementation = _service.ToggleImplementationEnabledAsync(template, false);
+        // The page still shows the template as it was before the first save, and passes that one.
+        var review = _service.ToggleReviewEnabledAsync(template, false);
+
+        sent.Should().HaveCount(1);
+        review.IsCompleted.Should().BeFalse();
+
+        first.SetResult();
+
+        (await implementation).Should().Be((true, (string?)null));
+        (await review).Should().Be((true, (string?)null));
+        var both = template with { ImplementationEnabled = false, ReviewEnabled = false };
+        sent.Should().Equal(
+            (WellKnownIds.DefaultProjectId, template with { ImplementationEnabled = false }),
+            (WellKnownIds.DefaultProjectId, both));
+        _service.Templates.Should().Equal(both);
+    }
+
+    [Fact]
+    public async Task Toggle_WhenThePendingSaveFails_IsStillSent_WithoutTheFailedChange()
+    {
+        var template = MakeTemplate() with { ImplementationEnabled = true, ReviewEnabled = true };
+        _service.Templates.Add(template);
+        var (sent, first) = HoldTheFirstSave();
+
+        var implementation = _service.ToggleImplementationEnabledAsync(template, false);
+        var review = _service.ToggleReviewEnabledAsync(template, false);
+        sent.Should().HaveCount(1);
+
+        first.SetException(new InvalidOperationException("boom"));
+
+        (await implementation).Should().Be((false, "Failed to save: boom"));
+        (await review).Should().Be((true, (string?)null));
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(template with { ReviewEnabled = false });
+        _service.Templates.Should().Equal(template with { ReviewEnabled = false });
+    }
+
+    [Fact]
+    public async Task Toggle_WaitingForASave_IsStillSent_WhenTheIssueDrawerCloses()
+    {
+        var template = MakeTemplate() with { ImplementationEnabled = true, ReviewEnabled = true };
+        _service.Templates.Add(template);
+        var (sent, first) = HoldTheFirstSave();
+
+        var implementation = _service.ToggleImplementationEnabledAsync(template, false);
+        var review = _service.ToggleReviewEnabledAsync(template, false);
+        // Closing the drawer cancels its token. A toggle is not drawer work and must not be dropped with it.
+        _issueDrawerState.Close();
+        // A cancelled wait needs a moment to leave the queue. Releasing the first save at once could let it through.
+        await Task.WhenAny(review, Task.Delay(200));
+        review.IsCompleted.Should().BeFalse();
+        first.SetResult();
+
+        (await implementation).Should().Be((true, (string?)null));
+        (await review).Should().Be((true, (string?)null));
+        sent.Should().HaveCount(2);
+        sent[1].Body.Should().Be(template with { ImplementationEnabled = false, ReviewEnabled = false });
+    }
+
+    [Fact]
+    public async Task Toggle_OfATemplateRemovedWhileASaveIsPending_SendsNothingMore()
+    {
+        var template = MakeTemplate();
+        _service.Templates.Add(template);
+        var (sent, first) = HoldTheFirstSave();
+
+        var implementation = _service.ToggleImplementationEnabledAsync(template, false);
+        var review = _service.ToggleReviewEnabledAsync(template, false);
+        _service.Templates.Clear();
+        first.SetResult();
+
+        (await implementation).Should().Be((true, (string?)null), "the save succeeded, although the list lost the template");
+        (await review).Should().Be((true, (string?)null));
+        sent.Should().HaveCount(1);
+        _service.Templates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Toggle_WhenTheListIsReorderedWhileTheSaveIsPending_UpdatesTheToggledTemplate()
+    {
+        var template = MakeTemplate();
+        var other = MakeTemplate("t-2", "Other");
+        _service.Templates.AddRange([template, other]);
+        var (_, first) = HoldTheFirstSave();
+
+        var toggle = _service.ToggleReviewEnabledAsync(template, false);
+        _service.Templates.Reverse();
+        first.SetResult();
+        await toggle;
+
+        _service.Templates.Should().Equal(other, template with { ReviewEnabled = false });
+    }
+
+    [Fact]
+    public async Task Toggle_OfAnUnknownTemplate_DoesNotHoldUpTheNextSave()
+    {
+        var template = MakeTemplate();
+        _service.Templates.Add(template);
+
+        (await _service.ToggleReviewEnabledAsync(MakeTemplate("gone"), false)).Should().Be((true, (string?)null));
+        var next = _service.ToggleReviewEnabledAsync(template, false);
+
+        next.IsCompleted.Should().BeTrue();
+        (await next).Should().Be((true, (string?)null));
+        _service.Templates.Should().Equal(template with { ReviewEnabled = false });
+    }
+
     // ── Loop Controls ──
     // Spec 051 D11: each command only records the request through /api/ui/loop.
 

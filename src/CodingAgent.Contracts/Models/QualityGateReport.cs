@@ -3,7 +3,7 @@ using MessagePack;
 namespace CodingAgent.Pipeline.Models;
 
 [MessagePackObject]
-public sealed class QualityGateReport
+public sealed record QualityGateReport
 {
     [Key(0)]
     public required GateResult Compilation { get; init; }
@@ -13,7 +13,7 @@ public sealed class QualityGateReport
     [Key(2)]
     public GateResult? ExternalCi { get; init; }
 
-    /// <summary>Per-QGC detailed results (populated in multi-QGC mode).</summary>
+    /// <summary>One result per configured quality gate, also for a single gate. Empty when no gate ran.</summary>
     [Key(3)]
     public IReadOnlyList<QgcExecutionResult> QgcResults { get; init; } = [];
 

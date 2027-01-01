@@ -285,6 +285,23 @@ public sealed class ProjectPipelinesTabTests : BunitContext
             It.Is<PipelineProject>(p => p.Description == "Typed" && p.TemplateIds.SequenceEqual(new[] { "t1" })), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task AChangeOnTheTab_KeepsAnOpenServerForm()
+    {
+        var cut = ShowPage(Project);
+        void Open(string tab) => cut.FindAll(".tab-btn").First(b => b.TextContent == tab).Click();
+        Open("MCP Servers");
+        cut.Find(".btn-add").Click();
+        cut.Find("input[placeholder='e.g. context7']").Change("typed");
+        Open("Pipelines");
+
+        await cut.FindAll(".template-move-select")[0].ChangeAsync(new() { Value = Payments });
+        Open("MCP Servers");
+
+        _statuses.Should().Equal([("Moved \"Api\" to Payments.", false)], "the page was read again");
+        cut.Find("input[placeholder='e.g. context7']").GetAttribute("value").Should().Be("typed");
+    }
+
     // ── A row and its form ──────────────────────────────────────────────
 
     [Fact]
