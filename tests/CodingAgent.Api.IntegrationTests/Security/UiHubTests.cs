@@ -250,7 +250,6 @@ public sealed class UiHubTests(ApiKestrelFactory api) : IClassFixture<ApiKestrel
         connection.On<string, IReadOnlyList<string>>(HubMethodNames.OnOutputLines, (_, v) => received[HubMethodNames.OnOutputLines] = v);
         connection.On<string, PipelineStep, DateTimeOffset>(HubMethodNames.OnStepTransition, (_, s, t) => received[HubMethodNames.OnStepTransition] = (s, t));
         connection.On<string, JobCompletionPayload>(HubMethodNames.OnRunCompleted, (_, v) => received[HubMethodNames.OnRunCompleted] = v);
-        connection.On<string, ChatRole, string>(HubMethodNames.OnChatEntry, (_, r, c) => received[HubMethodNames.OnChatEntry] = (r, c));
         connection.On<string, QualityGateReport>(HubMethodNames.OnQualityGateResult, (_, v) => received[HubMethodNames.OnQualityGateResult] = v);
         connection.On<string, RunStateSnapshot>(HubMethodNames.OnRunStateSnapshot, (_, v) => received[HubMethodNames.OnRunStateSnapshot] = v);
         await connection.InvokeAsync(HubMethodNames.SubscribeToRun, run);
@@ -281,21 +280,18 @@ public sealed class UiHubTests(ApiKestrelFactory api) : IClassFixture<ApiKestrel
             QualityGateHistory = [report],
             RunType = PipelineRunType.Implementation,
             StartedAtOffset = at,
-            ChatHistory = [new ChatEntry { Role = ChatRole.Agent, Content = "working", Timestamp = at }],
         };
         var group = UiClients.Group(UiHubGroups.Run(run));
         await group.SendAsync(HubMethodNames.OnOutputLines, run, OutputLines);
         await group.SendAsync(HubMethodNames.OnStepTransition, run, PipelineStep.RunningQualityGates, at);
         await group.SendAsync(HubMethodNames.OnRunCompleted, run, completion);
-        await group.SendAsync(HubMethodNames.OnChatEntry, run, ChatRole.User, "hi");
         await group.SendAsync(HubMethodNames.OnQualityGateResult, run, report);
         await group.SendAsync(HubMethodNames.OnRunStateSnapshot, run, snapshot);
 
-        await WaitUntilAsync(() => received.Count == 6);
+        await WaitUntilAsync(() => received.Count == 5);
         received[HubMethodNames.OnOutputLines].Should().BeEquivalentTo(OutputLines);
         received[HubMethodNames.OnStepTransition].Should().Be((PipelineStep.RunningQualityGates, at));
         received[HubMethodNames.OnRunCompleted].Should().BeEquivalentTo(completion);
-        received[HubMethodNames.OnChatEntry].Should().Be((ChatRole.User, "hi"));
         received[HubMethodNames.OnQualityGateResult].Should().BeEquivalentTo(report);
         received[HubMethodNames.OnRunStateSnapshot].Should().BeEquivalentTo(snapshot);
     }
