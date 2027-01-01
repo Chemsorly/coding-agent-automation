@@ -1,11 +1,14 @@
 using AwesomeAssertions;
 using Bunit;
+using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.Ui;
 using CodingAgent.Web.UnitTests.Auth;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 using Moq;
 using static CodingAgent.Web.UnitTests.Components.TriageTestData;
@@ -42,6 +45,7 @@ public class AttentionPageComponentTests : BunitContext
         Services.AddSingleton(_mockBrowse.Object);
         Services.AddSingleton<BlockedIssuesService>();
         Services.AddSingleton(_state);
+        Services.AddPipelineNames();
     }
 
     // ── Runs, triages, MCP problems and the badge ────────────────────────────
@@ -187,6 +191,48 @@ public class AttentionPageComponentTests : BunitContext
 
         BlockedRows(cut).Should().Equal("attention-blocked-row-77");
         cut.Find("[data-testid='attention-blocked-count']").TextContent.Should().Be("1");
+    }
+
+    [Fact]
+    public void RunRow_NamesThePipeline()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = "run-7",
+            IssueIdentifier = "7",
+            IssueTitle = "Issue 7",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = PipelineStep.Failed,
+            IssueProviderConfigId = "ip",
+        };
+        SetupHistory("", Task.FromResult(HistoryOf(run)));
+        Services.AddPipelineNames(new UiPipelineName("t1", "alpha-api", true, "Alpha", "ip", "rp"));
+
+        var cut = Render<Attention>();
+
+        var row = cut.Find("[data-testid='attention-row-7']");
+        var subline = row.QuerySelector("div")!.QuerySelectorAll("div").Last();
+        var expectedSubline = Attention.FailedRunSubline(
+            run, CodingAgent.Pipeline.Services.RunDiagnoser.Diagnose(run, [run]));
+        subline.TextContent.Should().Be($"alpha-api · {expectedSubline}");
+    }
+
+    [Fact]
+    public async Task Attention_LoadsPipelineNamesWithThePageCancellationToken()
+    {
+        CancellationToken? received = null;
+        var config = new Mock<IUiConfigClient>();
+        config.Setup(c => c.GetPipelineNamesAsync(It.IsAny<CancellationToken>()))
+            .Callback<CancellationToken>(ct => received = ct)
+            .ReturnsAsync(Array.Empty<UiPipelineName>());
+        Services.AddSingleton(new PipelineNames(config.Object, NullLogger<PipelineNames>.Instance));
+
+        var cut = Render<Attention>();
+
+        received.Should().NotBeNull();
+        received!.Value.IsCancellationRequested.Should().BeFalse();
+        await DisposeComponentsAsync();
+        received.Value.IsCancellationRequested.Should().BeTrue();
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

@@ -177,4 +177,48 @@ public class PipelineNamesTests
         record.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
         record.Message.Should().Contain("pipeline names");
     }
+
+    [Fact]
+    public async Task PrefixFor_GivesThePipelineElseTheProjectElseEmpty()
+    {
+        var pipeline = Name("t1", "alpha-api", project: "Alpha", issue: "tracker-1", repo: "repo-1");
+        var (names, _, _) = await CreateAsync(pipeline);
+        var withPipeline = new PipelineRunSummary
+        {
+            RunId = "run-pipeline",
+            IssueIdentifier = "1",
+            IssueTitle = "Test",
+            FinalStep = PipelineStep.Completed,
+            IssueProviderConfigId = "tracker-1",
+            ProjectName = "RunProject",
+        };
+        var withProject = new PipelineRunSummary
+        {
+            RunId = "run-project",
+            IssueIdentifier = "2",
+            IssueTitle = "Test",
+            FinalStep = PipelineStep.Completed,
+            ProjectName = "RunProject",
+        };
+        var withNeither = new PipelineRunSummary
+        {
+            RunId = "run-none",
+            IssueIdentifier = "3",
+            IssueTitle = "Test",
+            FinalStep = PipelineStep.Completed,
+        };
+        var withEmptyProject = new PipelineRunSummary
+        {
+            RunId = "run-empty-project",
+            IssueIdentifier = "4",
+            IssueTitle = "Test",
+            FinalStep = PipelineStep.Completed,
+            ProjectName = "",
+        };
+
+        names.PrefixFor(withPipeline).Should().Be("alpha-api · ");
+        names.PrefixFor(withProject).Should().Be("RunProject · ");
+        names.PrefixFor(withNeither).Should().Be("");
+        names.PrefixFor(withEmptyProject).Should().Be("");
+    }
 }
