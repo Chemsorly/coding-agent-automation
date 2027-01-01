@@ -80,16 +80,11 @@ public static class ApiInfrastructureServiceExtensions
             sp.GetRequiredService<IDbContextFactory<PipelineDbContext>>(),
             sp.GetRequiredService<WorkItemTransitionService>()));
 
-        // ── PostgresConfigurationStore with cache DISABLED (Req 5.6b) ──────
-        // Cache is disabled via a negative TTL sentinel so two API replicas don't serve stale config.
-        // With caching disabled, LoadPipelineConfigAsync always reads from the database, and
-        // SavePipelineConfigAsync / UpdatePipelineConfigAsync do not populate the in-memory cache.
+        // ── IConfigurationStore ─────────────────────────────────────────────
         services.AddSingleton<IConnectionStore, ConnectionStore>();
         services.AddSingleton<OpenWorkReader>();
         services.AddSingleton<IConfigurationStore>(sp =>
-            new PostgresConfigurationStore(
-                sp.GetRequiredService<IDbContextFactory<PipelineDbContext>>(),
-                cacheTtl: TimeSpan.FromTicks(-1)));
+            new PostgresConfigurationStore(sp.GetRequiredService<IDbContextFactory<PipelineDbContext>>()));
         services.RegisterConfigStoreSubInterfaces();
 
         // ── IPipelineRunHistoryService ──────────────────────────────────────
