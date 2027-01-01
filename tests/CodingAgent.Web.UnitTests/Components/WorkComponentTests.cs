@@ -1586,4 +1586,254 @@ public class WorkComponentTests : BunitContext
         tables[1].QuerySelector(titleSpan)!.TextContent.Should().Be(queuedTitle[..60] + "…");
         tables[2].QuerySelector(titleSpan)!.TextContent.Should().Be(backlogTitle[..60] + "…");
     }
+
+    // ── Issue #5229: one title component for both tables of the Work page ─────
+
+    private static AngleSharp.Dom.IElement FirstCell(IRenderedComponent<Work> cut, bool queue, int row = 0)
+    {
+        var table = queue
+            ? cut.Find("table.work-queue-table tbody")
+            : cut.Find("table.work-table:not(.work-queue-table) tbody");
+        return table.QuerySelectorAll("tr")[row].QuerySelector("td:first-child")!;
+    }
+
+    [Fact]
+    public void InFlightTable_ConsolidationItem_ShowsItsTitle_NotItsInternalKey()
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), "RefactoringDetection:t1") with
+            {
+                TaskType = WorkItemTaskType.Consolidation,
+                ConsolidationType = ConsolidationRunType.RefactoringDetection,
+                ConsolidationTemplateId = "t1",
+                ConsolidationTemplateName = "My repository"
+            }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().Be("Refactoring scan · My repository");
+    }
+
+    [Fact]
+    public void WorkTables_TriageStartedByHand_ShowsItsTitle_NotItsInternalKey()
+    {
+        var identifier = TriageConstants.IssueIdentifierFor(Guid.NewGuid());
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), identifier, "Login fails") with { TaskType = WorkItemTaskType.Triage }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueIdentifier = identifier, IssueTitle = "Login fails", TaskType = WorkItemTaskType.Triage }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().Be("Login fails");
+        FirstCell(cut, queue: true).TextContent.Trim().Should().Be("Login fails");
+        cut.Markup.Should().NotContain("triage:");
+    }
+
+    [Theory]
+    [InlineData(WorkItemTaskType.Review)]
+    [InlineData(WorkItemTaskType.Rework)]
+    public void WorkTables_PullRequestWork_IsNamedPr(WorkItemTaskType taskType)
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid()) with { TaskType = taskType }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { TaskType = taskType }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().StartWith("PR #42");
+        FirstCell(cut, queue: true).TextContent.Trim().Should().StartWith("PR #42");
+    }
+
+    [Theory]
+    [InlineData("https://github.com/acme/repo/issues/42")]
+    [InlineData("http://tracker.example/issues/42")]
+    public void WorkQueueTable_WithIssueUrl_LinksTheIssue(string url)
+    {
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueUrl = url }]);
+
+        var cut = Render<Work>();
+
+        var anchor = FirstCell(cut, queue: true).QuerySelector("a");
+        anchor.Should().NotBeNull();
+        anchor!.GetAttribute("href").Should().Be(url);
+        anchor.GetAttribute("target").Should().Be("_blank");
+        anchor.GetAttribute("rel").Should().Be("noopener");
+        anchor.TextContent.Trim().Should().Be("#42 ↗");
+    }
+
+    [Fact]
+    public void WorkTables_UrlThatIsNoWebAddress_IsNotALink()
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), issueUrl: "javascript:alert(1)")]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueUrl = "javascript:alert(1)" }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().Be("#42");
+        FirstCell(cut, queue: true).TextContent.Trim().Should().Be("#42");
+        cut.FindAll("table.work-table a").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void WorkTables_WithoutIssueTitle_HaveNoMutedTitleSpan(string? title)
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), issueTitle: title)]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueTitle = title }]);
+
+        var cut = Render<Work>();
+
+        foreach (var queue in new[] { false, true })
+        {
+            var cell = FirstCell(cut, queue);
+            cell.TextContent.Trim().Should().Be("#42");
+            cell.QuerySelector("span[style='color: var(--text-muted);']").Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public void WorkTables_ConsolidationWithoutTemplateName_ShowsTemplateId()
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), "RefactoringDetection:t1") with
+            {
+                TaskType = WorkItemTaskType.Consolidation,
+                ConsolidationType = ConsolidationRunType.RefactoringDetection,
+                ConsolidationTemplateId = "t1"
+            }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with
+            {
+                TaskType = WorkItemTaskType.Consolidation,
+                IssueIdentifier = "RefactoringDetection:t1",
+                ConsolidationType = ConsolidationRunType.RefactoringDetection,
+                ConsolidationTemplateId = "t1"
+            }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().Be("Refactoring scan · t1");
+        FirstCell(cut, queue: true).TextContent.Trim().Should().Be("Refactoring scan · t1");
+    }
+
+    [Fact]
+    public void WorkTables_TriageWithoutTitle_ShowsTriage()
+    {
+        var identifier = TriageConstants.IssueIdentifierFor(Guid.NewGuid());
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), identifier) with { TaskType = WorkItemTaskType.Triage, IssueTitle = null }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueIdentifier = identifier, TaskType = WorkItemTaskType.Triage, IssueTitle = null }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().Be("Triage");
+        FirstCell(cut, queue: true).TextContent.Trim().Should().Be("Triage");
+    }
+
+    [Fact]
+    public void WorkTables_TriageTitle_IsCutAt60Characters()
+    {
+        const string sixty = "012345678901234567890123456789012345678901234567890123456789";
+        const string sixtyOne = sixty + "X";
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), TriageConstants.IssueIdentifierFor(Guid.NewGuid()), sixty) with { TaskType = WorkItemTaskType.Triage }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with
+            {
+                IssueIdentifier = TriageConstants.IssueIdentifierFor(Guid.NewGuid()),
+                IssueTitle = sixtyOne,
+                TaskType = WorkItemTaskType.Triage
+            }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().Be(sixty);
+        FirstCell(cut, queue: true).TextContent.Trim().Should().Be(sixty + "…");
+    }
+
+    [Fact]
+    public void WorkTables_TrackerTriage_KeepsItsNumber()
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), "42") with { TaskType = WorkItemTaskType.Triage }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Triage }]);
+
+        var cut = Render<Work>();
+
+        FirstCell(cut, queue: false).TextContent.Trim().Should().StartWith("#42");
+        FirstCell(cut, queue: true).TextContent.Trim().Should().StartWith("#42");
+    }
+
+    [Fact]
+    public void InFlightTable_TitleLink_StopsPropagation()
+    {
+        var id = Guid.NewGuid();
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(id, "42", issueUrl: "https://github.com/acme/repo/issues/42")]);
+
+        var cut = Render<Work>();
+        var nav = Services.GetRequiredService<NavigationManager>();
+        var initialUri = nav.Uri;
+
+        try
+        {
+            FirstCell(cut, queue: false).QuerySelector("a")!.Click();
+        }
+        catch (MissingEventHandlerException)
+        {
+            // The link has no Blazor click handler of its own; bUnit raises this instead of
+            // bubbling to the row handler when propagation is stopped on the link.
+            nav.Uri.Should().Be(initialUri, "clicking the title link must not trigger the row navigation");
+        }
+
+        nav.Uri.Should().Be(initialUri, "clicking the title link must not trigger the row navigation");
+
+        cut.Find("table.work-table:not(.work-queue-table) tbody tr").Click();
+        nav.Uri.Should().EndWith($"runs/{id}");
+    }
+
+    [Fact]
+    public void InFlightCancel_ShowsNewConfirmQuestion()
+    {
+        var id = Guid.NewGuid();
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(id, "2937", "Live run")]);
+
+        var cut = Render<Work>();
+
+        cut.Find($"[data-testid='cancel-btn-{id}']").Click();
+
+        cut.Find(".monitoring-table:not(.work-queue-table) tbody tr").TextContent.Should().Contain("Cancel this run?");
+        cut.Markup.Should().NotContain("Cancel run #");
+    }
 }
