@@ -316,6 +316,9 @@ List work items that are `Dispatched` or `Running` and were dispatched more than
 | `projectId` | GUID? | Owning project; null for work without a project |
 | `issueProviderConfigId` | string? | Tracker of the item; for a review, the repository. A consolidation or an operator triage has a fixed value |
 | `taskType` | string? | `Implementation`, `Review`, `Rework`, `Decomposition`, `Consolidation` or `Triage` |
+| `consolidationType` | string? | Consolidation run type; null for other work |
+| `consolidationTemplateId` | string? | Consolidation template id; null for other work or global runs |
+| `consolidationTemplateName` | string? | Consolidation template display name; null for other work or when unnamed |
 
 ---
 
@@ -810,6 +813,7 @@ Secrets never leave the API here, not even for an admin:
 - Saving `****` keeps the stored URL of the destination with the same id; a `****` for a new destination is refused with `Destination '<name>': the URL must be entered again.` A save without notifications keeps the stored ones.
 - A `****` with no stored value behind it is refused with `400` and the key named. This happens, for example, after renaming an MCP server, for a new provider or for a repository secret key the template does not have. Enter the value again.
 - A stored provider credential is only used with its stored URL (`apiUrl`, `baseUrl`). A provider whose URL changed while a credential is still `****` is refused with `400`. Enter the credential again.
+- The same holds for the MCP servers of a project: when the URL of an `http` or `sse` server, or the command or arguments of another server, changed while an env value or header is still `****`, the save is refused with `400`. An agent profile keeps the stored values.
 - The only exception is `GET /api/ui/settings/export`: the backup file contains live credentials, so treat it as a secret.
 
 The provider operations of the Settings page run in the API:

@@ -1,0 +1,44 @@
+@using CodingAgent.Pipeline.Models
+
+@* What a work item is about, for the tables of the Work page. The identifiers of a consolidation and of a triage
+   started by hand are internal keys and are never shown. *@
+@if (TaskType == WorkItemTaskType.Consolidation)
+{
+    <span style="font-weight: 600;">@FormatConsolidationTitle(ConsolidationType, ConsolidationTemplateName, ConsolidationTemplateId)</span>
+}
+else if (TriageConstants.TryParseTriageId(IssueIdentifier) is not null)
+{
+    <span style="font-weight: 600;">@TruncateUnicode(IssueTitle ?? "Triage", 60)</span>
+}
+else
+{
+    @if (IsWebLink(IssueUrl))
+    {
+        <a href="@IssueUrl" target="_blank" rel="noopener" class="monitoring-mono" style="font-weight: 600;" @onclick:stopPropagation="true">@Number ↗</a>
+    }
+    else
+    {
+        <span class="monitoring-mono" style="font-weight: 600;">@Number</span>
+    }
+    @if (!string.IsNullOrEmpty(IssueTitle))
+    {
+        @(" ")
+        <span style="color: var(--text-muted);">@TruncateUnicode(IssueTitle, 60)</span>
+    }
+}
+
+@code {
+    [Parameter] public WorkItemTaskType? TaskType { get; set; }
+    [Parameter, EditorRequired] public string IssueIdentifier { get; set; } = "";
+    [Parameter] public string? IssueTitle { get; set; }
+    [Parameter] public string? IssueUrl { get; set; }
+    [Parameter] public ConsolidationRunType? ConsolidationType { get; set; }
+    [Parameter] public string? ConsolidationTemplateId { get; set; }
+    [Parameter] public string? ConsolidationTemplateName { get; set; }
+
+    private string Number => TaskType?.IsPullRequestWork() == true ? $"PR #{IssueIdentifier}" : $"#{IssueIdentifier}";
+
+    // The URL comes from the tracker; a "javascript:" URL would run on a click.
+    private static bool IsWebLink(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+}
