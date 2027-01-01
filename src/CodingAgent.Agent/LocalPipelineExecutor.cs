@@ -270,6 +270,7 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
                 PipelineRunType.Rework => AgentStepPipelineBuilder.BuildReworkStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.DecompositionAnalysis => AgentStepPipelineBuilder.BuildDecompositionAnalysisStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.Decomposition => AgentStepPipelineBuilder.BuildDecompositionStepPipeline(job, issueOps, repoConfig),
+                PipelineRunType.EpicReview => AgentStepPipelineBuilder.BuildEpicReviewStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.Triage => AgentStepPipelineBuilder.BuildTriageStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.Implementation => AgentStepPipelineBuilder.BuildAgentStepPipeline(job, issueOps, repoConfig),
                 _ => throw new NotSupportedException($"This agent image cannot run a {run.RunType} run; update the agent image")

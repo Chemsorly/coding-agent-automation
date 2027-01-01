@@ -2476,6 +2476,106 @@ public class LocalPipelineExecutorTests : IDisposable
         mcpIndex.Should().BeLessThan(steeringIndex);
     }
 
+    // ── BuildEpicReviewStepPipeline (issue #5146) ────────────────────────
+
+    [Fact]
+    public async Task BuildEpicReviewStepPipeline_IsTheFullPrefixThenTheReviewSteps()
+    {
+        var job = CreateMinimalJobAssignment() with
+        {
+            EpicScope = new EpicScope { Identifier = "1", Title = "Epic", Parts = [] }
+        };
+        await using var connection = CreateDisconnectedHubConnection();
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
+
+        var steps = AgentStepPipelineBuilder.BuildEpicReviewStepPipeline(job, proxy, CreateMinimalRepoConfig());
+
+        steps.Select(s => s.StepName).Should().Equal(
+            "CloneRepository",
+            "EnsureAgentGitignore",
+            "CloneProjectRepositories",
+            "WriteMcpConfig",
+            "WriteSteering",
+            "RunEnvironmentSetup",
+            "SyncBrainPreRun",
+            "WriteBrainSkills",
+            "DownloadIssueImages",
+            "WriteProjectContext",
+            "WriteOpenIssueContext",
+            "WriteEpicParts",
+            "EpicReview",
+            "PostEpicReview");
+        steps.OfType<WriteEpicPartsStep>().Single().Epic.Should().BeSameAs(job.EpicScope);
+    }
+
+    [Fact]
+    public async Task BuildEpicReviewStepPipeline_GivesThePostStepTheMcpCredentials()
+    {
+        var job = CreateMinimalJobAssignment() with
+        {
+            McpServers =
+            [
+                new McpServerConfig
+                {
+                    Name = "grafana",
+                    Type = "http",
+                    Url = "https://mcp.example/mcp",
+                    Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer glsa_live-token" }
+                }
+            ]
+        };
+        await using var connection = CreateDisconnectedHubConnection();
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
+
+        var steps = AgentStepPipelineBuilder.BuildEpicReviewStepPipeline(job, proxy, CreateMinimalRepoConfig());
+
+        steps.OfType<PostEpicReviewStep>().Single().ExtraSecrets.Values
+            .Should().BeEquivalentTo("Bearer glsa_live-token", "glsa_live-token");
+    }
+
+    /// <summary>
+    /// The assignment has no parts of the epic, so the run fails in the step that only the epic review pipeline has:
+    /// this shows that an EpicReview run gets that pipeline.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_EpicReviewRunType_WithoutTheEpicsParts_FailsInTheEpicReviewPipeline()
+    {
+        var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
+        var config = new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() };
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, config,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ProviderFactoryOverride: mockFactory.Object));
+        var jobId = Guid.NewGuid().ToString();
+        var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+        var job = CreateMinimalJobAssignment() with
+        {
+            JobId = jobId,
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            RunType = PipelineRunType.EpicReview,
+            PipelineConfiguration = config
+        };
+
+        try
+        {
+            await using var connection = await CreateFakeConnectedHubConnectionAsync();
+            await using var batcher = new OutputBatcher();
+
+            var result = await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
+
+            result.FailureReason.Should().Be("The parts of the epic are missing from the job assignment");
+            result.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+            result.FinalStep.Should().Be(PipelineStep.Failed);
+        }
+        finally
+        {
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+    }
+
     // ── CompletedOutcome tests (issue #4391) ─────────────────────────────────────────────
 
     /// <summary>

@@ -674,6 +674,9 @@ All emitted by the agent pod.
 | `PostDecompositionPlan` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type` | Posting decomposition plan comment |
 | `PostDecompositionSummary` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type` | Posting creation summary comment |
 | `CreateSubIssues` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type` | Creating sub-issues on GitHub |
+| `WriteEpicParts` | `pipeline.run_id` | Writing the sub-issues of the epic that is reviewed to the workspace |
+| `EpicReview` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Epic review (Phase 3): the review and the check of it |
+| `PostEpicReview` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.epic_review.outcome`, `pipeline.epic_review.goals`, `pipeline.epic_review.goals_met` | Posting the epic review comment and setting the label |
 | `WriteTriageContext` | `pipeline.run_id`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Writing the triage context to the workspace |
 | `TriageInvestigation` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type` | Triage investigation (root cause analysis) |
 | `ReportTriageResult` | `pipeline.run_id`, `pipeline.issue` | Reporting the triage result to the API |
