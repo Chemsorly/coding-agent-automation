@@ -145,98 +145,7 @@
             }
             <div class="form-group">
                 <label>MCP Servers</label>
-                @if (_form.McpServers.Count > 0)
-                {
-                    <div class="monitoring-table-wrap" style="margin-bottom: 8px;">
-                        <table class="monitoring-table">
-                            <thead>
-                                <tr>
-                                    <th>Name</th>
-                                    <th>Type</th>
-                                    <th>Command / URL</th>
-                                    <th>Enabled</th>
-                                    <th>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var (server, idx) in _form.McpServers.Select((s, i) => (s, i)))
-                                {
-                                    <tr>
-                                        <td class="monitoring-mono">@server.Name</td>
-                                        <td>@server.Type</td>
-                                        <td class="monitoring-mono">@McpServerForms.Target(server)</td>
-                                        <td><StatusIcon Enabled="!server.Disabled" /></td>
-                                        <td>
-                                            <button class="btn-edit" @onclick="() => EditMcpServer(idx)">Edit</button>
-                                            <button class="btn-delete" @onclick="() => RemoveMcpServer(idx)">Remove</button>
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                }
-
-                @if (_showMcpForm)
-                {
-                    <div class="provider-form" style="margin-top: 8px;">
-                        <h4 style="margin-top: 0;">@(_editingMcpIndex >= 0 ? "Edit" : "Add") MCP Server</h4>
-                        <div class="form-group">
-                            <label><span class="required">Name</span></label>
-                            <input type="text" @bind="_mcpForm.Name" placeholder="e.g. context7" />
-                        </div>
-                        <div class="form-group">
-                            <label>Type</label>
-                            <select @bind="_mcpForm.Type">
-                                <option value="stdio">stdio (command-based)</option>
-                                <option value="http">HTTP (URL-based)</option>
-                                <option value="sse">SSE (URL-based)</option>
-                            </select>
-                        </div>
-                        @if (McpServerForms.IsUrlBased(_mcpForm.Type))
-                        {
-                            <div class="form-group">
-                                <label><span class="required">URL</span></label>
-                                <input type="text" @bind="_mcpForm.Url" placeholder="e.g. https://mcp.context7.com/mcp" />
-                            </div>
-                            <div class="form-group">
-                                <label>Headers <span class="form-hint">(one per line, KEY=VALUE — use for auth tokens)</span></label>
-                                <textarea rows="3" @bind="_mcpForm.Headers" @bind:event="oninput" placeholder="@McpHeadersPlaceholder"></textarea>
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="form-group">
-                                <label><span class="required">Command</span></label>
-                                <input type="text" @bind="_mcpForm.Command" placeholder="e.g. uvx" />
-                            </div>
-                            <div class="form-group">
-                                <label>Arguments <span class="form-hint">(one per line; spaces stay part of the argument)</span></label>
-                                <textarea rows="3" data-testid="mcp-args" @bind="_mcpForm.Args" @bind:event="oninput" placeholder="@McpServerForms.ArgsPlaceholder"></textarea>
-                            </div>
-                            <div class="form-group">
-                                <label>Environment Variables <span class="form-hint">(one per line, KEY=VALUE)</span></label>
-                                <textarea rows="3" data-testid="mcp-env" @bind="_mcpForm.EnvVars" @bind:event="oninput" placeholder="FASTMCP_LOG_LEVEL=ERROR"></textarea>
-                            </div>
-                        }
-                        <div class="form-group form-checkbox">
-                            <label>
-                                <input type="checkbox" @bind="_mcpForm.Enabled" />
-                                Enabled
-                            </label>
-                        </div>
-                        <div class="form-buttons">
-                            <button class="btn-save" @onclick="SaveMcpServer">Save Server</button>
-                            <button class="btn-cancel" @onclick="() => _showMcpForm = false">Cancel</button>
-                        </div>
-                    </div>
-                }
-                else
-                {
-                    <div style="display: flex; gap: 8px; margin-top: 4px;">
-                        <button class="btn-add" @onclick="ShowAddMcpForm">+ Add MCP Server</button>
-                    </div>
-                }
+                <McpServerEditor Servers="_form.McpServers" State="_mcpEditor" CanEdit="true" />
             </div>
 
             <div class="form-buttons">
@@ -308,9 +217,6 @@
 </section>
 
 @code {
-    // A multi-line placeholder is a C# string: in an attribute of a rendered element, "&#10;" would show up as text.
-    private const string McpHeadersPlaceholder = "Authorization=Bearer mytoken\nX-Org=myorg";
-
     [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!; // NOSONAR S8970 — Razor compiler generates #nullable disable; ! is required here to satisfy C# nullable analysis
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
 
@@ -325,10 +231,7 @@
     private bool _showDeleteConfirm;
     private AgentProfile? _deletingProfile;
 
-    // MCP form state
-    private bool _showMcpForm;
-    private int _editingMcpIndex = -1;
-    private McpServerFormModel _mcpForm = new();
+    private McpServerEditorState _mcpEditor = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -370,8 +273,7 @@
         _editingProfile = null;
         _form = new ProfileForm();
         _formError = null;
-        _showMcpForm = false;
-        _editingMcpIndex = -1;
+        _mcpEditor = new();
         _showForm = true;
     }
 
@@ -389,8 +291,7 @@
             McpServers = profile.McpServers.ToList()
         };
         _formError = null;
-        _showMcpForm = false;
-        _editingMcpIndex = -1;
+        _mcpEditor = new();
         _showForm = true;
     }
 
@@ -491,49 +392,5 @@
         public string BaseUrl { get; set; } = AgentDefaults.OpenCodeBaseUrl;
         public string AuthMode { get; set; } = ClaudeCodeAuthModes.Subscription;
         public List<McpServerConfig> McpServers { get; set; } = new();
-    }
-
-    private void ShowAddMcpForm()
-    {
-        _editingMcpIndex = -1;
-        _mcpForm = new McpServerFormModel();
-        _showMcpForm = true;
-    }
-
-    private void EditMcpServer(int index)
-    {
-        _editingMcpIndex = index;
-        _mcpForm = McpServerForms.ToForm(_form.McpServers[index]);
-        _showMcpForm = true;
-    }
-
-    private void RemoveMcpServer(int index)
-    {
-        _form.McpServers.RemoveAt(index);
-
-        // The open form belongs to a position: follow its server, or close the form with it.
-        if (index == _editingMcpIndex)
-        {
-            _showMcpForm = false;
-            _editingMcpIndex = -1;
-        }
-        else if (index < _editingMcpIndex)
-        {
-            _editingMcpIndex--;
-        }
-    }
-
-    private void SaveMcpServer()
-    {
-        if (!McpServerForms.IsComplete(_mcpForm))
-            return;
-
-        if (_editingMcpIndex >= 0)
-            _form.McpServers[_editingMcpIndex] = McpServerForms.ToConfig(_mcpForm, _form.McpServers[_editingMcpIndex]);
-        else
-            _form.McpServers.Add(McpServerForms.ToConfig(_mcpForm, original: null));
-
-        _showMcpForm = false;
-        _editingMcpIndex = -1;
     }
 }

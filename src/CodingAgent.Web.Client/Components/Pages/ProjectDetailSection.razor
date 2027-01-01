@@ -87,7 +87,6 @@
         "## Build & Test\n- Always run the build after changes\n- Run tests before considering work complete\n\n" +
         "## Tool Preferences\n- Use context7 to look up library documentation before using unfamiliar APIs\n" +
         "- Use sequential-thinking for complex multi-step reasoning";
-    private const string McpHeadersPlaceholder = "Authorization=Bearer mytoken\nX-Org=myorg";
 
     private const string TabOverview = "overview";
     private const string TabPipelines = "pipelines";
@@ -155,9 +154,7 @@
 
     // MCP Servers management
     private List<McpServerConfig> _mcpServers = new();
-    private bool _showMcpForm;
-    private int _editingMcpIndex = -1;
-    private McpServerFormModel _mcpForm = new();
+    private McpServerEditorState _mcpEditor = new();
 
     // The project the tabs were loaded for. The parent re-renders this section whenever it shows a status, so reloading
     // on every parameter set would discard the unsaved edits after a refused save; only another project is loaded.
@@ -283,9 +280,7 @@
 
         // Populate MCP Servers
         _mcpServers = _project.McpServers?.ToList() ?? new();
-        _showMcpForm = false;
-        _editingMcpIndex = -1;
-        _mcpForm = new();
+        _mcpEditor = new();
         _loaded = true;
 
         // A link can name a tab this project does not have.
@@ -740,178 +735,21 @@
 
     // ── MCP Servers tab ───────────────────────────────────────────────────────
 
-    /// <summary>
-    /// Renders the MCP Servers tab. Delegates to two focused helpers to keep
-    /// cognitive complexity within the S3776 limit of 15.
-    /// </summary>
     private RenderFragment RenderMcpTab() => __builder =>
     {
         <div class="provider-form">
             <h3>MCP Servers</h3>
             <p class="form-hint">Project MCP servers are merged with the profile's servers at dispatch time. Servers with the same name override the profile configuration; others are added. Leave empty to use the profile's MCP servers unchanged.</p>
 
-            @RenderMcpServerTable()
+            <McpServerEditor Servers="_mcpServers" State="_mcpEditor" CanEdit="Access.CanAdminister(ProjectId)" />
             @if (Access.CanAdminister(ProjectId))
             {
-                @RenderMcpServerFormOrAddButton()
-
                 <div class="pipeline-form-actions">
                     <button class="btn-save" @onclick="SaveMcpServersAsync">Save MCP Servers</button>
                 </div>
             }
         </div>
     };
-
-    /// <summary>
-    /// Renders the server list table when at least one MCP server is configured.
-    /// Renders nothing when the server list is empty.
-    /// </summary>
-    private RenderFragment RenderMcpServerTable() => __builder =>
-    {
-        @if (_mcpServers.Count > 0)
-        {
-            <div class="monitoring-table-wrap" style="margin-bottom: 8px;">
-                <table class="monitoring-table">
-                    <thead>
-                        <tr>
-                            <th>Name</th>
-                            <th>Type</th>
-                            <th>Command / URL</th>
-                            <th>Enabled</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var (server, idx) in _mcpServers.Select((s, i) => (s, i)))
-                        {
-                            <tr>
-                                <td class="monitoring-mono">@server.Name</td>
-                                <td>@server.Type</td>
-                                <td class="monitoring-mono">@McpServerForms.Target(server)</td>
-                                <td>@(server.Disabled ? "✗" : "✓")</td>
-                                <td>
-                                    <button class="btn-edit" @onclick="() => EditMcpServer(idx)">Edit</button>
-                                    <button class="btn-delete" @onclick="() => RemoveMcpServer(idx)">Remove</button>
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-    };
-
-    /// <summary>
-    /// Renders either the add/edit form (when _showMcpForm is true) or the
-    /// "+ Add MCP Server" button (when _showMcpForm is false).
-    /// </summary>
-    private RenderFragment RenderMcpServerFormOrAddButton() => __builder =>
-    {
-        @if (_showMcpForm)
-        {
-            <div class="provider-form" style="margin-top: 8px;">
-                <h4 style="margin-top: 0;">@(_editingMcpIndex >= 0 ? "Edit" : "Add") MCP Server</h4>
-                <div class="form-group">
-                    <label><span class="required">Name</span></label>
-                    <input type="text" @bind="_mcpForm.Name" placeholder="e.g. context7" />
-                </div>
-                <div class="form-group">
-                    <label>Type</label>
-                    <select @bind="_mcpForm.Type">
-                        <option value="stdio">stdio (command-based)</option>
-                        <option value="http">HTTP (URL-based)</option>
-                        <option value="sse">SSE (URL-based)</option>
-                    </select>
-                </div>
-                @if (McpServerForms.IsUrlBased(_mcpForm.Type))
-                {
-                    <div class="form-group">
-                        <label><span class="required">URL</span></label>
-                        <input type="text" @bind="_mcpForm.Url" placeholder="e.g. https://mcp.context7.com/mcp" />
-                    </div>
-                    <div class="form-group">
-                        <label>Headers <span class="form-hint">(one per line, KEY=VALUE — use for auth tokens)</span></label>
-                        <textarea rows="3" @bind="_mcpForm.Headers" @bind:event="oninput" placeholder="@McpHeadersPlaceholder"></textarea>
-                    </div>
-                }
-                else
-                {
-                    <div class="form-group">
-                        <label><span class="required">Command</span></label>
-                        <input type="text" @bind="_mcpForm.Command" placeholder="e.g. uvx" />
-                    </div>
-                    <div class="form-group">
-                        <label>Arguments <span class="form-hint">(one per line; spaces stay part of the argument)</span></label>
-                        <textarea rows="3" data-testid="mcp-args" @bind="_mcpForm.Args" @bind:event="oninput" placeholder="@McpServerForms.ArgsPlaceholder"></textarea>
-                    </div>
-                    <div class="form-group">
-                        <label>Environment Variables <span class="form-hint">(one per line, KEY=VALUE)</span></label>
-                        <textarea rows="3" data-testid="mcp-env" @bind="_mcpForm.EnvVars" @bind:event="oninput" placeholder="FASTMCP_LOG_LEVEL=ERROR"></textarea>
-                    </div>
-                }
-                <div class="form-group form-checkbox">
-                    <label>
-                        <input type="checkbox" @bind="_mcpForm.Enabled" />
-                        Enabled
-                    </label>
-                </div>
-                <div class="form-buttons">
-                    <button class="btn-save" @onclick="SaveMcpServer">Save Server</button>
-                    <button class="btn-cancel" @onclick="() => _showMcpForm = false">Cancel</button>
-                </div>
-            </div>
-        }
-        else
-        {
-            <div style="display: flex; gap: 8px; margin-top: 4px;">
-                <button class="btn-add" @onclick="ShowAddMcpForm">+ Add MCP Server</button>
-            </div>
-        }
-    };
-
-    private void ShowAddMcpForm()
-    {
-        _editingMcpIndex = -1;
-        _mcpForm = new McpServerFormModel();
-        _showMcpForm = true;
-    }
-
-    private void EditMcpServer(int index)
-    {
-        _editingMcpIndex = index;
-        _mcpForm = McpServerForms.ToForm(_mcpServers[index]);
-        _showMcpForm = true;
-    }
-
-    private void RemoveMcpServer(int index)
-    {
-        _mcpServers.RemoveAt(index);
-
-        // The open form belongs to a position: follow its server, or close the form with it.
-        if (index == _editingMcpIndex)
-        {
-            _showMcpForm = false;
-            _editingMcpIndex = -1;
-        }
-        else if (index < _editingMcpIndex)
-        {
-            _editingMcpIndex--;
-        }
-    }
-
-    private void SaveMcpServer()
-    {
-        if (!McpServerForms.IsComplete(_mcpForm))
-            return;
-
-        if (_editingMcpIndex >= 0)
-            _mcpServers[_editingMcpIndex] = McpServerForms.ToConfig(_mcpForm, _mcpServers[_editingMcpIndex]);
-        else
-            _mcpServers.Add(McpServerForms.ToConfig(_mcpForm, original: null));
-
-        _showMcpForm = false;
-        _editingMcpIndex = -1;
-    }
 
     private Task SaveMcpServersAsync() => SaveAsync("SaveMcpServers", () =>
     {

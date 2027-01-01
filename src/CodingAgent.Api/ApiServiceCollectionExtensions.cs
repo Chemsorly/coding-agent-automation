@@ -12,7 +12,7 @@ public static class ApiServiceCollectionExtensions
 {
     /// <summary>
     /// Registers all orchestration services needed by the Pipeline API hub graph:
-    /// orchestration core, token vending, label services, lifecycle/consolidation,
+    /// orchestration core, token vending, lifecycle/consolidation,
     /// Kubernetes, dispatch, and chat dispatch.
     ///
     /// Each sub-registration is idempotent and structurally enforces its own
@@ -25,7 +25,6 @@ public static class ApiServiceCollectionExtensions
 
         ApiOrchestrationCoreServiceExtensions.AddOrchestrationCore(services, config);
         services.AddApiTokenVending();
-        services.AddApiLabelServices();
         services.AddApiLifecycleAndConsolidation();
         services.AddApiKubernetes();
         services.AddApiDispatch();
