@@ -26,6 +26,10 @@ public sealed class IssueComment
     [Key(4)]
     public bool? IsVerified { get; init; }
 
+    /// <summary>When the comment was last edited; null when the provider does not say.</summary>
+    [Key(5)]
+    public DateTime? UpdatedAt { get; init; }
+
     /// <summary>
     /// Whether this comment carries <paramref name="marker"/> and the marker counts. A marker counts unless the
     /// provider reported the author as outside the repository; null counts, see <see cref="IsVerified"/>.
