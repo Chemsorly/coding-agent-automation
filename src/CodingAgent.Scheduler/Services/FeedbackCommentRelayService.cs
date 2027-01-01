@@ -14,11 +14,10 @@ namespace CodingAgent.Scheduler.Services;
 /// <c>FeedbackCommentOutbox</c> table by posting deferred feedback comments
 /// to their respective issue providers.
 ///
-/// Design mirrors <see cref="OrphanedLabelRecoveryService"/>:
+/// Like <see cref="OrphanedLabelRecoveryService"/>, it runs on the sweep loop of <see cref="PeriodicSweepService"/>:
 /// <list type="bullet">
-///   <item>Plain <see cref="BackgroundService"/> with an inline leader-gate null check.</item>
 ///   <item>60-second grace period on startup.</item>
-///   <item><see cref="PeriodicTimer"/> sweep every 60 seconds.</item>
+///   <item>A sweep every 60 seconds.</item>
 ///   <item>Leader-gated to prevent duplicate delivery across Scheduler replicas.</item>
 ///   <item>Skips rows younger than <see cref="FastPathReservation"/>, which the inline fast path
 ///         may still be delivering.</item>
@@ -26,9 +25,8 @@ namespace CodingAgent.Scheduler.Services;
 ///         the relay will re-post on the next sweep.</item>
 /// </list>
 /// </summary>
-public sealed class FeedbackCommentRelayService : BackgroundService
+public sealed class FeedbackCommentRelayService : PeriodicSweepService
 {
-    private static readonly TimeSpan DefaultGracePeriod = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan DefaultSweepInterval = TimeSpan.FromSeconds(60);
 
     /// <summary>
@@ -48,15 +46,13 @@ public sealed class FeedbackCommentRelayService : BackgroundService
     private readonly IProviderFactory _providerFactory;
     private readonly ILeaderGate? _leaderGate;
     private readonly ILogger _logger;
-    private readonly TimeSpan _gracePeriod;
-    private readonly TimeSpan _sweepInterval;
 
     public FeedbackCommentRelayService(
         IServiceScopeFactory scopeFactory,
         IProviderFactory providerFactory,
         ILeaderGate? leaderGate,
         ILogger logger)
-        : this(scopeFactory, providerFactory, leaderGate, logger, DefaultGracePeriod, DefaultSweepInterval)
+        : this(scopeFactory, providerFactory, leaderGate, logger, gracePeriod: default)
     {
     }
 
@@ -67,64 +63,29 @@ public sealed class FeedbackCommentRelayService : BackgroundService
         ILeaderGate? leaderGate,
         ILogger logger,
         TimeSpan gracePeriod,
-        TimeSpan sweepInterval = default)
+        TimeSpan sweepInterval = default,
+        TimeProvider? timeProvider = null)
+        : base(
+            "Feedback comment relay",
+            logger.ForContext<FeedbackCommentRelayService>(),
+            gracePeriod,
+            sweepInterval == default ? DefaultSweepInterval : sweepInterval,
+            timeProvider)
     {
         ArgumentNullException.ThrowIfNull(scopeFactory);
         _scopeFactory = scopeFactory;
         _providerFactory = providerFactory;
         _leaderGate = leaderGate;
-        _logger = logger.ForContext<FeedbackCommentRelayService>();
-        _gracePeriod = gracePeriod == default ? DefaultGracePeriod : gracePeriod;
-        _sweepInterval = sweepInterval == default ? DefaultSweepInterval : sweepInterval;
-    }
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            _logger.Information("Feedback comment relay: waiting {GracePeriod} grace period before first sweep", _gracePeriod);
-            await Task.Delay(_gracePeriod, stoppingToken);
-
-            await RunInitialSweepAsync(stoppingToken);
-
-            using var timer = new PeriodicTimer(_sweepInterval);
-            while (await timer.WaitForNextTickAsync(stoppingToken))
-            {
-                try
-                {
-                    await SweepAsync(stoppingToken);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    _logger.Warning(ex, "Feedback comment relay: sweep failed — will retry next interval");
-                }
-            }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            _logger.Information("Feedback comment relay service stopping"); // NOSONAR S6667 — controlled shutdown; exception adds no diagnostic value
-        }
-    }
-
-    private async Task RunInitialSweepAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            await SweepAsync(stoppingToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.Warning(ex, "Feedback comment relay: initial sweep failed — will continue to periodic loop");
-        }
+        _logger = Logger;
     }
 
     /// <summary>
     /// Exposed for testing: runs a single sweep synchronously.
-    /// In production, sweeps are triggered by the periodic timer in ExecuteAsync.
+    /// In production, sweeps are triggered by <see cref="PeriodicSweepService"/>.
     /// </summary>
     internal Task SweepOnceForTestAsync(CancellationToken ct) => SweepAsync(ct);
 
-    private async Task SweepAsync(CancellationToken ct)
+    protected override async Task SweepAsync(CancellationToken ct)
     {
         // Gate check: skip when not the leader to prevent duplicate delivery.
         // Null gate = unconditional (dev / single-replica mode).
