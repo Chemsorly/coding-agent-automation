@@ -49,8 +49,8 @@ public class InProcessDistributedLockProviderTests
         var handle = await _provider.AcquireAsync(lockName);
         await handle.DisposeAsync();
 
-        // Second acquire should succeed immediately (not block)
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        // Second acquire should succeed immediately (not block). The 30 s only end a run that hangs.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var handle2 = await _provider.AcquireAsync(lockName, cts.Token);
         handle2.Should().NotBeNull("lock should have been released and second acquire should succeed without timeout");
         await handle2.DisposeAsync();

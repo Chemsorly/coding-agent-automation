@@ -12,7 +12,6 @@ public class DrawerStateService<TItem> : IDisposable
 {
     private readonly Func<PipelineJobTemplate, Task<string?>> _loadItemsAsync;
     private readonly Func<PipelineJobTemplate, Task<string?>> _loadLabelsAsync;
-    private readonly Func<TItem, PipelineJobTemplate, Task<(bool Success, string? Error, string? SuccessMessage)>> _dispatchAsync;
     private readonly bool _closeOnDispatch;
     // postLoadAsync takes the token of the open that started it, not one re-read from the drawer
     // state (which a concurrent re-open may have replaced).
@@ -42,14 +41,12 @@ public class DrawerStateService<TItem> : IDisposable
     public DrawerStateService(
         Func<PipelineJobTemplate, Task<string?>> loadItemsAsync,
         Func<PipelineJobTemplate, Task<string?>> loadLabelsAsync,
-        Func<TItem, PipelineJobTemplate, Task<(bool Success, string? Error, string? SuccessMessage)>> dispatchAsync,
         bool closeOnDispatch = false,
         Func<PipelineJobTemplate, CancellationToken, Task>? postLoadAsync = null,
         Action? onTemplateChanged = null)
     {
         _loadItemsAsync = loadItemsAsync;
         _loadLabelsAsync = loadLabelsAsync;
-        _dispatchAsync = dispatchAsync;
         _closeOnDispatch = closeOnDispatch;
         _postLoadAsync = postLoadAsync;
         _onTemplateChanged = onTemplateChanged;
@@ -109,24 +106,20 @@ public class DrawerStateService<TItem> : IDisposable
     }
 
     /// <summary>
-    /// Shared dispatch lifecycle: set dispatching flag → guard null template → dispatch →
-    /// optionally close on success. Invokes notifyStateChanged after close so the code-behind
-    /// can re-render.
+    /// Shared dispatch lifecycle: set dispatching flag → guard null template → run
+    /// <paramref name="dispatch"/> for the drawer's template → optionally close on success.
     /// </summary>
     public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchAsync(
-        TItem item, Func<Task>? notifyStateChanged)
+        Func<PipelineJobTemplate, Task<(bool Success, string? Error, string? SuccessMessage)>> dispatch)
     {
+        ArgumentNullException.ThrowIfNull(dispatch);
         IsDispatching = true;
         try
         {
             if (Template == null) return (false, "No template selected. Please select a template first.", null);
-            var (success, error, successMessage) = await _dispatchAsync(item, Template);
-            if (success && _closeOnDispatch)
-            {
-                Close();
-                if (notifyStateChanged != null) await notifyStateChanged();
-            }
-            return (success, error, successMessage);
+            var result = await dispatch(Template);
+            if (result.Success && _closeOnDispatch) Close();
+            return result;
         }
         finally { IsDispatching = false; }
     }

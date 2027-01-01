@@ -54,7 +54,7 @@ public class SettingsSectionLoadTests : BunitContext
 
         pending.SetResult(new PipelineConfiguration());
 
-        cut.WaitForAssertion(() => cut.FindAll("button.btn-save").Should().ContainSingle(), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => cut.FindAll("button.btn-save").Should().ContainSingle());
     }
 
     [Fact]

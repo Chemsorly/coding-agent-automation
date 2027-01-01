@@ -136,7 +136,7 @@ public class NotificationsSectionComponentTests : BunitContext
 
         _client.Verify(c => c.SendGlobalTestAsync("ops", It.IsAny<CancellationToken>()), Times.Once);
         _statuses.Should().ContainSingle(s => s.Message == "Test notification delivered." && !s.IsError);
-        cut.WaitForAssertion(() => _client.Verify(c => c.GetSettingsAsync(It.IsAny<CancellationToken>()), Times.Exactly(2)), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => _client.Verify(c => c.GetSettingsAsync(It.IsAny<CancellationToken>()), Times.Exactly(2)));
         cut.WaitForAssertion(() => cut.Find("[data-testid='destination-row-ops']").TextContent.Should().Contain("Delivered 12 min ago"),
             TimeSpan.FromSeconds(5));
     }
@@ -177,7 +177,7 @@ public class NotificationsSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='destination-test-ops']").Click();
 
-        cut.WaitForAssertion(() => _client.Verify(c => c.GetSettingsAsync(It.IsAny<CancellationToken>()), Times.Exactly(2)), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => _client.Verify(c => c.GetSettingsAsync(It.IsAny<CancellationToken>()), Times.Exactly(2)));
         cut.WaitForAssertion(() => cut.Find("[data-testid='template-title-run.failed']").GetAttribute("value").Should().Be("Unsaved: {{issue.title}}"),
             TimeSpan.FromSeconds(5));
     }
@@ -206,7 +206,7 @@ public class NotificationsSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='destination-test-ops']").Click();
 
-        cut.WaitForAssertion(() => _statuses.Should().Contain(("Failed to send test: gone", true)), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => _statuses.Should().Contain(("Failed to send test: gone", true)));
     }
 
     [Fact]
