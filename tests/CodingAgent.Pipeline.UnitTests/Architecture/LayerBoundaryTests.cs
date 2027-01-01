@@ -967,9 +967,19 @@ public partial class LayerBoundaryTests
         Assert.Contains(("ReconciliationService", "ReconciliationService.cs"), classes);
     }
 
-    // Every concrete BackgroundService / LeaderElectedPollingService subclass declared in src/, as
-    // (type name, file name): the first public/internal class declared at the start of a line in each file
-    // that derives from one of the two bases. Abstract bases (`public abstract class`) are not matched.
+    // ── Positive control for T4 step 3: the class scanner sees the loops behind PeriodicSweepService ──
+    [Theory]
+    [InlineData("FeedbackCommentRelayService")]
+    [InlineData("OrphanedLabelRecoveryService")]
+    public void T4_PositiveControl_PeriodicSweepServices_AreDetectedByClassScanner(string typeName)
+    {
+        var classes = ScanBackgroundServiceClasses(Path.Combine(RepoRoot, "src"));
+        Assert.Contains((typeName, $"{typeName}.cs"), classes);
+    }
+
+    // Every concrete BackgroundService / LeaderElectedPollingService / PeriodicSweepService subclass declared in
+    // src/, as (type name, file name): the first public/internal class declared at the start of a line in each file
+    // that derives from one of these bases. Abstract bases (`public abstract class`) are not matched.
     private static List<(string TypeName, string FileName)> ScanBackgroundServiceClasses(string srcDir)
     {
         var found = new List<(string TypeName, string FileName)>();
@@ -977,7 +987,8 @@ public partial class LayerBoundaryTests
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")))
         {
             var content = File.ReadAllText(file);
-            if (!content.Contains(": BackgroundService") && !content.Contains(": LeaderElectedPollingService")) continue;
+            if (!content.Contains(": BackgroundService") && !content.Contains(": LeaderElectedPollingService")
+                && !content.Contains(": PeriodicSweepService")) continue;
 
             // TODO: Match() returns only the first class declaration per file. A file that co-locates two
             // concrete BackgroundService/LeaderElectedPollingService subclasses would silently omit all
