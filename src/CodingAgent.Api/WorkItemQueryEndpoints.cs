@@ -158,6 +158,7 @@ public static class WorkItemQueryEndpoints
                 TimeoutSeconds = w.TimeoutSeconds,
                 PriorityWeight = w.PriorityWeight,
                 IssueTitle = req?.IssueDetail?.Title,
+                IssueUrl = req?.IssueDetail?.Url,
                 InitiatedBy = req?.InitiatedBy,
                 ProjectName = req?.ProjectName,
                 ProjectId = w.ProjectId,
@@ -254,7 +255,10 @@ public static class WorkItemQueryEndpoints
                 InitiatedBy = initiatedBy,
                 ProjectId = w.ProjectId,
                 IssueProviderConfigId = w.IssueProviderConfigId,
-                TaskType = w.TaskType
+                TaskType = w.TaskType,
+                ConsolidationType = req?.ConsolidationRunType,
+                ConsolidationTemplateId = req?.ConsolidationTemplateId,
+                ConsolidationTemplateName = req?.ConsolidationTemplateName
             };
             // NOTE [WARNING]: ct is available and used in the SQL phase (ToListAsync(ct)) but is not
             // propagated to this in-memory LINQ loop. Under normal payload sizes this is harmless because

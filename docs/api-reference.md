@@ -316,6 +316,9 @@ List work items that are `Dispatched` or `Running` and were dispatched more than
 | `projectId` | GUID? | Owning project; null for work without a project |
 | `issueProviderConfigId` | string? | Tracker of the item; for a review, the repository. A consolidation or an operator triage has a fixed value |
 | `taskType` | string? | `Implementation`, `Review`, `Rework`, `Decomposition`, `Consolidation` or `Triage` |
+| `consolidationType` | string? | `BrainConsolidation` or `RefactoringDetection`; null for other work |
+| `consolidationTemplateId` | string? | Template the consolidation runs for; null for other work |
+| `consolidationTemplateName` | string? | Display name of that template; null for other work |
 
 ---
 

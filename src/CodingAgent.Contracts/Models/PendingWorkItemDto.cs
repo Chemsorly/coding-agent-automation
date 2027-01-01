@@ -37,6 +37,9 @@ public sealed record PendingWorkItemDto
     /// <summary>Issue title from <c>JobDistributionRequest.IssueDetail.Title</c>. Null when payload is absent or has no IssueDetail.</summary>
     public string? IssueTitle { get; init; }
 
+    /// <summary>Web URL from <c>JobDistributionRequest.IssueDetail.Url</c>. Null when payload is absent, has no IssueDetail or has no URL.</summary>
+    public string? IssueUrl { get; init; }
+
     /// <summary>Who initiated the work item (e.g., "loop", "manual"). From <c>JobDistributionRequest.InitiatedBy</c>. Null when payload is absent.</summary>
     public string? InitiatedBy { get; init; }
 

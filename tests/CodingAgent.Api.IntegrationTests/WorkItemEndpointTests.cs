@@ -538,6 +538,40 @@ public sealed class WorkItemEndpointTests
         dto.ProjectId.Should().BeNull();
     }
 
+    [Fact]
+    public async Task GetPendingWorkItems_ReturnsTheIssueUrl_WhenPayloadHasIt()
+    {
+        var entity = SeedEntity(WorkItemStatus.Pending);
+
+        var requestWithUrl = MakeRequest(entity.IssueIdentifier) with
+        {
+            IssueDetail = new IssueDetail
+            {
+                IsAuthorVerified = true,
+                Identifier = entity.IssueIdentifier,
+                Title = "My issue title",
+                Description = "",
+                Labels = [],
+                Url = "https://github.com/owner/repo/issues/42"
+            }
+        };
+        using (var db = _factory.CreateDbContext())
+        {
+            var item = await db.WorkItems.FindAsync(entity.Id);
+            item!.Payload = JsonSerializer.Serialize(requestWithUrl, PipelineJsonOptions.Default);
+            await db.SaveChangesAsync();
+        }
+
+        // maxResults=500: the database is shared, so the seeded item must not fall out of the window.
+        var response = await _client.GetAsync("/api/work-items/pending?maxResults=500");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var items = await response.Content.ReadFromJsonAsync<List<PendingWorkItemDto>>(PipelineJsonOptions.Default);
+        var seeded = items!.Single(i => i.Id == entity.Id);
+        seeded.IssueUrl.Should().Be("https://github.com/owner/repo/issues/42",
+            "IssueUrl must be extracted from JobDistributionRequest.IssueDetail.Url in the Payload");
+    }
+
     // ── Staleness ─────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -750,6 +784,35 @@ public sealed class WorkItemEndpointTests
         seeded.Should().NotBeNull("the seeded active item must appear in the response");
         seeded!.InitiatedBy.Should().Be("loop:issue",
             "InitiatedBy must be extracted from JobDistributionRequest.InitiatedBy in the Payload");
+    }
+
+    [Fact]
+    public async Task GetActiveWorkItems_ReturnsTheConsolidationFields_WhenPayloadHasThem()
+    {
+        var entity = SeedEntity(WorkItemStatus.Running, taskType: WorkItemTaskType.Consolidation);
+
+        var consolidation = MakeRequest(entity.IssueIdentifier) with
+        {
+            TaskType = WorkItemTaskType.Consolidation,
+            ConsolidationRunType = ConsolidationRunType.RefactoringDetection,
+            ConsolidationTemplateId = "template-1",
+            ConsolidationTemplateName = "My repository"
+        };
+        using (var db = _factory.CreateDbContext())
+        {
+            var item = await db.WorkItems.FindAsync(entity.Id);
+            item!.Payload = JsonSerializer.Serialize(consolidation, PipelineJsonOptions.Default);
+            await db.SaveChangesAsync();
+        }
+
+        var response = await _client.GetAsync("/api/work-items/active?olderThanSeconds=0");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var items = await response.Content.ReadFromJsonAsync<List<ActiveWorkItemDto>>(PipelineJsonOptions.Default);
+        var seeded = items!.Single(i => i.Id == entity.Id);
+        seeded.ConsolidationType.Should().Be(ConsolidationRunType.RefactoringDetection);
+        seeded.ConsolidationTemplateId.Should().Be("template-1");
+        seeded.ConsolidationTemplateName.Should().Be("My repository");
     }
 
     [Fact]

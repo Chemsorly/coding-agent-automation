@@ -110,25 +110,9 @@
                             {
                                 <tr class="monitoring-row-clickable" @onclick="() => OpenRun(a.Id)">
                                     <td>
-                                        @if (!string.IsNullOrEmpty(a.IssueUrl))
-                                        {
-                                            @* NOTE: [WARNING] IssueUrl is rendered directly into href without scheme validation.
-                                               Blazor HTML-encodes the attribute value but does NOT block javascript: URIs —
-                                               a misconfigured or malicious issue provider could supply a javascript: URL that
-                                               executes on click. Add a scheme allowlist check (http/https only) before rendering
-                                               the anchor, matching the same pattern recommended for RunPage.razor and Fleet.razor.
-                                               (SecurityReviewer warning, issue #2947) *@
-                                            <a href="@a.IssueUrl" target="_blank" rel="noopener" class="monitoring-mono" style="font-weight: 600;" @onclick:stopPropagation="true">#@a.IssueIdentifier ↗</a>
-                                        }
-                                        else
-                                        {
-                                            <span class="monitoring-mono" style="font-weight: 600;">#@a.IssueIdentifier</span>
-                                        }
-                                        @if (!string.IsNullOrEmpty(a.IssueTitle))
-                                        {
-                                            @(" ")<!-- space between number and title, matching Queue/ProviderBacklog pattern -->
-                                            <span style="color: var(--text-muted);">@TruncateUnicode(a.IssueTitle, 60)</span>
-                                        }
+                                        <WorkItemTitle TaskType="a.TaskType" IssueIdentifier="@a.IssueIdentifier" IssueTitle="@a.IssueTitle" IssueUrl="@a.IssueUrl"
+                                                       ConsolidationType="a.ConsolidationType" ConsolidationTemplateId="@a.ConsolidationTemplateId"
+                                                       ConsolidationTemplateName="@a.ConsolidationTemplateName" />
                                     </td>
                                     <td><span class="cockpit-chip" style="color: @StatusColor(a.Status);">@a.Status</span></td>
                                     <td>
@@ -165,7 +149,7 @@
                                             }
                                             else if (_confirmCancelId == a.Id)
                                             {
-                                                <span style="font-size: 12px; color: var(--text-muted); margin-right: 4px;">Cancel run #@a.IssueIdentifier?</span>
+                                                <span style="font-size: 12px; color: var(--text-muted); margin-right: 4px;">Cancel this run?</span>
                                                 <button class="btn-cancel-small" style="color: var(--error); border-color: var(--error);"
                                                         data-testid="confirm-cancel-btn-@a.Id"
                                                         @onclick="() => CancelWorkItemAsync(a.Id)">Yes</button>
@@ -221,15 +205,9 @@
                             {
                                 <tr>
                                     <td>
-                                        @if (p.TaskType == WorkItemTaskType.Consolidation)
-                                        {
-                                            <span style="font-weight: 600;">@FormatConsolidationTitle(p.ConsolidationType, p.ConsolidationTemplateName, p.ConsolidationTemplateId)</span>
-                                        }
-                                        else
-                                        {
-                                            <span class="monitoring-mono" style="font-weight: 600;">#@p.IssueIdentifier</span>
-                                            <span style="color: var(--text-muted);">@TruncateUnicode(p.IssueTitle, 60)</span>
-                                        }
+                                        <WorkItemTitle TaskType="p.TaskType" IssueIdentifier="@p.IssueIdentifier" IssueTitle="@p.IssueTitle" IssueUrl="@p.IssueUrl"
+                                                       ConsolidationType="p.ConsolidationType" ConsolidationTemplateId="@p.ConsolidationTemplateId"
+                                                       ConsolidationTemplateName="@p.ConsolidationTemplateName" />
                                     </td>
                                     <td><span class="cockpit-chip" title="@p.TaskType">@TypeLabel(p.TaskType)</span></td>
                                     <td>@(string.IsNullOrEmpty(p.ProjectName) ? "—" : p.ProjectName)</td>

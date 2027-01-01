@@ -1,6 +1,7 @@
 using CodingAgent.Web.Auth;
 using CodingAgent.Web.UnitTests.Auth;
 using System.Reflection;
+using AngleSharp.Dom;
 using AwesomeAssertions;
 using Bunit;
 using CodingAgent.Api.Client;
@@ -1585,5 +1586,251 @@ public class WorkComponentTests : BunitContext
         tables[0].QuerySelector(titleSpan)!.TextContent.Should().Be(inFlightTitle[..60] + "…");
         tables[1].QuerySelector(titleSpan)!.TextContent.Should().Be(queuedTitle[..60] + "…");
         tables[2].QuerySelector(titleSpan)!.TextContent.Should().Be(backlogTitle[..60] + "…");
+    }
+
+    // ── Issue #5229: what a row of the two tables is about ────────────────────
+
+    private const string InFlightFirstCell = "table.work-table:not(.work-queue-table) tbody tr td:first-child";
+    private const string QueueFirstCell = "table.work-queue-table tbody tr td:first-child";
+
+    /// <summary>Renders the page with one in-flight and one queued item and returns the first cell of each row.</summary>
+    private (IElement InFlight, IElement Queued) RenderFirstCells(ActiveWorkItemDto active, PendingWorkItemDto queued)
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([active]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([queued]);
+
+        var cut = Render<Work>();
+
+        return (cut.Find(InFlightFirstCell), cut.Find(QueueFirstCell));
+    }
+
+    [Fact]
+    public void InFlightTable_ConsolidationItem_ShowsItsTitle_NotItsInternalKey()
+    {
+        var consolidation = MakeActiveItem(Guid.NewGuid()) with
+        {
+            TaskType = WorkItemTaskType.Consolidation,
+            IssueIdentifier = "RefactoringDetection:t1",
+            ConsolidationType = ConsolidationRunType.RefactoringDetection,
+            ConsolidationTemplateName = "My repository"
+        };
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([consolidation]);
+
+        var cut = Render<Work>();
+
+        cut.Find(InFlightFirstCell).TextContent.Trim().Should().Be("Refactoring scan · My repository");
+    }
+
+    [Fact]
+    public void WorkTables_ConsolidationWithoutTemplateName_NamesTheTemplateById()
+    {
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid()) with
+            {
+                TaskType = WorkItemTaskType.Consolidation,
+                IssueIdentifier = "RefactoringDetection:t1",
+                ConsolidationType = ConsolidationRunType.RefactoringDetection,
+                ConsolidationTemplateId = "t1"
+            },
+            MakePendingItem(Guid.NewGuid()) with
+            {
+                TaskType = WorkItemTaskType.Consolidation,
+                IssueIdentifier = "RefactoringDetection:t1",
+                ConsolidationType = ConsolidationRunType.RefactoringDetection,
+                ConsolidationTemplateId = "t1"
+            });
+
+        cells.InFlight.TextContent.Trim().Should().Be("Refactoring scan · t1");
+        cells.Queued.TextContent.Trim().Should().Be("Refactoring scan · t1");
+    }
+
+    [Fact]
+    public void WorkTables_TriageStartedByHand_ShowsItsTitle_NotItsInternalKey()
+    {
+        var identifier = TriageConstants.IssueIdentifierFor(Guid.NewGuid());
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), identifier, "Login fails") with { TaskType = WorkItemTaskType.Triage }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Triage, IssueIdentifier = identifier, IssueTitle = "Login fails" }]);
+
+        var cut = Render<Work>();
+
+        cut.Find(InFlightFirstCell).TextContent.Trim().Should().Be("Login fails");
+        cut.Find(QueueFirstCell).TextContent.Trim().Should().Be("Login fails");
+        cut.Markup.Should().NotContain("triage:");
+    }
+
+    [Fact]
+    public void WorkTables_TriageStartedByHandWithoutTitle_IsNamedTriage()
+    {
+        var identifier = TriageConstants.IssueIdentifierFor(Guid.NewGuid());
+
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid(), identifier) with { TaskType = WorkItemTaskType.Triage },
+            MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Triage, IssueIdentifier = identifier });
+
+        cells.InFlight.TextContent.Trim().Should().Be("Triage");
+        cells.Queued.TextContent.Trim().Should().Be("Triage");
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(61)]
+    public void WorkTables_TriageTitle_IsCutAfter60Characters(int length)
+    {
+        var identifier = TriageConstants.IssueIdentifierFor(Guid.NewGuid());
+        var title = new string('a', length);
+        var expected = length > 60 ? title[..60] + "…" : title;
+
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid(), identifier, title) with { TaskType = WorkItemTaskType.Triage },
+            MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Triage, IssueIdentifier = identifier, IssueTitle = title });
+
+        cells.InFlight.TextContent.Trim().Should().Be(expected);
+        cells.Queued.TextContent.Trim().Should().Be(expected);
+    }
+
+    /// <summary>A triage of a tracker issue has a number like any issue: only a triage started by hand has an internal key.</summary>
+    [Fact]
+    public void WorkTables_TriageOfATrackerIssue_KeepsItsNumber()
+    {
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Triage },
+            MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Triage });
+
+        cells.InFlight.TextContent.Trim().Should().Be("#42");
+        cells.Queued.TextContent.Trim().Should().Be("#42");
+    }
+
+    [Theory]
+    [InlineData(WorkItemTaskType.Review)]
+    [InlineData(WorkItemTaskType.Rework)]
+    public void WorkTables_PullRequestWork_IsNamedPr(WorkItemTaskType taskType)
+    {
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid()) with { TaskType = taskType },
+            MakePendingItem(Guid.NewGuid()) with { TaskType = taskType });
+
+        cells.InFlight.TextContent.Trim().Should().StartWith("PR #42");
+        cells.Queued.TextContent.Trim().Should().StartWith("PR #42");
+    }
+
+    [Theory]
+    [InlineData(WorkItemTaskType.Review)]
+    [InlineData(WorkItemTaskType.Rework)]
+    public void WorkTables_PullRequestWorkWithUrl_IsLinkedAsPr(WorkItemTaskType taskType)
+    {
+        const string url = "https://github.com/owner/repo/pull/42";
+
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid(), issueUrl: url) with { TaskType = taskType },
+            MakePendingItem(Guid.NewGuid()) with { TaskType = taskType, IssueUrl = url });
+
+        cells.InFlight.QuerySelector("a")!.TextContent.Should().Be("PR #42 ↗");
+        cells.Queued.QuerySelector("a")!.TextContent.Should().Be("PR #42 ↗");
+    }
+
+    [Theory]
+    [InlineData(null, "#42", 0)]
+    [InlineData("", "#42", 0)]
+    [InlineData("Add a retry", "#42 Add a retry", 1)]
+    public void WorkTables_IssueNumber_IsFollowedByTheTitleOnlyWhenThereIsOne(string? title, string expectedText, int titleSpans)
+    {
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid(), issueTitle: title),
+            MakePendingItem(Guid.NewGuid()) with { IssueTitle = title });
+
+        const string titleSpan = "span[style='color: var(--text-muted);']";
+        cells.InFlight.TextContent.Trim().Should().Be(expectedText);
+        cells.Queued.TextContent.Trim().Should().Be(expectedText);
+        cells.InFlight.QuerySelectorAll(titleSpan).Should().HaveCount(titleSpans);
+        cells.Queued.QuerySelectorAll(titleSpan).Should().HaveCount(titleSpans);
+    }
+
+    [Fact]
+    public void WorkQueueTable_WithIssueUrl_LinksTheIssue()
+    {
+        const string url = "https://github.com/owner/repo/issues/42";
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueUrl = url }]);
+
+        var cut = Render<Work>();
+
+        var link = cut.Find(QueueFirstCell).QuerySelector("a")!;
+        link.GetAttribute("href").Should().Be(url);
+        link.GetAttribute("target").Should().Be("_blank");
+        link.GetAttribute("rel").Should().Be("noopener");
+        link.TextContent.Should().Be("#42 ↗");
+    }
+
+    [Fact]
+    public void WorkTables_PlainHttpUrl_IsALink()
+    {
+        const string url = "http://gitlab.internal/group/repo/-/issues/42";
+
+        var cells = RenderFirstCells(
+            MakeActiveItem(Guid.NewGuid(), issueUrl: url),
+            MakePendingItem(Guid.NewGuid()) with { IssueUrl = url });
+
+        cells.InFlight.QuerySelector("a")!.GetAttribute("href").Should().Be(url);
+        cells.Queued.QuerySelector("a")!.GetAttribute("href").Should().Be(url);
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("JavaScript:alert(1)")]
+    [InlineData("data:text/html,<script>alert(1)</script>")]
+    [InlineData("owner/repo/issues/42")]
+    public void WorkTables_UrlThatIsNoWebAddress_IsNotALink(string url)
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), issueUrl: url)]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueUrl = url }]);
+
+        var cut = Render<Work>();
+
+        cut.FindAll("table.work-table a").Should().BeEmpty();
+        cut.Find(InFlightFirstCell).TextContent.Trim().Should().Be("#42");
+        cut.Find(QueueFirstCell).TextContent.Trim().Should().Be("#42");
+    }
+
+    /// <summary>The in-flight row opens the run on a click, so a click on the issue link must not reach it.</summary>
+    [Fact]
+    public void InFlightTable_IssueLink_DoesNotPassItsClickToTheRow()
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), issueUrl: "https://github.com/owner/repo/issues/42")]);
+
+        var cut = Render<Work>();
+
+        cut.Find(InFlightFirstCell).QuerySelector("a")!.HasAttribute("blazor:onclick:stopPropagation").Should().BeTrue();
+    }
+
+    [Fact]
+    public void InFlightTable_CancelQuestion_DoesNotNameTheInternalKey()
+    {
+        var id = Guid.NewGuid();
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(id) with { TaskType = WorkItemTaskType.Consolidation, IssueIdentifier = "RefactoringDetection:t1" }]);
+
+        var cut = Render<Work>();
+        cut.Find($"[data-testid='cancel-btn-{id}']").Click();
+
+        cut.Find($"[data-testid='confirm-cancel-btn-{id}']").ParentElement!.TextContent.Should().Contain("Cancel this run?");
+        cut.Markup.Should().NotContain("RefactoringDetection:t1");
     }
 }
