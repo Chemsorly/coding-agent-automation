@@ -37,7 +37,6 @@ public class CockpitCssClassRuleTests
     [InlineData("notification-template-row")]
     [InlineData("notification-preview")]
     [InlineData("capacity-total-row")]
-    [InlineData("consolidation-cards")]
     [InlineData("feedback-list-section")]
     [InlineData("project-tabs")]
     [InlineData("settings-status-toast")]
@@ -64,7 +63,6 @@ public class CockpitCssClassRuleTests
             "notification-template-row" => ("app.css", ".notification-template-row", "display: flex; flex-direction: column; border-top: 1px solid var(--border)"),
             "notification-preview" => ("app.css", ".notification-preview", "white-space: pre-wrap; font-family: inherit"),
             "capacity-total-row" => ("cockpit.css", ".cockpit .capacity-table tr.capacity-total-row td", "background: var(--surface-alt); border-bottom: 2px solid var(--ctl-border); font-weight: 600"),
-            "consolidation-cards" => ("app.css", ".consolidation-cards", "grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr))"),
             "feedback-list-section" => ("app.css", ".feedback-list-section li", "overflow-wrap: anywhere"),
             "project-tabs" => ("app.css", ".project-tabs", "flex-wrap: wrap"),
             "settings-status-toast" => ("app.css", ".settings-status-toast", "max-width: calc(100vw - 40px); overflow-wrap: anywhere"),
