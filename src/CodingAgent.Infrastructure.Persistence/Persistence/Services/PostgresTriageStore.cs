@@ -35,11 +35,11 @@ public sealed class PostgresTriageStore : ITriageStore
     }
 
     /// <inheritdoc/>
-    public async Task<TriageRecord?> GetByIssueAsync(string issueProviderConfigId, string issueIdentifier, CancellationToken ct = default)
+    public async Task<TriageRecord?> GetByIssueAsync(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entity = await db.Triages.AsNoTracking()
-            .FirstOrDefaultAsync(t => t.KeyProviderConfigId == issueProviderConfigId && t.KeyIdentifier == issueIdentifier, ct);
+            .FirstOrDefaultAsync(t => t.KeyProviderConfigId == issueProviderConfigId.Value && t.KeyIdentifier == issueIdentifier.Value, ct);
         return entity is null ? null : TriageEntityMapper.ToRecord(entity);
     }
 
