@@ -30,14 +30,14 @@ public static class EpicReviewCommentRenderer
         var outcome = result.Outcome;
         var sb = new StringBuilder();
         sb.AppendLine(CommentMarkers.EpicReview);
-        // NOTE [WARNING]: A reviewed epic can now hold two comments with the decomposition-plan marker (the phase 1 plan
-        // and the review). Phase 2 takes the newest only as an existence check (DecompositionStep.cs:39-50), then writes
-        // all comments to issue-context.md, and its prompt names the plan by marker alone
-        // (DecompositionPromptBuilder.cs:176-177). Its deduplication lists open agent:generated issues only
-        // (DecompositionStep.cs:219-239). Scenario: phase 1 plans three parts, all are built and closed, the review
-        // proposes one more, a person sets agent:epic-approved; the phase 2 agent sees both tables and may create the
-        // three delivered parts again. The issue requires the marker and forbids changing phase 2, so name this in the
-        // PR description or a follow-up issue instead of changing phase 2 here.
+        // NOTE [WARNING]: An epic with a phase 1 plan now gets a second comment with the decomposition-plan marker, and
+        // nothing tells the phase 2 agent which to use: DecompositionStep uses the newest only as an existence check and
+        // writes all comments to issue-context.md, DecompositionPromptBuilder.cs:176-177 names "the plan comment" by
+        // marker alone, and the dedup list holds only open agent:generated issues, so after approving a PartsProposed
+        // review the delivered first-round parts can be created again (recently closed issues in .agent/open-issues/
+        // only partly guard this). Not fixed here: the issue prescribes this code and forbids changing phase 2, and a
+        // sentence in the comment saying that its table replaces every earlier plan would change the expected lines of
+        // an existing renderer test. Name it in the PR description as a follow-up.
         if (outcome == EpicReviewOutcome.PartsProposed)
             sb.AppendLine(CommentMarkers.DecompositionPlan);
         sb.AppendLine();

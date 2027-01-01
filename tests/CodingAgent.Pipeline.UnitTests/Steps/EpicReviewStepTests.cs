@@ -18,6 +18,7 @@ public sealed class EpicReviewStepTests : IDisposable
 
     private readonly EpicReviewStepHarness _harness = new();
     private readonly List<AgentRequest> _requests = [];
+    private readonly List<CancellationToken> _tokens = [];
 
     public EpicReviewStepTests()
     {
@@ -44,13 +45,18 @@ public sealed class EpicReviewStepTests : IDisposable
         _harness.IssueOps.Setup(o => o.ListCommentsAsync("42", It.IsAny<CancellationToken>()))
             .ReturnsAsync(comments.ToList());
 
-    /// <summary>Records each agent call; <paramref name="respond"/> gets the number of the call, from 1.</summary>
+    /// <summary>
+    /// Records each agent call and its token and sends one line of output for it; <paramref name="respond"/> gets the
+    /// number of the call, from 1.
+    /// </summary>
     private void SetupAgent(Func<int, AgentResult> respond) =>
         _harness.AgentProvider
             .Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
-            .Returns<AgentRequest, CancellationToken, Action<string>?>((request, _, _) =>
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((request, ct, onOutputLine) =>
             {
                 _requests.Add(request);
+                _tokens.Add(ct);
+                onOutputLine?.Invoke($"agent output {_requests.Count}");
                 return Task.FromResult(respond(_requests.Count));
             });
 
@@ -71,8 +77,9 @@ public sealed class EpicReviewStepTests : IDisposable
         return Success(inputTokens: call * 100);
     });
 
-    private Task<StepResult> ExecuteAsync(PipelineConfiguration? config = null, DecompositionProjectContext? project = null) =>
-        new EpicReviewStep().ExecuteAsync(_harness.Context(config, project), CancellationToken.None);
+    private Task<StepResult> ExecuteAsync(
+        PipelineConfiguration? config = null, DecompositionProjectContext? project = null, CancellationToken ct = default) =>
+        new EpicReviewStep().ExecuteAsync(_harness.Context(config, project), ct);
 
     private void AssertFailed(StepResult result, string reason)
     {
@@ -99,6 +106,46 @@ public sealed class EpicReviewStepTests : IDisposable
         breakdown.Should().NotContainKey("epic_review_refinement");
         _harness.OutputLines.Should().ContainInOrder("🔎 Comparing the epic with the code...", "✅ 2 goals, 1 missing parts");
         File.ReadAllText(_harness.PathOf(".agent/issue-context.md")).Should().Contain("# Epic: Rebuild the checkout");
+        _harness.Run.FailureReason.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_PassesTheOutputOfTheAgentsAndOfTheCheckOnToTheRun()
+    {
+        SetupReview();
+
+        await ExecuteAsync();
+
+        _harness.OutputLines.Should().ContainInOrder(
+            "agent output 1", "🔍 Dispatching adversarial reviewer...", "agent output 2");
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ExecuteAsync_Cancelled_CancelsTheRunningAgent(int cancelledCall)
+    {
+        using var cts = new CancellationTokenSource();
+        var agentSawCancellation = false;
+        SetupAgent(call =>
+        {
+            if (call == 1)
+                _harness.Write(".agent/epic-review.json", Result);
+            if (call == cancelledCall)
+            {
+                cts.Cancel();
+                agentSawCancellation = _tokens[^1].IsCancellationRequested;
+                _tokens[^1].ThrowIfCancellationRequested();
+            }
+
+            return Success();
+        });
+
+        var execute = () => ExecuteAsync(ct: cts.Token);
+
+        await execute.Should().ThrowAsync<OperationCanceledException>();
+        agentSawCancellation.Should().BeTrue();
+        _requests.Should().HaveCount(cancelledCall);
         _harness.Run.FailureReason.Should().BeNull();
     }
 
