@@ -1917,6 +1917,36 @@ public class LocalPipelineExecutorTests : IDisposable
             "BranchName must be included when newStep is logically after CreatingBranch");
     }
 
+    [Fact]
+    public void BuildStepMetadata_WithPullRequest_IncludesUrlNumberAndDraftState()
+    {
+        var run = CreateMinimalRun();
+        run.PullRequestUrl = "https://github.com/org/repo/pull/47";
+        run.PullRequestNumber = "47";
+        run.IsDraftPr = true;
+
+        var metadata = PipelineSignalRReporter.BuildStepMetadata(run, PipelineStep.FinalizingPullRequest);
+
+        metadata.Should().NotBeNull();
+        metadata!["PullRequestUrl"].Should().Be("https://github.com/org/repo/pull/47");
+        metadata["PullRequestNumber"].Should().Be("47");
+        metadata["IsDraftPr"].Should().Be("True");
+    }
+
+    [Fact]
+    public void BuildStepMetadata_WithoutPullRequest_OmitsPullRequestKeys()
+    {
+        var run = CreateMinimalRun();
+        run.BranchName = "feature/no-pr";
+
+        var metadata = PipelineSignalRReporter.BuildStepMetadata(run, PipelineStep.Completed);
+
+        metadata.Should().NotBeNull();
+        metadata!.Should().NotContainKey("PullRequestUrl");
+        metadata.Should().NotContainKey("PullRequestNumber");
+        metadata.Should().NotContainKey("IsDraftPr");
+    }
+
     private static PipelineRun CreateMinimalRun(PipelineRunType runType = PipelineRunType.Implementation) => new()
     {
         RunType = runType,
@@ -1937,11 +1967,65 @@ public class LocalPipelineExecutorTests : IDisposable
     // ordinal (29) triggering the old raw-ordinal path, to ensure FilesChangedCount, OpenIssuesDownloaded,
     // and DecompositionSubIssuesAttempted are NOT included before their respective logical thresholds.
 
-    // TODO(#1776): Add test for PipelineSignalRReporter.ReportStepTransitionAsync — verify it updates
-    // run.CurrentStep and swallows SignalR failures (awaited path used during PR creation).
-
     // TODO(#1776): Add test for PipelineSignalRReporter.ReportBrainSyncResultAsync — verify it correctly
     // forwards parameters and swallows exceptions on connection failure.
+
+    [Fact]
+    public async Task ReportStepTransitionAsync_SendsPullRequestMetadata()
+    {
+        var run = CreateMinimalRun();
+        run.PullRequestUrl = "https://github.com/org/repo/pull/47";
+        run.PullRequestNumber = "47";
+        run.IsDraftPr = false;
+        await using var connection = new RecordingHubConnection();
+        await using var batcher = new OutputBatcher();
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
+
+        await reporter.ReportStepTransitionAsync(PipelineStep.ReflectingOnRun, CancellationToken.None);
+
+        var invocation = connection.Invocations
+            .Should().ContainSingle(i => i.MethodName == HubMethodNames.ReportStepTransition).Subject;
+        var metadata = (Dictionary<string, string>)invocation.Args[3]!;
+        metadata["PullRequestUrl"].Should().Be("https://github.com/org/repo/pull/47");
+        metadata["PullRequestNumber"].Should().Be("47");
+        metadata["IsDraftPr"].Should().Be("False");
+        run.CurrentStep.Should().Be(PipelineStep.ReflectingOnRun);
+    }
+
+    [Fact]
+    public async Task ReportStepTransitionAsync_WithoutPullRequest_SendsNoPullRequestKeys()
+    {
+        var run = CreateMinimalRun();
+        run.BranchName = "feature/x";
+        run.HighWaterMark = PipelineStep.AnalyzingCode;
+        await using var connection = new RecordingHubConnection();
+        await using var batcher = new OutputBatcher();
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
+
+        await reporter.ReportStepTransitionAsync(PipelineStep.ReflectingOnRun, CancellationToken.None);
+
+        var invocation = connection.Invocations
+            .Should().ContainSingle(i => i.MethodName == HubMethodNames.ReportStepTransition).Subject;
+        var metadata = (Dictionary<string, string>)invocation.Args[3]!;
+        metadata["BranchName"].Should().Be("feature/x");
+        metadata.Should().NotContainKey("PullRequestUrl");
+        metadata.Should().NotContainKey("PullRequestNumber");
+        metadata.Should().NotContainKey("IsDraftPr");
+    }
+
+    [Fact]
+    public async Task ReportStepTransitionAsync_SignalRFailure_DoesNotThrowAndUpdatesStep()
+    {
+        var run = CreateMinimalRun();
+        await using var connection = new RecordingHubConnection { InvokeException = new InvalidOperationException("boom") };
+        await using var batcher = new OutputBatcher();
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
+
+        var act = () => reporter.ReportStepTransitionAsync(PipelineStep.FinalizingPullRequest, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        run.CurrentStep.Should().Be(PipelineStep.FinalizingPullRequest);
+    }
 
     [Fact]
     public async Task TransitionToInternalAsync_UpdatesCurrentStepAndHighWaterMark()
