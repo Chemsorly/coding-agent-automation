@@ -1010,9 +1010,11 @@ public partial class DispatchOrchestrationServiceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PrepareReviewDistributionRequestAsync_LinkedIssue_CarriesIsAuthorVerified(bool isAuthorVerified)
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task PrepareReviewDistributionRequestAsync_LinkedIssue_ByAnOutsideAuthor_ShouldBeGivenOnlyWhenApproved(
+        bool isAuthorVerified, bool approved, bool given)
     {
         // Arrange — the linked issue's author was checked by the provider; the context carries the answer.
         SetupStandardMocks();
@@ -1053,9 +1055,13 @@ public partial class DispatchOrchestrationServiceTests
                 Identifier = "99",
                 Title = "Parent Issue",
                 Description = "## Requirements\nDo the thing",
-                Labels = [],
+                Labels = [AgentLabels.Done],
+                Url = "https://github.com/org/repo/issues/99",
                 IsAuthorVerified = isAuthorVerified
             });
+        mockIssueProvider
+            .Setup(p => p.GetAcceptanceByUrlAsync("https://github.com/org/repo/issues/99", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssueAcceptance(approved ? DateTimeOffset.UnixEpoch : null, null));
         _mockProviderFactory
             .Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()))
             .Returns(mockIssueProvider.Object);
@@ -1083,7 +1089,10 @@ public partial class DispatchOrchestrationServiceTests
 
         // Assert
         result.Should().NotBeNull();
-        result!.LinkedIssueContexts.Should().ContainSingle().Which.IsAuthorVerified.Should().Be(isAuthorVerified);
+        if (given)
+            result!.LinkedIssueContexts.Should().ContainSingle().Which.IsAuthorVerified.Should().Be(isAuthorVerified);
+        else
+            result!.LinkedIssueContexts.Should().BeNull();
     }
 
     [Fact]
@@ -2927,6 +2936,22 @@ public partial class DispatchOrchestrationServiceTests
 
         result.Should().NotBeNull();
         result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("3", "12");
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_OutsideParentAndMentionedIssue_ThatNobodyApproved_AreLeftOut()
+    {
+        static IssueDetail Outside(string id) => new()
+        {
+            Identifier = id, Title = "T", Description = "Body", Labels = [], Url = "https://github.com/o/r/issues/" + id, IsAuthorVerified = false
+        };
+        SetupStandardMocks();
+        SetupIssueRunProvider("See #12 and #13", Outside("3"), "13")
+            .Setup(p => p.GetIssueAsync("12", It.IsAny<CancellationToken>())).ReturnsAsync(Outside("12"));
+
+        var result = await CreateService().PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("13");
     }
 
     [Fact]

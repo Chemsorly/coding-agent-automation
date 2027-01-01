@@ -69,4 +69,28 @@ public class GitHubIssueProviderAcceptanceTests : WireMockTestBase
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*could not be read*");
     }
+
+    [Theory]
+    [InlineData("https://github.com/test-owner/other-repo/issues/9", "\"repo\":\"other-repo\",\"number\":9")]
+    [InlineData("https://github.com/Test-Owner/test-repo/issues/42", "\"repo\":\"test-repo\",\"number\":42")]
+    public async Task ByUrl_ShouldAskForTheIssueInItsOwnRepository(string url, string variables)
+    {
+        Stub(null, Labeled(T1, "agent:next"));
+        await using var provider = CreateProvider();
+
+        (await provider.GetAcceptanceByUrlAsync(url, CancellationToken.None))!.AcceptedAt.Should().Be(DateTimeOffset.Parse(T1));
+        Server.LogEntries.Single().RequestMessage!.Body.Should().Contain(variables);
+    }
+
+    [Theory]
+    [InlineData("https://github.com/somebody-else/test-repo/issues/42")]
+    [InlineData("https://github.com/test-owner/test-repo/pull/42")]
+    [InlineData("not a url")]
+    public async Task ByUrl_WhenItIsNoIssueOfTheSameOwner_ShouldNotKnow_AndAskNothing(string url)
+    {
+        await using var provider = CreateProvider();
+
+        (await provider.GetAcceptanceByUrlAsync(url, CancellationToken.None)).Should().BeNull();
+        Server.LogEntries.Should().BeEmpty();
+    }
 }

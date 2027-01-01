@@ -246,6 +246,7 @@ public class DispatchInfrastructure
 
             logger.Information("Issue {IssueIdentifier} is one of {EpicPartCount} parts of epic {EpicUrl}",
                 part.Value, scope.Parts.Count, scope.Url);
+            scope = await OutsideText.FilterAsync(issueProvider, scope, logger, timeout.Token);
             return scope with { Parts = scope.Parts.Select(p => p with { Description = "" }).ToList() };
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -273,7 +274,7 @@ public class DispatchInfrastructure
         if (parts.Count == 0)
             throw new InvalidOperationException($"Epic {epic.Identifier} has no linked parts any more");
 
-        return new EpicScope
+        var scope = new EpicScope
         {
             Identifier = epic.Identifier,
             Title = epic.Title,
@@ -281,6 +282,8 @@ public class DispatchInfrastructure
             IsAuthorVerified = epic.IsAuthorVerified,
             Parts = parts.Select(CutDescription).ToList()
         };
+        // The epic itself was checked when the work was claimed.
+        return (await OutsideText.FilterAsync(issueProvider, scope, Serilog.Log.Logger, ct)) with { Title = epic.Title };
     }
 
     private static EpicPart CutDescription(EpicPart part)
