@@ -6,7 +6,7 @@ namespace CodingAgent.Web.E2ETests.Infrastructure;
 
 /// <summary>
 /// Base class for E2E tests that drive the UI. Provides a per-test browser context, a page, and
-/// fake reset; takes a screenshot on dispose (CI uploads it on failure).
+/// fake reset; takes a screenshot on dispose unless <c>E2E_SCREENSHOTS</c> is <c>off</c>.
 ///
 /// Tests that assert on database and hub state rather than on rendered pages derive from
 /// <see cref="HeadlessE2ETestBase"/> instead — same fixture, no browser.
@@ -49,9 +49,9 @@ public abstract class E2ETestBase : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (Page is not null)
+        // xUnit does not tell a test whether it failed, so every test takes one. CI turns them off while it uploads none.
+        if (Page is not null && Environment.GetEnvironmentVariable("E2E_SCREENSHOTS") != "off")
         {
-            // Always take screenshot — CI artifact upload only triggers on failure
             try
             {
                 var testName = GetType().Name;

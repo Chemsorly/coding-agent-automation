@@ -53,6 +53,17 @@ public sealed class NotificationSettingsFactory : ApiWebApplicationFactory
     {
         services.AddHttpClient(ApiNotificationServiceExtensions.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new RecordingNotificationHandler(Log));
+        // The gap between two messages to one destination (2 s for Discord) has its own tests; here it is always over.
+        services.AddSingleton(sp => new NotificationSender(sp.GetRequiredService<IHttpClientFactory>(), new GapIsOverClock()));
+    }
+
+    /// <summary>Every reading is one gap after the one before.</summary>
+    private sealed class GapIsOverClock : TimeProvider
+    {
+        private readonly DateTimeOffset _start = DateTimeOffset.UtcNow;
+        private int _readings;
+
+        public override DateTimeOffset GetUtcNow() => _start + Interlocked.Increment(ref _readings) * NotificationSender.DiscordGap;
     }
 }
 
