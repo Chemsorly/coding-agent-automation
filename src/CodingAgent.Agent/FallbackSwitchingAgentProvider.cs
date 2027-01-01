@@ -129,19 +129,11 @@ public sealed class FallbackSwitchingAgentProvider : IAgentProvider, IReportsRat
     internal static AgentRequest BuildSwitchRequest(AgentRequest original)
     {
         ArgumentNullException.ThrowIfNull(original);
-        return new AgentRequest
+        return original with
         {
             Prompt = original.UseResume || original.ResumeSessionId is not null
                 ? SwitchNote + original.Prompt
-                : original.Prompt,
-            WorkspacePath = original.WorkspacePath,
-            Timeout = original.Timeout,
-            UseResume = original.UseResume,
-            ResumeSessionId = original.ResumeSessionId,
-            ImagePaths = original.ImagePaths,
-            EnvironmentVariables = original.EnvironmentVariables,
-            EffortOverride = original.EffortOverride,
-            UseLightTier = original.UseLightTier
+                : original.Prompt
         };
     }
 
