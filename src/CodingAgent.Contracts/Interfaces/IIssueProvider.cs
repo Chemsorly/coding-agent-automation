@@ -45,6 +45,13 @@ public interface IIssueProvider : IAsyncDisposable
         => Task.FromResult<IssueAcceptance?>(null);
 
     /// <summary>
+    /// <see cref="GetAcceptanceAsync"/> for an issue named by its web URL, which may be in another repository of the same
+    /// owner. Null when the platform cannot tell, which is the default, or when the issue belongs to somebody else.
+    /// </summary>
+    Task<IssueAcceptance?> GetAcceptanceByUrlAsync(string issueUrl, CancellationToken ct)
+        => Task.FromResult<IssueAcceptance?>(null);
+
+    /// <summary>
     /// Posts a comment on the issue and returns the comment's HTML URL (or null if unavailable).
     /// </summary>
     Task<string?> PostCommentAsync(IssueIdentifier identifier, string body, CancellationToken ct);

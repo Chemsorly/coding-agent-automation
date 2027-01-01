@@ -218,6 +218,24 @@ public sealed class ReadParentEpicScopeTests
         _providerFactory.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Never);
     }
 
+    /// <summary>Both reads give a run the titles of other issues, and an epic review their descriptions.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PartByAnOutsideAuthor_ThatNobodyApproved_ComesWithoutItsText(bool isEpicReview)
+    {
+        var outside = OtherPart() with { IsAuthorVerified = false, Title = "theirs", Description = "theirs" };
+        PartsAre(CancellationToken.None, OwnPart(), outside);
+        TrackerAnswers(Epic(OwnPart(), outside));
+
+        var scope = isEpicReview
+            ? await Infrastructure().ReadEpicScopeAsync(ConfigId, EpicIssue(), CancellationToken.None)
+            : await ReadAsync(Infrastructure());
+
+        scope!.Parts.Select(p => p.Title).Should().Equal("Cart", OutsideText.TitleLeftOut);
+        scope.Parts[1].Description.Should().Be(isEpicReview ? OutsideText.LeftOut : "");
+    }
+
     private void PartsAre(CancellationToken ct, params EpicPart[] parts) =>
         _issueProvider.Setup(p => p.ListEpicPartsAsync(new IssueIdentifier("7"), ct)).ReturnsAsync(parts);
 
@@ -276,6 +294,7 @@ public sealed class ReadParentEpicScopeTests
         Url = "https://github.com/acme/pay/issues/43",
         IsClosed = true,
         CloseReason = "not_planned",
+        IsAuthorVerified = true,
         Description = "Payment text",
     };
 }

@@ -15,6 +15,9 @@ public sealed record WorkItemRunRecord
     public string? AssignedAgentId { get; init; }
     public required string IssueIdentifier { get; init; }
     public required string IssueProviderConfigId { get; init; }
+
+    /// <summary>When a person queued the work in the app; see <see cref="JobDistributionRequest.AcceptedAt"/>.</summary>
+    public DateTimeOffset? AcceptedAt { get; init; }
     public string? RepoProviderConfigId { get; init; }
     public string? BrainProviderConfigId { get; init; }
     public string? PipelineProviderConfigId { get; init; }
