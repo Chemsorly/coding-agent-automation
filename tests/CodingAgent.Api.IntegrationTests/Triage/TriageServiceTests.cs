@@ -76,7 +76,7 @@ public sealed class TriageServiceTests
 
     private TriageService Service() => new(
         new Factory(_db), _store.Object, _config.Object, _runs.Object, _tracker.Object,
-        AgentRoutingTestSupport.Router(new Factory(_db)), new ConnectionLock(_locks, TimeProvider.System, TimeSpan.FromMilliseconds(50)), Serilog.Log.Logger);
+        AgentRoutingTestSupport.Router(new Factory(_db)), TestConnectionLock.Over(_locks), Serilog.Log.Logger);
 
     private TriageIssueCreator Creator() => new(
         _store.Object, _config.Object, NoProfiles(), _providers.Object, new NoLocks(), _tracker.Object, Serilog.Log.Logger);

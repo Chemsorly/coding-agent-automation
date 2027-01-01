@@ -19,6 +19,8 @@ namespace CodingAgent.Orchestration.Dispatch;
 /// config built from the routed profile and route (DD5); null at dispatch time, where the agent receives none yet.
 /// <see cref="RepoTokenScope"/> is what the run's repository token may do, from the run type of the stored work item
 /// (<see cref="RepositoryTokenScopes"/>); the other tokens follow from it.
+/// <see cref="OnlyAccepted"/> is set when an agent claims the work: text by authors outside the repository is then read only
+/// as it was when a person accepted the issue, by a label or, at <see cref="AcceptedAt"/>, in the app.
 /// </summary>
 internal sealed record DispatchCoreRequest(
     IReadOnlyList<string>? StackLabels,
@@ -33,7 +35,9 @@ internal sealed record DispatchCoreRequest(
     RepositoryTokenScope RepoTokenScope,
     IReadOnlyList<string>? AdditionalRepoProviderIds = null,
     IssueDetail? PullRequest = null,
-    bool NewestComments = false);
+    bool NewestComments = false,
+    bool OnlyAccepted = false,
+    DateTimeOffset? AcceptedAt = null);
 
 /// <summary>
 /// Parameter object for <see cref="DispatchOrchestrationService.PrepareAsync"/>

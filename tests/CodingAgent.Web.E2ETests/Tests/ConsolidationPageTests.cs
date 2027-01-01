@@ -71,7 +71,7 @@ public sealed class ConsolidationPageTests : E2ETestBase
     }
 
     [Fact]
-    public async Task ConsolidationPage_WithTemplates_ShowsCards()
+    public async Task ConsolidationPage_WithTemplates_ShowsBothTables()
     {
         // Arrange: seed a template with brain and repo providers
         await Fixture.ConfigStore.SaveTemplateAsync(WellKnownIds.DefaultProjectId, new PipelineJobTemplate
@@ -88,12 +88,12 @@ public sealed class ConsolidationPageTests : E2ETestBase
         var page = new ConsolidationPage(Page, BaseUrl);
         await page.NavigateAsync();
 
-        // Assert: template card is rendered
-        var cardCount = await page.GetTemplateCardCountAsync();
-        Assert.True(cardCount >= 1, "Expected at least one template card");
+        // Assert: the refactoring scan row is rendered
+        var scanRowCount = await page.GetScanRowCountAsync();
+        Assert.True(scanRowCount >= 1, "Expected at least one refactoring scan row");
 
-        var cardTitle = await page.GetTemplateCardTitleAsync(0);
-        Assert.Equal("Consolidation Template", cardTitle);
+        var pipeline = await page.GetScanRowPipelineAsync(0);
+        Assert.Equal("Consolidation Template", pipeline);
 
         // Both buttons should be visible (template has brain + repo + issue providers)
         Assert.True(await page.IsBrainButtonVisibleAsync("Consolidation Template"));
@@ -279,19 +279,19 @@ public sealed class ConsolidationPageTests : E2ETestBase
         Assert.NotNull(rowText);
         Assert.Contains("Brain Consolidation", rowText);
         Assert.Contains("Succeeded", rowText, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(1, await Page.Locator(".monitoring-table tbody tr").Nth(0).Locator(".consolidation-status-succeeded").CountAsync());
+        Assert.Equal(1, await Page.Locator(".consolidation-history-table tbody tr").Nth(0).Locator(".consolidation-status-succeeded").CountAsync());
         Assert.Contains("Consolidated 3 files", rowText);
 
-        // Assert: template card shows new last-run status (Scenario 1 requirement).
-        // The card renders a <span class="consolidation-status-succeeded"> under the Brain
-        // Consolidation row for the template. Wait for the card to reflect the updated status
-        // because NavigateAsync may return before LoadDataAsync populates _lastRuns.
+        // Assert: the brain row shows the new last-review status (Scenario 1 requirement).
+        // The row renders a <span class="consolidation-status-succeeded"> for the brain that
+        // "S1 Template" uses. Wait for the row to reflect the updated status because
+        // NavigateAsync may return before LoadDataAsync populates _lastRuns.
         // Use Locator.WaitForAsync (which supports :has-text()) instead of WaitForFunctionAsync
         // (which runs in the browser's native JS engine and does not understand :has-text()).
-        // The locator is scoped to the "S1 Template" card, eliminating the TOCTOU gap between
+        // The locator is scoped to the "S1 Template" brain row, eliminating the TOCTOU gap between
         // the wait and the assertion.
         var cardStatusLocator = Page.Locator(
-            ".consolidation-card:has(.consolidation-card-title:has-text('S1 Template')) .consolidation-status-succeeded");
+            "[data-testid='consolidation-brain-row']:has-text('S1 Template') .consolidation-status-succeeded");
         await cardStatusLocator.WaitForAsync(new() { Timeout = 30_000 });
         Assert.True(await cardStatusLocator.CountAsync() > 0);
 
@@ -367,7 +367,7 @@ public sealed class ConsolidationPageTests : E2ETestBase
         Assert.NotNull(rowText);
         Assert.Contains("Brain Consolidation", rowText);
         Assert.Contains("Failed", rowText, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(1, await Page.Locator(".monitoring-table tbody tr").Nth(0).Locator(".consolidation-status-failed").CountAsync());
+        Assert.Equal(1, await Page.Locator(".consolidation-history-table tbody tr").Nth(0).Locator(".consolidation-status-failed").CountAsync());
         Assert.Contains("Brain provider unavailable", rowText);
 
         // Nothing should remain Pending or Running: verify via WorkItem status (not the
@@ -481,7 +481,7 @@ public sealed class ConsolidationPageTests : E2ETestBase
         var rowText = await page.GetRunHistoryRowTextAsync(0);
         Assert.NotNull(rowText);
         Assert.Contains("Succeeded", rowText, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(1, await Page.Locator(".monitoring-table tbody tr").Nth(0).Locator(".consolidation-status-succeeded").CountAsync());
+        Assert.Equal(1, await Page.Locator(".consolidation-history-table tbody tr").Nth(0).Locator(".consolidation-status-succeeded").CountAsync());
 
         // Assert: the two created issues were processed by the hub.
         // The Consolidation page does not render CreatedIssueInfo identifiers in the history row

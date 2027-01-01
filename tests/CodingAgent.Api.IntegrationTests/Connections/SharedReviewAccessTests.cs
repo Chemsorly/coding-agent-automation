@@ -103,8 +103,8 @@ public sealed class SharedReviewAccessTests(ConnectionsApiFactory api)
     public async Task AProjectAdminsReview_StartsUnderTheConnectionLock()
     {
         await using var host = api.WithWebHostBuilder(builder => Microsoft.AspNetCore.TestHost.WebHostBuilderExtensions.ConfigureTestServices(
-            builder, services => services.Replace(ServiceDescriptor.Singleton(sp => new ConnectionLock(
-                sp.GetRequiredService<IDistributedLockProvider>(), TimeProvider.System, TimeSpan.FromMilliseconds(50))))));
+            builder, services => services.Replace(ServiceDescriptor.Singleton(
+                sp => TestConnectionLock.Over(sp.GetRequiredService<IDistributedLockProvider>())))));
         var project = await api.ProjectAsync();
         var brain = await api.ConnectionAsync(ProviderKind.Repository, project, RepositoryRole.Brain);
         var template = await api.TemplateAsync(project, brain: brain.Id);
