@@ -852,7 +852,7 @@ To re-run Phase 1 after providing feedback:
 2. Remove `agent:state:review` and add `agent:epic`
 3. The pipeline picks up the epic on the next poll cycle
 4. The agent receives the full comment thread (including previous plan + your feedback) as context
-5. The existing plan comment is updated (not duplicated) with the revised plan
+5. The current plan comment is updated (not duplicated) with the revised plan, unless it is an epic review's comment, in which case a new plan comment is posted
 
 ### Error Recovery
 

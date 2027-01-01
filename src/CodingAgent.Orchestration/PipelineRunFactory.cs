@@ -55,8 +55,8 @@ public static class PipelineRunFactory
             consolidationRun.ProjectId = request.ProjectId?.ToString();
             consolidationRun.ProjectName = request.ProjectName;
             // Set consolidation-specific fields so the Consolidation page can populate
-            // _lastRuns per template and render the card status. Without these, IsSameScope
-            // never matches (ConsolidationType is null ≠ BrainConsolidation) and the card
+            // _lastRuns per brain and template and render their row status. Without these, ScopeOf
+            // never matches (ConsolidationType is null ≠ BrainConsolidation) and the row
             // always shows "Never run" even after a successful completion.
             consolidationRun.ConsolidationType = request.ConsolidationRunType;
             consolidationRun.ConsolidationTemplateId = request.ConsolidationTemplateId;

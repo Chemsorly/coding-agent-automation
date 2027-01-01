@@ -42,6 +42,7 @@ POST /api/ui/loop/start -> Ui: Ui.AnyAccess, Ui.GlobalOperate
 GET /api/ui/loop/status -> Ui: Ui.AnyAccess
 POST /api/ui/loop/stop -> Ui: Ui.AnyAccess, Ui.GlobalOperate
 GET /api/ui/me -> Ui: Ui.AnyAccess
+GET /api/ui/pipeline-names -> Ui: Ui.AnyAccess
 GET /api/ui/pipeline-settings -> Ui: Ui.AnyAccess
 GET /api/ui/pipelines -> Ui: Ui.AnyAccess
 GET /api/ui/projects -> Ui: Ui.AnyAccess

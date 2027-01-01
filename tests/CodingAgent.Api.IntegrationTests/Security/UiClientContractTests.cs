@@ -323,6 +323,7 @@ public sealed class UiClientContractTests(ApiWebApplicationFactory factory)
         var grant = TestUserTokens.Global(AccessRole.ReadOnly);
 
         (await Config(grant).GetProjectsAsync()).Should().NotBeNull();
+        (await Config(grant).GetPipelineNamesAsync()).Should().NotBeNull();
         (await Config(grant).GetPipelineSettingsAsync()).MaxRetries.Should().BeGreaterThanOrEqualTo(0);
         (await new UiMeClient(factory.CreateClient(), Token(grant)).GetAsync()).GlobalRole.Should().Be("readonly");
         (await new UiHealthClient(factory.CreateClient(), Token(grant)).GetAsync()).RedisConnected.Should().BeNull();

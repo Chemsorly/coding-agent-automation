@@ -528,7 +528,10 @@ public class AssignmentEnricher
         }
         else
         {
-            triage = await _triageStore.GetByIssueAsync(identity.IssueProviderConfigId, identity.IssueIdentifier, ct);
+            // ProviderConfigId rejects an empty string; an issue of an unnamed provider has no triage
+            triage = string.IsNullOrEmpty(identity.IssueProviderConfigId)
+                ? null
+                : await _triageStore.GetByIssueAsync(identity.IssueIdentifier, new ProviderConfigId(identity.IssueProviderConfigId), ct);
             if (triage is not null && triage.ProjectId != project.Id)
             {
                 // A tracker two projects poll: the earlier attempts belong to the other project and stay out of this run
