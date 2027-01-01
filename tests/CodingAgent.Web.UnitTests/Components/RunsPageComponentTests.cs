@@ -1,13 +1,17 @@
 using AwesomeAssertions;
 using Bunit;
 using CodingAgent.Api.Client;
+using CodingAgent.Contracts.Ui;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Services;
+using CodingAgent.Web.Ui;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 using Moq;
 
@@ -44,7 +48,9 @@ public class RunsPageComponentTests : BunitContext
         string initiatedBy = "manual",
         RunMode runMode = RunMode.New,
         RunOutcome? outcome = null,
-        bool running = false)
+        bool running = false,
+        string? issueProviderConfigId = null,
+        string? projectName = null)
     {
         var start = startedAt ?? DateTimeOffset.UtcNow.AddMinutes(-10);
         var end = completedAt ?? start.AddMinutes(5);
@@ -64,6 +70,8 @@ public class RunsPageComponentTests : BunitContext
             AgentId = "caa-agent-abc123",
             InitiatedBy = initiatedBy,
             RunMode = runMode,
+            IssueProviderConfigId = issueProviderConfigId,
+            ProjectName = projectName,
         };
     }
 
@@ -82,6 +90,7 @@ public class RunsPageComponentTests : BunitContext
             .ReturnsAsync(OnePage());
 
         Services.AddSingleton(_mockRunHistory.Object);
+        Services.AddPipelineNames();
         Services.AddSingleton(new CockpitState());
         // IJSRuntime is required by RefreshBar (injected via @inject IJSRuntime JS).
         Services.AddSingleton(Mock.Of<IJSRuntime>());
@@ -1596,5 +1605,147 @@ public class RunsPageComponentTests : BunitContext
         var cut = RenderRunsWith(MakeSummary("r1", startedAt: DateTimeOffset.UtcNow.AddSeconds(-30)));
 
         cut.FindAll(".monitoring-table tbody tr td")[^2].TextContent.Trim().Should().Be("just now");
+    }
+
+    // ── Issue #5230 — pipeline and project of a run ───────────────────────────
+
+    [Theory]
+    [InlineData(true, new[] { "Run", "Result", "Pipeline", "Type", "Initiated by", "Duration", "Cost", "When", "Links" })]
+    [InlineData(false, new[] { "Run", "Result", "Pipeline", "Type", "Initiated by", "Duration", "When", "Links" })]
+    public void RunsTable_HasTheColumnsInTheAcceptedOrder(bool hasUsage, string[] expected)
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", totalTokens: hasUsage ? 100 : 0)));
+
+        var cut = Render<Runs>();
+
+        var headers = cut.FindAll(".monitoring-table thead th").Select(HeaderLabel).ToList();
+        headers.Should().Equal(expected);
+
+        var cols = cut.FindAll(".monitoring-table colgroup col");
+        cols.Count.Should().Be(expected.Length);
+        cols[2].GetAttribute("style").Should().Be("width: 170px;");
+    }
+
+    [Fact]
+    public void RunsTable_ShowsThePipelineAndItsProject_WhenAllProjectsAreShown()
+    {
+        Services.AddPipelineNames(new UiPipelineName("t1", "alpha-api", true, "Alpha", "ip", "rp"));
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", issueProviderConfigId: "ip")));
+
+        var cut = Render<Runs>();
+
+        var cell = cut.Find("[data-testid='run-pipeline']");
+        cell.TextContent.Should().Contain("alpha-api");
+        var project = cell.QuerySelector(".pipeline-cell-project");
+        project.Should().NotBeNull();
+        project!.TextContent.Should().Be("Alpha");
+    }
+
+    [Fact]
+    public void RunsTable_LeavesTheProjectOut_WhenAProjectIsSelected()
+    {
+        Services.AddPipelineNames(new UiPipelineName("t1", "alpha-api", true, "Alpha", "ip", "rp"));
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", issueProviderConfigId: "ip", projectName: "Alpha")));
+        Services.GetRequiredService<CockpitState>().SetProject("p-alpha", "Alpha");
+
+        var cut = Render<Runs>();
+
+        var cell = cut.Find("[data-testid='run-pipeline']");
+        cell.TextContent.Trim().Should().Be("alpha-api");
+        cell.QuerySelector(".pipeline-cell-project").Should().BeNull();
+    }
+
+    [Fact]
+    public void RunsTable_RunWithoutAPipeline_ShowsItsProject()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", issueProviderConfigId: "triage", projectName: "Alpha")));
+
+        var cut = Render<Runs>();
+
+        var cell = cut.Find("[data-testid='run-pipeline']");
+        cell.TextContent.Trim().Should().Be("Alpha");
+        cell.QuerySelector(".pipeline-cell-project").Should().BeNull();
+    }
+
+    [Fact]
+    public void RunsTable_RunWithoutPipelineAndProject_ShowsADash()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", issueProviderConfigId: "triage")));
+
+        var cut = Render<Runs>();
+
+        var cell = cut.Find("[data-testid='run-pipeline']");
+        cell.TextContent.Trim().Should().Be("—");
+        cell.QuerySelector(".pipeline-cell-project").Should().BeNull();
+    }
+
+    [Fact]
+    public void RunsTable_ShowsTheRunsProject_WhenItDiffersFromThePipelinesProject()
+    {
+        Services.AddPipelineNames(new UiPipelineName("t1", "alpha-api", true, "Alpha", "ip", "rp"));
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", issueProviderConfigId: "ip", projectName: "Beta")));
+
+        var cut = Render<Runs>();
+
+        var cell = cut.Find("[data-testid='run-pipeline']");
+        cell.TextContent.Should().Contain("alpha-api");
+        cell.QuerySelector(".pipeline-cell-project")!.TextContent.Should().Be("Beta");
+    }
+
+    [Fact]
+    public void RunsTable_ShowsNoProjectLabel_WhenNeitherRunNorPipelineHasAProject()
+    {
+        Services.AddPipelineNames(new UiPipelineName("t1", "alpha-api", true, null, "ip", "rp"));
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", issueProviderConfigId: "ip")));
+
+        var cut = Render<Runs>();
+
+        var cell = cut.Find("[data-testid='run-pipeline']");
+        cell.TextContent.Should().Contain("alpha-api");
+        cell.QuerySelector(".pipeline-cell-project").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RunsTable_LoadsPipelineNamesWithThePageCancellationToken()
+    {
+        CancellationToken? received = null;
+        var config = new Mock<IUiConfigClient>();
+        config.Setup(c => c.GetPipelineNamesAsync(It.IsAny<CancellationToken>()))
+            .Callback<CancellationToken>(ct => received = ct)
+            .ReturnsAsync(Array.Empty<UiPipelineName>());
+        Services.AddSingleton(new PipelineNames(config.Object, NullLogger<PipelineNames>.Instance));
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1")));
+
+        var cut = Render<Runs>();
+
+        received.Should().NotBeNull();
+        received!.Value.IsCancellationRequested.Should().BeFalse();
+        await DisposeComponentsAsync();
+        received.Value.IsCancellationRequested.Should().BeTrue();
+    }
+
+    private static string HeaderLabel(AngleSharp.Dom.IElement th)
+    {
+        var button = th.QuerySelector(".sort-header");
+        var text = button is not null
+            ? string.Concat(button.ChildNodes.OfType<AngleSharp.Dom.IText>().Select(t => t.Data))
+            : string.Concat(th.ChildNodes.OfType<AngleSharp.Dom.IText>().Select(t => t.Data));
+        return text.Trim();
     }
 }
