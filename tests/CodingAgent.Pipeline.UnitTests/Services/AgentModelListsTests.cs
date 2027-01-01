@@ -25,11 +25,11 @@ public class AgentModelListsTests
     public void Normalize_TrimsNames_AndDropsBlankAutoAndDefault_Req1_2()
     {
         var entries = AgentModelLists.Normalize(
-            [Info("  sonnet  "), Info(""), Info("   "), Info("auto"), Info("AUTO"), Info("default"), Info("Default")],
+            [Info("  sonnet  "), Info(""), Info("   "), Info("auto"), Info("AUTO"), Info(" auto "), Info("default"), Info("Default")],
             out var dropped);
 
         entries.Select(e => e.Name).Should().Equal("sonnet");
-        dropped.Should().Be(6);
+        dropped.Should().Be(7);
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public class AgentModelListsTests
         var reported = new AgentModelInfo
         {
             ModelId = "opencode-go/deepseek-v4.1-flash",
-            Efforts = [" low ", "high", "auto", "very high", "high", "max", ""],
+            Efforts = [" low ", "high", "auto", " auto ", "AUTO", "very high", "high", "max", ""],
         };
 
         AgentModelLists.Normalize([reported], out _).Single().Efforts.Should().Equal("low", "high", "max");
@@ -139,6 +139,9 @@ public class AgentModelListsTests
 
     [Theory]
     [InlineData("auto", true)]
+    [InlineData("AUTO", true)]
+    [InlineData(" auto ", true)]
+    [InlineData("   ", true)]
     [InlineData("", true)]
     [InlineData(null, true)]
     [InlineData("sonnet", true)]
@@ -178,9 +181,13 @@ public class AgentModelListsTests
         => AgentModelLists.CarryOver("anthropic/claude-sonnet-4-6", List("claude", "claude-sonnet-4-6"))
             .Should().Be("claude-sonnet-4-6");
 
-    [Fact]
-    public void CarryOver_AutoStaysAuto_ReturnsNull_Req4_3()
-        => AgentModelLists.CarryOver("auto", List("kiro", "auto")).Should().BeNull();
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("AUTO")]
+    [InlineData(" auto ")]
+    [InlineData("   ")]
+    public void CarryOver_AutoOrBlank_ReturnsNull_Req4_3(string? model)
+        => AgentModelLists.CarryOver(model, List("kiro", "auto")).Should().BeNull();
 
     [Fact]
     public void CarryOver_WithoutAList_ReturnsNull_Req4_3()
