@@ -5,6 +5,9 @@ using AwesomeAssertions;
 using Moq;
 using Octokit;
 using CodingAgent.Infrastructure.GitHub;
+using WireMock.RequestBuilders;
+using WireMock.ResponseBuilders;
+using WireMock.Server;
 
 namespace CodingAgent.Infrastructure.UnitTests.GitHub;
 
@@ -164,6 +167,25 @@ public class GitHubRateLimitGaugeTests : IDisposable
         coreReadings[0].Value.Should().Be(4998, "gauge must reflect the most recent update");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhenDraftStateChanges_TheMutationIsRecordedAsGraphQlQuota(bool markReady)
+    {
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/v3/repos/owner/repo/pulls/7").UsingGet())
+            .RespondWith(JsonWithRemaining(4100, $$"""{"number":7,"node_id":"PR_node_7","draft":{{(markReady ? "true" : "false")}}}"""));
+        server.Given(Request.Create().WithPath("/graphql").UsingPost())
+            .RespondWith(JsonWithRemaining(1200, """{"data":{}}"""));
+
+        await using var provider = new GitHubRepositoryProvider(
+            new GitHubConnectionInfo(server.Url!, "owner", "repo"), "token", "main");
+        await provider.UpdatePullRequestAsync(7, null, markReady, CancellationToken.None);
+
+        _listener.RecordObservableInstruments();
+        _gaugeMeasurements.OrderBy(m => m.Resource).Should().Equal(("core", 4100d), ("graphql", 1200d));
+    }
+
     // ── Refused (rate-limited) call ───────────────────────────────────────────
 
     [Fact]
@@ -198,6 +220,15 @@ public class GitHubRateLimitGaugeTests : IDisposable
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static IResponseBuilder JsonWithRemaining(int remaining, string body) =>
+        Response.Create()
+            .WithStatusCode(200)
+            .WithHeader("Content-Type", "application/json")
+            .WithHeader("X-RateLimit-Limit", "5000")
+            .WithHeader("X-RateLimit-Remaining", remaining.ToString())
+            .WithHeader("X-RateLimit-Reset", DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds().ToString())
+            .WithBody(body);
 
     private static IResponse CreateRateLimitResponse()
     {

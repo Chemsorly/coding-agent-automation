@@ -24,6 +24,7 @@ public class PostReviewFindingsStepInlineTests : IDisposable
     private readonly CaptureSink _sink = new();
     private readonly Serilog.ILogger _logger;
     private readonly List<CancellationTokenSource> _tokenSources = new();
+    private readonly List<string> _workspaces = new();
 
     private const string NoLocationFindings = "[CRITICAL] — General security concern without file reference";
     private const string LocatedFindings = "[CRITICAL] src/Service.cs:42 — SQL injection vulnerability";
@@ -112,9 +113,10 @@ public class PostReviewFindingsStepInlineTests : IDisposable
         Agents = new[] { new ReviewAgent { Name = agentName, Prompt = "Review the change" } }
     };
 
-    private static PipelineRun BuildRunWithFindings(string securityBotOutput = NoLocationFindings)
+    private static PipelineRun BuildRunWithFindings(
+        string securityBotOutput = NoLocationFindings, string workspacePath = "/workspace")
     {
-        var run = BuildRun();
+        var run = BuildRun(workspacePath: workspacePath);
         run.SetCodeReviewCounts(1, 0, 0);
         run.CodeReviewAgentFindings["SecurityBot"] = securityBotOutput;
         return run;
@@ -176,14 +178,35 @@ public class PostReviewFindingsStepInlineTests : IDisposable
             It.IsAny<AgentPhaseContext>(), It.IsAny<ReviewerConfiguration>(),
             It.IsAny<string>(), It.IsAny<CancellationToken>()), times);
 
-    private List<ReviewSubmission> CaptureSubmissions()
+    /// <summary>Records every submission with comments; <paramref name="rejectedWith"/> makes the provider refuse it.</summary>
+    private List<ReviewSubmission> CaptureSubmissions(string? rejectedWith = null)
     {
         var submissions = new List<ReviewSubmission>();
         _repoProvider.Setup(r => r.SubmitPullRequestReviewAsync(
                 42, It.IsAny<ReviewSubmission>(), It.IsAny<CancellationToken>()))
             .Callback<int, ReviewSubmission, CancellationToken>((_, submission, _) => submissions.Add(submission))
-            .Returns(Task.CompletedTask);
+            .Returns(() => rejectedWith is null
+                ? Task.CompletedTask
+                : Task.FromException(new HttpRequestException(rejectedWith)));
         return submissions;
+    }
+
+    /// <summary>
+    /// Records every body-only review. On the bot's own pull request GitHub refuses a request for changes.
+    /// </summary>
+    private List<(string Body, PullRequestReviewType Type)> CaptureBodyOnlyReviews(bool ownPullRequest = false)
+    {
+        var reviews = new List<(string Body, PullRequestReviewType Type)>();
+        _repoProvider.Setup(r => r.SubmitPullRequestReviewAsync(
+                42, It.IsAny<string>(), It.IsAny<PullRequestReviewType>(), It.IsAny<CancellationToken>()))
+            .Returns<int, string, PullRequestReviewType, CancellationToken>((_, body, type, _) =>
+            {
+                reviews.Add((body, type));
+                return ownPullRequest && type == PullRequestReviewType.RequestChanges
+                    ? Task.FromException(new HttpRequestException(OwnPrRefusal))
+                    : Task.CompletedTask;
+            });
+        return reviews;
     }
 
     /// <summary>One review was submitted, with the comment that <see cref="LocatedFindings"/> turns into.</summary>
@@ -880,8 +903,252 @@ public class PostReviewFindingsStepInlineTests : IDisposable
         prompt.Contains('§').Should().Be(!cut);
     }
 
+    // ─── (p) What the posted review says about its inline comments ────────────
+
+    private const string FailedNotice =
+        "⚠️ The inline comments could not be posted. All findings are in this review body.";
+
+    private const string SkippedNotice =
+        "⚠️ The follow-up for missing file and line references was skipped, so some findings have no inline comment.";
+
+    private const string OwnPrRefusal = "Can not request changes on your own pull request";
+    private const string OutsideDiffFindings = "[CRITICAL] src/Other.cs:7 — Outside the diff";
+
+    private static string PostedNotice(int count) => $"📍 **{count} inline comment(s) posted.**";
+
+    /// <summary>Checks all three notices, so that a notice which does not belong there fails the test too.</summary>
+    private static void AssertNotices(string body, int? posted = null, bool failed = false, bool skipped = false)
+    {
+        if (posted is { } count)
+            body.Should().Contain(PostedNotice(count));
+        else
+            body.Should().NotContain("inline comment(s) posted");
+
+        if (failed)
+            body.Should().Contain(FailedNotice);
+        else
+            body.Should().NotContain("could not be posted");
+
+        if (skipped)
+            body.Should().Contain(SkippedNotice);
+        else
+            body.Should().NotContain("was skipped");
+    }
+
+    /// <summary>Checks that a body still is the review: the marker that later runs search for, and the finding.</summary>
+    private static void AssertHoldsReview(string body, string finding)
+    {
+        body.Should().StartWith(CommentMarkers.PrReview);
+        body.Should().Contain(finding);
+    }
+
+    /// <summary>A temporary workspace whose diff adds exactly the given lines.</summary>
+    private string WorkspaceWithDiff(params (string Path, int Line)[] addedLines)
+    {
+        var workspace = Directory.CreateTempSubdirectory("review-notice-").FullName;
+        _workspaces.Add(workspace);
+        var diffPath = Path.Combine(workspace, AgentWorkspacePaths.FullDiffFilePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(diffPath)!);
+        File.WriteAllText(diffPath, string.Concat(addedLines.Select(added =>
+            $"diff --git a/{added.Path} b/{added.Path}\n--- a/{added.Path}\n+++ b/{added.Path}\n" +
+            $"@@ -{added.Line},0 +{added.Line} @@\n+added line\n")));
+        return workspace;
+    }
+
+    /// <summary>SecurityBot names a line. StyleBot does not, and without the issue its follow-up is skipped.</summary>
+    private PipelineStepContext BuildContextWithOneCommentAndOneSkippedFollowUp()
+    {
+        var run = BuildRunWithFindings(LocatedFindings);
+        run.CodeReviewAgentsRun = new[] { "SecurityBot", "StyleBot" };
+        run.CodeReviewAgentFindings["StyleBot"] = "[WARNING] — Naming is inconsistent";
+        return BuildFollowUpContext(run, maxRetries: 1, withIssue: false);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_InlineSubmissionRejected_RetryBodyNamesTheFailureAndNoCount()
+    {
+        var run = BuildRunWithFindings(LocatedFindings);
+        var submissions = CaptureSubmissions(rejectedWith: "422 Validation Failed");
+        var bodyOnly = CaptureBodyOnlyReviews();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContext(run, supportsInline: true, inlineEnabled: true), CancellationToken.None);
+
+        AssertNotices(submissions.Should().ContainSingle().Subject.Body, posted: 1);
+        var retryBody = bodyOnly.Should().ContainSingle().Subject.Body;
+        AssertNotices(retryBody, failed: true);
+        AssertHoldsReview(retryBody, LocatedFindings);
+        retryBody.Should().NotContain("422 Validation Failed");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_InlineSubmissionAccepted_BodyCountsTheSubmittedComments()
+    {
+        // Four findings make three comments (two share a line), and the diff holds the lines of two of them.
+        var workspace = WorkspaceWithDiff(("src/Service.cs", 42), ("src/Auth.cs", 10));
+        var run = BuildRunWithFindings(
+            "[CRITICAL] src/Service.cs:42 — SQL injection\n" +
+            "[WARNING] src/Service.cs:42 — Input is not validated\n" +
+            "[CRITICAL] src/Auth.cs:10 — Missing auth check\n" +
+            OutsideDiffFindings, workspace);
+        var submissions = CaptureSubmissions();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContext(run, supportsInline: true, inlineEnabled: true), CancellationToken.None);
+
+        var submission = submissions.Should().ContainSingle().Subject;
+        submission.Comments.Should().HaveCount(2);
+        AssertNotices(submission.Body, posted: 2);
+        AssertHoldsReview(submission.Body, OutsideDiffFindings);
+    }
+
+    [Theory]
+    [InlineData(NoLocationFindings)]  // no finding names a line
+    [InlineData(OutsideDiffFindings)] // the diff filter removes the only comment
+    public async Task ExecuteAsync_NoCommentToSubmit_BodyCarriesNoNotice(string findings)
+    {
+        var run = BuildRunWithFindings(findings, WorkspaceWithDiff(("src/Service.cs", 42)));
+        var submissions = CaptureSubmissions();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContext(run, supportsInline: true, inlineEnabled: true, maxRetries: 0), CancellationToken.None);
+
+        var submission = submissions.Should().ContainSingle().Subject;
+        submission.Comments.Should().BeEmpty();
+        AssertNotices(submission.Body);
+    }
+
+    [Theory]
+    [InlineData(NoLocationFindings)]
+    [InlineData(OutsideDiffFindings)]
+    public async Task ExecuteAsync_ReviewWithoutCommentsRefusedOnOwnPullRequest_BodyCarriesNoNotice(string findings)
+    {
+        var run = BuildRunWithFindings(findings, WorkspaceWithDiff(("src/Service.cs", 42)));
+        CaptureSubmissions(rejectedWith: OwnPrRefusal);
+        var bodyOnly = CaptureBodyOnlyReviews(ownPullRequest: true);
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContext(run, supportsInline: true, inlineEnabled: true, maxRetries: 0), CancellationToken.None);
+
+        bodyOnly.Select(r => r.Type).Should().Equal(PullRequestReviewType.RequestChanges, PullRequestReviewType.Comment);
+        AssertNotices(bodyOnly[^1].Body);
+        run.InlineCommentsDegraded.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_FollowUpSkipped_BodySaysSoAndNamesNoCount()
+    {
+        var run = BuildRunWithFindings();
+        var submissions = CaptureSubmissions();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildFollowUpContext(run, maxRetries: 1, withIssue: false), CancellationToken.None);
+
+        AssertNotices(submissions.Should().ContainSingle().Subject.Body, skipped: true);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_FollowUpSkippedAndReviewRefusedOnOwnPullRequest_FinalBodyNamesOnlyTheSkip()
+    {
+        var run = BuildRunWithFindings();
+        CaptureSubmissions(rejectedWith: OwnPrRefusal);
+        var bodyOnly = CaptureBodyOnlyReviews(ownPullRequest: true);
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildFollowUpContext(run, maxRetries: 1, withIssue: false), CancellationToken.None);
+
+        bodyOnly.Select(r => r.Type).Should().Equal(PullRequestReviewType.RequestChanges, PullRequestReviewType.Comment);
+        AssertNotices(bodyOnly[^1].Body, skipped: true);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_FollowUpSkippedForOneAgent_BodyCountsTheCommentOfTheOther()
+    {
+        var submissions = CaptureSubmissions();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContextWithOneCommentAndOneSkippedFollowUp(), CancellationToken.None);
+
+        var body = submissions.Should().ContainSingle().Subject.Body;
+        AssertNotices(body, posted: 1, skipped: true);
+        body.Should().Contain(PostedNotice(1) + Environment.NewLine + Environment.NewLine + SkippedNotice);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_FollowUpSkippedAndSubmissionRejected_RetryBodyNamesBoth()
+    {
+        CaptureSubmissions(rejectedWith: "422 Validation Failed");
+        var bodyOnly = CaptureBodyOnlyReviews();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContextWithOneCommentAndOneSkippedFollowUp(), CancellationToken.None);
+
+        AssertNotices(bodyOnly.Should().ContainSingle().Subject.Body, failed: true, skipped: true);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_OwnPullRequest_FinalCommentReviewNamesTheFailure()
+    {
+        var run = BuildRunWithFindings(LocatedFindings);
+        CaptureSubmissions(rejectedWith: OwnPrRefusal);
+        var bodyOnly = CaptureBodyOnlyReviews(ownPullRequest: true);
+
+        var result = await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContext(run, supportsInline: true, inlineEnabled: true), CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        bodyOnly.Select(r => r.Type).Should().Equal(PullRequestReviewType.RequestChanges, PullRequestReviewType.Comment);
+        AssertNotices(bodyOnly[^1].Body, failed: true);
+        AssertHoldsReview(bodyOnly[^1].Body, LocatedFindings);
+    }
+
+    [Theory]
+    [InlineData(true, false)] // inline comments are switched off
+    [InlineData(false, true)] // the provider does not support them
+    public async Task ExecuteAsync_WithoutInlineComments_BodyCarriesNoNotice(bool supportsInline, bool inlineEnabled)
+    {
+        var run = BuildRunWithFindings(LocatedFindings);
+        var bodyOnly = CaptureBodyOnlyReviews();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContext(run, supportsInline, inlineEnabled), CancellationToken.None);
+
+        var body = bodyOnly.Should().ContainSingle().Subject.Body;
+        AssertHoldsReview(body, LocatedFindings);
+        AssertNotices(body);
+        // Only the provider without inline support gets the locations listed in the body.
+        const string locationSection = "### 📍 Findings by Location";
+        if (supportsInline)
+        {
+            body.Should().NotContain(locationSection);
+        }
+        else
+        {
+            body.Should().Contain(locationSection);
+            body[body.IndexOf(locationSection, StringComparison.Ordinal)..].Should()
+                .Contain("#### src/Service.cs").And.Contain("Line 42: SQL injection vulnerability");
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NoReviewerRan_BodyIsOnlyTheSkipReason()
+    {
+        var run = BuildRun();
+        run.CodeReviewAgentsRun = Array.Empty<string>();
+        run.CodeReviewSkipReason = "No reviewer matches the labels of this repository.";
+        var submissions = CaptureSubmissions();
+
+        await new PostReviewFindingsStep().ExecuteAsync(
+            BuildContext(run, supportsInline: true, inlineEnabled: true), CancellationToken.None);
+
+        submissions.Should().ContainSingle().Which.Body.Should()
+            .Be($"{CommentMarkers.PrReview}\n{run.CodeReviewSkipReason}");
+    }
+
     public void Dispose()
     {
+        foreach (var workspace in _workspaces)
+            Directory.Delete(workspace, recursive: true);
         foreach (var cts in _tokenSources)
             cts.Dispose();
         (_logger as IDisposable)?.Dispose();
