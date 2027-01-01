@@ -227,7 +227,7 @@ internal class CodeReviewOrchestrator
             $"⚠️ Code review iteration {i + 1}: all review agents failed — no findings produced");
         context.Callbacks.NotifyChange();
         if (acceptanceTask is not null && await acceptanceTask is { } unusedAcceptanceResult)
-            run.AccumulateTokenUsage(unusedAcceptanceResult, phase: "acceptance_criteria");
+            run.AccumulateTokenUsage(unusedAcceptanceResult, phase: PipelineTelemetry.RunPhases.AcceptanceCriteria);
         return true;
     }
 
@@ -346,7 +346,7 @@ internal class CodeReviewOrchestrator
         if (acResult is null)
             return 0;
 
-        run.AccumulateTokenUsage(acResult, phase: "acceptance_criteria");
+        run.AccumulateTokenUsage(acResult, phase: PipelineTelemetry.RunPhases.AcceptanceCriteria);
         run.AcceptanceCriteriaReport = await AcceptanceCriteriaParser.ParseAsync(
             run.WorkspacePath!, _logger, ct) ?? run.AcceptanceCriteriaReport;
 
@@ -403,7 +403,7 @@ internal class CodeReviewOrchestrator
         if (result is null)
             return;
 
-        run.AccumulateTokenUsage(result, phase: "acceptance_criteria");
+        run.AccumulateTokenUsage(result, phase: PipelineTelemetry.RunPhases.AcceptanceCriteria);
 
         var report = await AcceptanceCriteriaParser.ParseAsync(run.WorkspacePath!, _logger, ct);
         if (report is null)
@@ -527,6 +527,12 @@ internal class CodeReviewOrchestrator
     }
 
     /// <summary>
+    /// The phase key of a reviewer's calls. A call books its session (in <see cref="AgentStallMonitor"/>) and its
+    /// tokens under the same key.
+    /// </summary>
+    private static string ReviewPhase(string agentName) => $"review_{agentName}";
+
+    /// <summary>
     /// Merges a single successful review agent result into the shared accumulation state:
     /// token usage, severity counts, findings text, agent findings dictionary, log, and chat history.
     /// Returns the agent's critical finding count for caller accumulation.
@@ -545,7 +551,7 @@ internal class CodeReviewOrchestrator
         var run = context.Run;
         var config = context.Config;
 
-        run.AccumulateTokenUsage(result.AgentResult, phase: $"review_{agent.Name}");
+        run.AccumulateTokenUsage(result.AgentResult, phase: ReviewPhase(agent.Name));
         run.AddCodeReviewCounts(result.Severity.Critical, result.Severity.Warning, result.Severity.Suggestion);
 
         if (!string.IsNullOrEmpty(result.FindingsText))
@@ -609,7 +615,7 @@ internal class CodeReviewOrchestrator
 
             if (result.Failed)
             {
-                run.AccumulateTokenUsage(result.AgentResult, phase: $"review_{agent.Name}");
+                run.AccumulateTokenUsage(result.AgentResult, phase: ReviewPhase(agent.Name));
                 crashCount++;
                 _logger.Warning("Pipeline {RunId} sequential review agent '{AgentName}' failed: {Error}",
                     run.RunId, agent.Name, result.Error);
@@ -675,13 +681,7 @@ internal class CodeReviewOrchestrator
 
             if (result.Failed)
             {
-                // NOTE: [WARNING] This AccumulateTokenUsage call is not exercised by any test.
-                // SupportsParallelExecution is hardcoded to false in the test class constructor, so
-                // all three new tests (issue #3649) run through the sequential dispatcher only. A
-                // regression that removes or misplaces this call in the parallel path would go
-                // undetected. Add a parallel-path test with SupportsParallelExecution = true and a
-                // non-zero-exit agent that has a non-null Usage to cover this branch.
-                run.AccumulateTokenUsage(result.AgentResult, phase: $"review_{agent.Name}");
+                run.AccumulateTokenUsage(result.AgentResult, phase: ReviewPhase(agent.Name));
                 crashCount++;
                 _logger.Warning("Pipeline {RunId} parallel review agent '{AgentName}' failed: {Error}",
                     run.RunId, agent.Name, result.Error);
@@ -730,7 +730,7 @@ internal class CodeReviewOrchestrator
                 },
                 line => context.Callbacks.EmitOutputLine($"[AcceptanceCriteria] {line}"),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "code_review",
+                phase: PipelineTelemetry.RunPhases.AcceptanceCriteria,
                 ct: ct);
 
             _logger.Information(
@@ -822,7 +822,7 @@ internal class CodeReviewOrchestrator
             },
             line => context.Callbacks.EmitOutputLine($"[{agent.Name}] {line}"),
             reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-            phase: "code_review",
+            phase: ReviewPhase(agent.Name),
             ct: ct);
 
         if (reviewResult.ExitCode != 0)

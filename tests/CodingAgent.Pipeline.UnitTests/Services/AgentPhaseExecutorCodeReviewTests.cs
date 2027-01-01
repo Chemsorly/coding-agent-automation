@@ -650,7 +650,8 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         // The iteration returns without using the check's report, but the check ran, so its tokens are counted.
         _run.AcceptanceCriteriaReport.Should().BeNull();
         _run.CodeReviewCriticalCount.Should().Be(0);
-        _run.Metrics.PhaseBreakdown.Should().ContainKey("acceptance_criteria");
+        AssertPhase("acceptance_criteria", sessions: 1, tokens: 15);
+        _run.Metrics.PhaseBreakdown.Should().NotContainKey("code_review");
     }
 
     [Fact]
@@ -1647,6 +1648,11 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         // Assert: the re-check's call is charged to the run. 5 calls × 150 tokens = 750; without the
         // re-check's AccumulateTokenUsage the total would be the 4 pre-existing calls' 600.
         _run.TotalTokens.Should().Be(750);
+
+        // Assert: the check and the re-check book their sessions and their tokens in one entry.
+        AssertPhase("acceptance_criteria", sessions: 2, tokens: 300);
+        AssertPhase("review_Correctness", sessions: 1, tokens: 150);
+        _run.Metrics.PhaseBreakdown.Should().NotContainKey("code_review");
     }
 
     [Fact]
@@ -2190,6 +2196,88 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         // Assert: fix agent was dispatched under the fix_warnings phase key
         _run.Metrics.PhaseBreakdown.Should().ContainKey("fix_warnings",
             "SendFixAndBreak (warnings-only findings) must record the fix_warnings phase key in PhaseBreakdown");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunReviewLoop_AcceptanceCheckAndReviewers_BookSessionAndTokensUnderOneKey(bool parallel)
+    {
+        _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(parallel);
+        SetupAgentReportingTokensPerCall();
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null }
+        };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("AgentA", "AgentB"));
+
+        VerifyReviewersLaunchedInParallel(parallel);
+        _run.Metrics.PhaseBreakdown.Keys.Should().BeEquivalentTo(
+            new[] { "acceptance_criteria", "review_AgentA", "review_AgentB", "review_summary" });
+        AssertPhase("acceptance_criteria", sessions: 1, tokens: 100);
+        AssertPhase("review_AgentA", sessions: 1, tokens: 200);
+        AssertPhase("review_AgentB", sessions: 1, tokens: 300);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunReviewLoop_FailedReviewer_BooksSessionAndTokensUnderOneKey(bool parallel)
+    {
+        _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(parallel);
+        // AgentA exits non-zero without a findings file, so it takes the failed-reviewer path.
+        SetupAgentReportingTokensPerCall(agentAExitCode: 4);
+
+        var config = _config with { CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null } };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("AgentA", "AgentB"));
+
+        VerifyReviewersLaunchedInParallel(parallel);
+        _run.ChatHistory.Should().Contain(e => e.Content.StartsWith("Review agent 'AgentA' failed:"));
+        _run.Metrics.PhaseBreakdown.Keys.Should().BeEquivalentTo(
+            new[] { "review_AgentA", "review_AgentB", "review_summary" });
+        AssertPhase("review_AgentA", sessions: 1, tokens: 200);
+        AssertPhase("review_AgentB", sessions: 1, tokens: 300);
+    }
+
+    /// <summary>
+    /// Every agent call reports a token count of its own, so tokens booked under the wrong key show up. The result
+    /// depends on the prompt, not on the call order, which is not fixed when the calls run in parallel.
+    /// </summary>
+    private void SetupAgentReportingTokensPerCall(int agentAExitCode = 0) =>
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((req, _, _) =>
+            {
+                var (tokens, exitCode) = req.Prompt switch
+                {
+                    var p when p.StartsWith(ReviewSummaryPromptStart) => (1, 0),
+                    var p when p.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath) => (100, 0),
+                    var p when p.Contains("Review as AgentA") => (200, agentAExitCode),
+                    var p when p.Contains("Review as AgentB") => (300, 0),
+                    var p => throw new InvalidOperationException($"Unexpected prompt: {p}")
+                };
+                return Task.FromResult(new AgentResult
+                {
+                    ExitCode = exitCode,
+                    OutputLines = Array.Empty<string>(),
+                    Usage = new TokenUsage { InputTokens = tokens }
+                });
+            });
+
+    private void VerifyReviewersLaunchedInParallel(bool parallel) =>
+        _mockCallbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("review agents in parallel"))),
+            parallel ? Times.Once() : Times.Never());
+
+    /// <summary>Asserts that the phase's entry holds both the sessions and the tokens of its calls.</summary>
+    private void AssertPhase(string key, int sessions, long tokens)
+    {
+        var entry = _run.Metrics.PhaseBreakdown.Should().ContainKey(key).WhoseValue;
+        entry.SessionCount.Should().Be(sessions, "the sessions of {0} are booked under its key", key);
+        entry.Tokens.Should().Be(tokens, "the tokens of {0} are booked under its key", key);
     }
 
     #endregion
