@@ -2951,10 +2951,10 @@ public class RunPageReconnectTests : BunitContext
 
     /// <summary>
     /// A snapshot fills the sidebar model and keeps the known start time when it has none. The next snapshot (sent again
-    /// after a reconnect) replaces the chat and gate histories instead of adding to them.
+    /// after a reconnect) replaces the gate history instead of adding to it.
     /// </summary>
     [Fact]
-    public async Task RunPage_SnapshotMessage_FillsTheSidebar_AndTheNextOneReplacesTheHistories()
+    public async Task RunPage_SnapshotMessage_FillsTheSidebar_AndTheNextOneReplacesTheGateHistory()
     {
         var runId = Guid.NewGuid().ToString();
         var summary = MakeActiveSummary(runId);
@@ -2969,16 +2969,14 @@ public class RunPageReconnectTests : BunitContext
         model.BranchName.Should().BeNull();
         model.PullRequestUrl.Should().BeNull();
         model.CodeReviewCriticalCount.Should().Be(0);
-        model.ChatHistory.Should().BeEmpty();
         model.QualityGateHistory.Should().BeEmpty();
         HeaderStep(cut).Should().Be("at Analyzing Code");
 
         await cut.InvokeAsync(() => hub.Snapshot(runId, first));
 
-        // Every field the page takes over, so that a dropped one fails here. The histories are compared in order below.
+        // Every field the page takes over, so that a dropped one fails here. The gate history is compared in order below.
         model.Should().BeEquivalentTo(first, options => options
             .Excluding(s => s.QualityGateHistory)
-            .Excluding(s => s.ChatHistory)
             .Excluding(s => s.StartedAtOffset)
             // Not on the sidebar model.
             .Excluding(s => s.BrainRepoUsed)
@@ -2989,43 +2987,18 @@ public class RunPageReconnectTests : BunitContext
             .Excluding(s => s.IssueTitle)
             .Excluding(s => s.BrainProviderConfigId));
         model.QualityGateHistory.Should().Equal(first.QualityGateHistory);
-        model.ChatHistory.Should().Equal(first.ChatHistory);
         model.StartedAtOffset.Should().Be(summary.StartedAtOffset);
         HeaderStep(cut).Should().Be("at Reviewing Code");
 
         var second = first with
         {
             QualityGateHistory = [MakeReport(compiles: true)],
-            ChatHistory = [new ChatEntry { Role = ChatRole.System, Content = "resumed" }],
             StartedAtOffset = summary.StartedAtOffset.AddMinutes(-7),
         };
         await cut.InvokeAsync(() => hub.Snapshot(runId, second));
 
         model.QualityGateHistory.Should().Equal(second.QualityGateHistory);
-        model.ChatHistory.Should().Equal(second.ChatHistory);
         model.StartedAtOffset.Should().Be(second.StartedAtOffset);
-    }
-
-    /// <summary>Chat entries are not rendered for a live run, so they are asserted on the sidebar model.</summary>
-    [Fact]
-    public async Task RunPage_ChatMessages_AreAddedInTheOrderTheyArrive()
-    {
-        var runId = Guid.NewGuid().ToString();
-        var (cut, hub, _) = OpenLiveRun(MakeActiveSummary(runId));
-        var model = SidebarModel(cut);
-
-        await cut.InvokeAsync(() => hub.Chat(Guid.NewGuid().ToString(), ChatRole.User, "another run"));
-
-        model.ChatHistory.Should().BeEmpty();
-
-        await cut.InvokeAsync(() => hub.Chat(runId, ChatRole.User, "first"));
-        await cut.InvokeAsync(() => hub.Chat(runId, ChatRole.Agent, "second"));
-        await cut.InvokeAsync(() => hub.Chat(runId, ChatRole.System, "third"));
-
-        model.ChatHistory.Select(e => (e.Role, e.Content)).Should().Equal(
-            (ChatRole.User, "first"),
-            (ChatRole.Agent, "second"),
-            (ChatRole.System, "third"));
     }
 
     [Fact]
@@ -3131,7 +3104,6 @@ public class RunPageReconnectTests : BunitContext
         public Action<string, PipelineStep, DateTimeOffset> Step { get; set; } = null!;
         public Action<string, RunStateSnapshot> Snapshot { get; set; } = null!;
         public Action<string, JobCompletionPayload> Completed { get; set; } = null!;
-        public Action<string, ChatRole, string> Chat { get; set; } = null!;
         public Action<string, QualityGateReport> QualityGate { get; set; } = null!;
         public Dictionary<string, Mock<IDisposable>> Subscriptions { get; } = [];
     }
@@ -3144,7 +3116,6 @@ public class RunPageReconnectTests : BunitContext
         Capture<string, PipelineStep, DateTimeOffset>(mockHub, hub, HubMethodNames.OnStepTransition, h => hub.Step = h);
         Capture<string, RunStateSnapshot>(mockHub, hub, HubMethodNames.OnRunStateSnapshot, h => hub.Snapshot = h);
         Capture<string, JobCompletionPayload>(mockHub, hub, HubMethodNames.OnRunCompleted, h => hub.Completed = h);
-        Capture<string, ChatRole, string>(mockHub, hub, HubMethodNames.OnChatEntry, h => hub.Chat = h);
         Capture<string, QualityGateReport>(mockHub, hub, HubMethodNames.OnQualityGateResult, h => hub.QualityGate = h);
         return hub;
     }
@@ -3238,11 +3209,6 @@ public class RunPageReconnectTests : BunitContext
         FailureReason = "quality gates failed",
         ModelName = "claude-test",
         RepositoryName = "owner/repo",
-        ChatHistory =
-        [
-            new ChatEntry { Role = ChatRole.User, Content = "start" },
-            new ChatEntry { Role = ChatRole.Agent, Content = "working" },
-        ],
     };
 
     private static PipelineRunSummary MakeActiveSummary(string runId)
