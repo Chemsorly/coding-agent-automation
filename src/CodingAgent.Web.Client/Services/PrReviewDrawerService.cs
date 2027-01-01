@@ -28,13 +28,7 @@ public sealed class PrReviewDrawerService : IPrReviewDrawerService, IDisposable
 
         _prDrawer = new DrawerStateService<PullRequestSummary>(
             t => LoadPrDrawerPageAsync(t, 1),
-            LoadPrDrawerLabelsAsync,
-            // NOTE: [WARNING] This callback throws InvalidOperationException rather than returning a
-            // graceful error tuple. Any code path that calls DrawerState.DispatchAsync() directly
-            // (e.g., a Blazor component bound to the DrawerState property) will receive an unhandled
-            // runtime exception. Consider returning (false, "Use DispatchFromPrDrawerAsync", null)
-            // instead of throwing.
-            (pr, template) => throw new InvalidOperationException("Use DispatchFromPrDrawerAsync on the coordinator"));
+            LoadPrDrawerLabelsAsync);
     }
 
     // ── IPrReviewDrawerService ──
@@ -130,28 +124,13 @@ public sealed class PrReviewDrawerService : IPrReviewDrawerService, IDisposable
     }
 
     public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr)
-        => DispatchForDrawerTemplateAsync(template => DispatchPrReviewAsync(pr, template));
+        => _prDrawer.DispatchAsync(template => DispatchPrReviewAsync(pr, template));
 
     public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchReworkFromPrDrawerAsync(PullRequestSummary pr)
     {
         ArgumentNullException.ThrowIfNull(pr);
-        return DispatchForDrawerTemplateAsync(template => DrawerDispatchHelper.DispatchAsync(
+        return _prDrawer.DispatchAsync(template => DrawerDispatchHelper.DispatchAsync(
             () => _dispatch.DispatchPullRequestReworkAsync(template.Id, pr.Number, CancellationToken.None)));
-    }
-
-    /// <summary>Dispatches for the drawer's template; the drawer shows that it is dispatching while this runs.</summary>
-    private async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchForDrawerTemplateAsync(
-        Func<PipelineJobTemplate, Task<(bool Success, string? Error, string? SuccessMessage)>> dispatch)
-    {
-        _prDrawer.IsDispatching = true;
-        try
-        {
-            if (_prDrawer.Template == null)
-                return (false, "No template selected. Please select a template first.", null);
-
-            return await dispatch(_prDrawer.Template);
-        }
-        finally { _prDrawer.IsDispatching = false; }
     }
 
     // ── Cross-drawer coordination ──

@@ -29,12 +29,6 @@ public sealed class EpicDrawerService : IEpicDrawerService, IDisposable
         _epicDrawer = new DrawerStateService<IssueSummary>(
             t => LoadEpicDrawerIssuesAsync(t, 1),
             LoadEpicDrawerLabelsAsync,
-            // NOTE: [WARNING] This callback throws InvalidOperationException rather than returning a
-            // graceful error tuple. Any code path that calls DrawerState.DispatchAsync() directly
-            // (e.g., a Blazor component bound to the DrawerState property) will receive an unhandled
-            // runtime exception. Consider returning (false, "Use DispatchFromEpicDrawerAsync", null)
-            // instead of throwing.
-            (issue, template) => throw new InvalidOperationException("Use DispatchFromEpicDrawerAsync on the coordinator"),
             closeOnDispatch: true);
     }
 
@@ -133,21 +127,8 @@ public sealed class EpicDrawerService : IEpicDrawerService, IDisposable
             });
     }
 
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromEpicDrawerAsync(IssueSummary issue)
-    {
-        _epicDrawer.IsDispatching = true;
-        try
-        {
-            if (_epicDrawer.Template == null)
-                return (false, "No template selected. Please select a template first.", null);
-
-            var (success, error, successMessage) = await DispatchDecompositionAsync(issue, _epicDrawer.Template);
-            if (success)
-                _epicDrawer.Close();
-            return (success, error, successMessage);
-        }
-        finally { _epicDrawer.IsDispatching = false; }
-    }
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromEpicDrawerAsync(IssueSummary issue)
+        => _epicDrawer.DispatchAsync(template => DispatchDecompositionAsync(issue, template));
 
     // ── Cross-drawer coordination ──
 
