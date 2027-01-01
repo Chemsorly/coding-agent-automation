@@ -88,8 +88,16 @@ public sealed class PostgresTriageStore : ITriageStore
             .OrderByDescending(t => t.UpdatedAt)
             .Select(t => new
             {
-                t.Id, t.ProjectId, t.Source, t.KeyProviderConfigId, t.KeyIdentifier, t.State, t.Title, t.Facts,
-                t.CreatedAt, t.UpdatedAt,
+                t.Id,
+                t.ProjectId,
+                t.Source,
+                t.KeyProviderConfigId,
+                t.KeyIdentifier,
+                t.State,
+                t.Title,
+                t.Facts,
+                t.CreatedAt,
+                t.UpdatedAt,
                 IsActive = db.WorkItems.Any(w =>
                     w.IssueIdentifier == t.KeyIdentifier
                     && w.IssueProviderConfigId == t.KeyProviderConfigId
@@ -292,17 +300,17 @@ public sealed class PostgresTriageStore : ITriageStore
 
     private static TriageRecord NewIssueTriage(
         string projectId, string providerConfigId, string identifier, string? title, string? url, DateTimeOffset now) => new()
-    {
-        Id = Guid.NewGuid(),
-        ProjectId = projectId,
-        Source = TriageSource.Issue,
-        IssueProviderConfigId = providerConfigId,
-        IssueIdentifier = identifier,
-        IssueUrl = url,
-        Title = string.IsNullOrWhiteSpace(title) ? $"#{identifier}" : title,
-        CreatedAt = now,
-        UpdatedAt = now,
-    };
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            Source = TriageSource.Issue,
+            IssueProviderConfigId = providerConfigId,
+            IssueIdentifier = identifier,
+            IssueUrl = url,
+            Title = string.IsNullOrWhiteSpace(title) ? $"#{identifier}" : title,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
 
     /// <inheritdoc/>
     public async Task<TriageRecord?> RecordAttemptStartAsync(TriageAttemptStart start, CancellationToken ct = default)
