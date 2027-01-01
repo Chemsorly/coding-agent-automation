@@ -8,10 +8,10 @@ using CodingAgent.Pipeline.Telemetry;
 namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
-/// Phase 2 decomposition step: writes epic context (including the approved plan comment),
+/// Phase 2 decomposition step: writes epic context (including the current plan comment),
 /// queries existing agent-generated sub-issues for deduplication, executes the agent to
 /// produce sub-issue JSON files at <c>.agent/sub-issues/</c>, and validates that the
-/// plan comment exists in the epic's comment thread.
+/// current plan comment exists in the epic's comment thread.
 /// </summary>
 public sealed class DecompositionStep : IPipelineStep
 {
@@ -41,8 +41,8 @@ public sealed class DecompositionStep : IPipelineStep
 
         if (planComment is null)
         {
-            var reason = "No approved decomposition plan found — the epic's comment thread does not contain " +
-                         $"a comment with the '{CommentMarkers.DecompositionPlan}' marker.";
+            var reason = "No approved decomposition plan found — the epic has no plan comment by a verified author, " +
+                         "or a later epic review proposed no sub-issues.";
             logger.Warning("Pipeline {RunId} decomposition failed: {Reason}", run.RunId, reason);
             context.Callbacks.EmitOutputLine($"❌ {reason}");
             await context.FailRunAsync(reason, ct);
@@ -51,7 +51,10 @@ public sealed class DecompositionStep : IPipelineStep
 
         logger.Information("Pipeline {RunId} found plan comment (ID: {CommentId})", run.RunId, planComment.Id);
 
-        // 2. Write epic body + all comments (including plan comment) to .agent/issue-context.md
+        // Only the current plan: an older one names sub-issues that exist already, and closed ones are not in the list below
+        comments = EpicPlanComments.WithoutOtherPlans(comments, planComment);
+
+        // 2. Write epic body + the current plan and the other non-plan comments to .agent/issue-context.md
         var issueContextPath = Path.Combine(run.WorkspacePath!, AgentWorkspacePaths.IssueContextFilePath);
         var issueContextDir = Path.GetDirectoryName(issueContextPath)!;
         Directory.CreateDirectory(issueContextDir);
@@ -156,20 +159,10 @@ public sealed class DecompositionStep : IPipelineStep
     }
 
     /// <summary>
-    /// Finds the most recent comment containing the decomposition plan marker.
-    /// Returns null if no plan comment exists.
+    /// Returns the current plan; see <see cref="EpicPlanComments"/>.
     /// </summary>
     internal static IssueComment? FindMostRecentPlanComment(IReadOnlyList<IssueComment> comments)
-    {
-        // Iterate in reverse to find the most recent comment with the marker
-        for (var i = comments.Count - 1; i >= 0; i--)
-        {
-            if (comments[i].HasVerifiedMarker(CommentMarkers.DecompositionPlan))
-                return comments[i];
-        }
-
-        return null;
-    }
+        => EpicPlanComments.FindCurrent(comments);
 
     /// <summary>
     /// Builds the issue context file content with the epic body and all comments.
