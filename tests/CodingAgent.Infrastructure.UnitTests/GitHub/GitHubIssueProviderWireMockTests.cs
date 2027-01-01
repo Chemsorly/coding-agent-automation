@@ -4,6 +4,7 @@ using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure;
 using CodingAgent.Pipeline.Models;
 using Octokit;
+using System.Text.Json;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 
@@ -1074,5 +1075,188 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
             r.Should().Be(repo);
             n.Should().Be(number);
         }
+    }
+
+    // --- Creating an issue ---
+
+    /// <summary>
+    /// GitHub's answer to a created issue. <see cref="BuildIssueJson"/> has no <c>html_url</c>. The id and the API URL
+    /// differ from the number and the web URL, so a result built from the wrong member fails.
+    /// </summary>
+    private static object CreatedIssueJson(string? htmlUrl) => new
+    {
+        id = 987654321L,
+        number = 57,
+        url = $"https://api.github.com/repos/{Owner}/{Repo}/issues/57",
+        html_url = htmlUrl,
+        state = "open"
+    };
+
+    /// <summary>The JSON body of the one request, which the provider posted to the issues path.</summary>
+    private JsonElement PostedIssue()
+    {
+        var request = Server.LogEntries.Single().RequestMessage!;
+        request.Method.Should().Be("POST");
+        request.Path.Should().Be(IssuesPath);
+        using var document = JsonDocument.Parse(request.Body!);
+        return document.RootElement.Clone();
+    }
+
+    [Fact]
+    public async Task CreateIssueAsync_PostsTitleBodyAndLabels_AndReturnsNumberAndHtmlUrl()
+    {
+        var webUrl = IssueUrl(Owner, Repo, 57);
+        StubPost(IssuesPath, CreatedIssueJson(webUrl), 201);
+
+        await using var provider = CreateProvider();
+        var created = await provider.CreateIssueAsync("Add the export", "## Scope\nDepends on #3",
+            [AgentLabels.Next, AgentLabels.Generated, "area:api"], CancellationToken.None);
+
+        var sent = PostedIssue();
+        sent.GetProperty("title").GetString().Should().Be("Add the export");
+        sent.GetProperty("body").GetString().Should().Be("## Scope\nDepends on #3");
+        sent.GetProperty("labels").EnumerateArray().Select(l => l.GetString())
+            .Should().Equal(AgentLabels.Next, AgentLabels.Generated, "area:api");
+        created.Identifier.Should().Be("57");
+        created.Url.Should().Be(webUrl);
+    }
+
+    [Fact]
+    public async Task CreateIssueAsync_OneLabel_SendsIt()
+    {
+        StubPost(IssuesPath, CreatedIssueJson(IssueUrl(Owner, Repo, 57)), 201);
+
+        await using var provider = CreateProvider();
+        await provider.CreateIssueAsync("Title", "Body", [AgentLabels.Generated], CancellationToken.None);
+
+        PostedIssue().GetProperty("labels").EnumerateArray().Select(l => l.GetString())
+            .Should().Equal(AgentLabels.Generated);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateIssueAsync_WithoutLabels_SendsNoLabel(bool emptyList)
+    {
+        StubPost(IssuesPath, CreatedIssueJson(IssueUrl(Owner, Repo, 57)), 201);
+
+        await using var provider = CreateProvider();
+        await provider.CreateIssueAsync("Title", "Body", emptyList ? [] : null, CancellationToken.None);
+
+        PostedIssue().GetProperty("labels").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CreateIssueAsync_AnswerWithoutHtmlUrl_ReturnsEmptyUrl()
+    {
+        StubPost(IssuesPath, CreatedIssueJson(htmlUrl: null), 201);
+
+        await using var provider = CreateProvider();
+        var created = await provider.CreateIssueAsync("Title", "Body", null, CancellationToken.None);
+
+        created.Identifier.Should().Be("57");
+        created.Url.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null, "Body", "title")]
+    [InlineData("Title", null, "body")]
+    public async Task CreateIssueAsync_NullTitleOrBody_ThrowsWithoutARequest(string? title, string? body, string paramName)
+    {
+        // The POST would succeed, so only the provider's guard can throw
+        StubPost(IssuesPath, CreatedIssueJson(IssueUrl(Owner, Repo, 57)), 201);
+
+        await using var provider = CreateProvider();
+        var act = () => provider.CreateIssueAsync(title!, body!, [AgentLabels.Next], CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be(paramName);
+        Server.LogEntries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateIssueAsync_422_ThrowsApiValidationException()
+    {
+        StubPost(IssuesPath,
+            new { message = "Validation Failed", errors = new[] { new { resource = "Issue", code = "invalid" } } }, 422);
+
+        await using var provider = CreateProvider();
+        var act = () => provider.CreateIssueAsync("Title", "Body", null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ApiValidationException>();
+        Server.LogEntries.Should().ContainSingle("a refused create is not sent again");
+    }
+
+    // --- Repository labels ---
+
+    private static string LabelsPath => ApiPath($"/repos/{Owner}/{Repo}/labels");
+
+    /// <summary>
+    /// Stubs two pages of repository labels. Octokit asks for the first one without a page parameter, so its stub
+    /// matches every request on the path, and the stub of page 2 outranks it.
+    /// </summary>
+    private void StubTwoLabelPages(string[] firstPage, string[] secondPage)
+    {
+        Server.Given(Request.Create().WithPath(LabelsPath).UsingGet())
+            .AtPriority(10)
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithHeader("Link", $"<{Server.Url}{LabelsPath}?page=2>; rel=\"next\"")
+                .WithBodyAsJson(firstPage.Select(name => BuildLabelJson(name)).ToArray()));
+        StubGetPage(LabelsPath, 2, secondPage.Select(name => BuildLabelJson(name)).ToArray(), hasNext: false);
+    }
+
+    private void AssertBothLabelPagesRequested()
+    {
+        RequestedPaths().Should().Equal(LabelsPath, LabelsPath);
+        Server.LogEntries.Select(e => e.RequestMessage!.RawQuery!.TrimStart('?'))
+            .Should().Equal(string.Empty, "page=2");
+    }
+
+    [Fact]
+    public async Task ListRepositoryLabelsAsync_ReadsBothPages_SortsIgnoringCase()
+    {
+        // "_triage" tells the provider's comparer apart from the default one, which puts an underscore before the
+        // letters. An ordinal (case-sensitive) sort puts it between the upper-case and the lower-case names.
+        StubTwoLabelPages(["_triage", "zeta", "Beta"], ["alpha", "Gamma"]);
+
+        await using var provider = CreateProvider();
+        var labels = await provider.ListRepositoryLabelsAsync(CancellationToken.None);
+
+        labels.Should().Equal("alpha", "Beta", "Gamma", "zeta", "_triage");
+        AssertBothLabelPagesRequested();
+    }
+
+    [Fact]
+    public async Task HasAgentLabelsAsync_AllExistWithOtherCasing_ReturnsTrue()
+    {
+        StubTwoLabelPages(["Agent:Next", "bug"], ["AGENT:GENERATED", "Agent:State:Done"]);
+        var needed = new HashSet<string> { AgentLabels.Next, AgentLabels.Generated, AgentLabels.Done };
+
+        await using var provider = CreateProvider();
+        var result = await provider.HasAgentLabelsAsync(needed, CancellationToken.None);
+
+        result.Should().BeTrue();
+        AssertBothLabelPagesRequested();
+    }
+
+    [Fact]
+    public async Task HasAgentLabelsAsync_OneOfSeveralMissing_ReturnsFalse()
+    {
+        // The in-progress label is missing; a longer name that contains it does not count
+        StubGet(LabelsPath, new[]
+        {
+            BuildLabelJson(AgentLabels.Next),
+            BuildLabelJson("bug"),
+            BuildLabelJson($"{AgentLabels.InProgress}-old"),
+            BuildLabelJson(AgentLabels.Done)
+        });
+        var needed = new HashSet<string> { AgentLabels.Next, AgentLabels.InProgress, AgentLabels.Done };
+
+        await using var provider = CreateProvider();
+        var result = await provider.HasAgentLabelsAsync(needed, CancellationToken.None);
+
+        result.Should().BeFalse();
+        RequestedPaths().Should().Equal(LabelsPath);
     }
 }
