@@ -1,6 +1,7 @@
 @page "/consolidation"
 @attribute [Authorize(Policy = AccessPolicies.GlobalRead)]
 @layout CockpitLayout
+@implements IDisposable
 @using CodingAgent.Pipeline.Interfaces
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Web.Services
@@ -9,6 +10,7 @@
 @inject IUiRunClient RunHistory
 @inject IUiWorkItemClient WorkItems
 @inject CurrentAccess Access
+@inject CockpitState State
 
 <PageTitle>Consolidation - Coding Agent</PageTitle>
 
@@ -48,7 +50,11 @@
                 <div class="monitoring-empty">No enabled templates configured.</div>
             }
         }
-        else if (_brains.Count == 0)
+        else if (VisibleTemplates.Count == 0)
+        {
+            <div class="monitoring-empty">No pipelines in this project.</div>
+        }
+        else if (VisibleBrains.Count == 0)
         {
             <div class="monitoring-empty">No pipeline uses a brain.</div>
         }
@@ -58,7 +64,7 @@
                 <table class="monitoring-table consolidation-scope-table">
                     <thead><tr><th>Brain</th><th>Used by</th><th>Last review</th><th>Automatic start</th><th></th></tr></thead>
                     <tbody>
-                        @foreach (var brain in _brains)
+                        @foreach (var brain in VisibleBrains)
                         {
                             <tr data-testid="consolidation-brain-row">
                                 <td><strong>@brain.Name</strong></td>
@@ -92,7 +98,7 @@
         }
     </section>
 
-    @if (!_isLoading && _templates.Count > 0)
+    @if (!_isLoading && VisibleTemplates.Count > 0)
     {
         <!-- Refactoring scans -->
         <section class="settings-section" data-testid="consolidation-scans">
@@ -101,7 +107,7 @@
                 <table class="monitoring-table consolidation-scope-table">
                     <thead><tr><th>Pipeline</th><th>Project</th><th>Last scan</th><th>Automatic start</th><th></th></tr></thead>
                     <tbody>
-                        @foreach (var template in _templates)
+                        @foreach (var template in VisibleTemplates)
                         {
                             <tr data-testid="consolidation-scan-row">
                                 <td><strong>@template.Name</strong></td>
@@ -137,7 +143,7 @@
 
     <!-- Run History -->
     <section class="settings-section">
-        <div class="cockpit-card-header"><h2><Icon Name="scroll" Size="16" /> Run History (@(_isLoading ? "…" : _historyRows.Count.ToString()))</h2></div>
+        <div class="cockpit-card-header"><h2><Icon Name="scroll" Size="16" /> Run History (@(_isLoading ? "…" : VisibleHistory.Count.ToString()))</h2></div>
         @if (_historyFailed)
         {
             <div class="consolidation-status-message consolidation-status-error" role="alert" data-testid="consolidation-history-error">The run history could not be loaded completely. The page tries again by itself.</div>
@@ -153,6 +159,10 @@
                 <div class="monitoring-empty">No consolidation runs yet.</div>
             }
         }
+        else if (VisibleHistory.Count == 0)
+        {
+            <div class="monitoring-empty">No consolidation runs in this project.</div>
+        }
         else
         {
             <div class="monitoring-table-wrap">
@@ -160,7 +170,7 @@
                     <thead>
                         <tr>
                             <th>Type</th>
-                            <th>Template</th>
+                            <th>Brain / pipeline</th>
                             <th>Started</th>
                             <th>Status</th>
                             <th>Summary</th>
@@ -171,7 +181,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var row in _historyRows)
+                        @foreach (var row in VisibleHistory)
                         {
                             <tr>
                                 <td>
@@ -184,7 +194,7 @@
                                         @FormatConsolidationType(row.Type)
                                     }
                                 </td>
-                                <td>@(row.TemplateName ?? (row.TemplateId is not null ? row.TemplateId : "Global"))</td>
+                                <td>@ScopeName(row)</td>
                                 <td>@row.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
                                 <td>
                                     <span class="consolidation-status consolidation-status-@row.Status.ToLowerInvariant()">
@@ -245,7 +255,7 @@
     private IReadOnlyList<PipelineRunSummary> _runHistory = [];
     private IReadOnlyList<PendingWorkItemDto> _queued = [];
     private IReadOnlyList<HistoryRow> _historyRows = [];
-    private bool _anyRunCancellable;
+    private bool _anyRunCancellable => Access.HasGlobalOperate && VisibleHistory.Any(r => r.Cancellable);
     private string? _statusMessage;
     private bool _statusIsError;
     private bool _isLoading = true;
@@ -260,7 +270,33 @@
     // The template the refactoring scan dialog is open for.
     private (string Id, string Name)? _scanTemplate;
 
+    private IReadOnlyList<UiConsolidationTemplate> VisibleTemplates => State.SelectedProjectId.Length == 0
+        ? _templates
+        : _templates.Where(t => t.ProjectId == State.SelectedProjectId).ToList();
+
+    /// <summary>The brains that a visible pipeline uses, also those shared with other projects.</summary>
+    private IReadOnlyList<UiConsolidationBrain> VisibleBrains => State.SelectedProjectId.Length == 0
+        ? _brains
+        : _brains.Where(b => VisibleTemplates.Any(t => b.TemplateIds.Contains(t.Id))).ToList();
+
+    /// <summary>The runs on a visible brain or pipeline. With all projects shown that is every run, also of a deleted pipeline.</summary>
+    private IReadOnlyList<HistoryRow> VisibleHistory => State.SelectedProjectId.Length == 0
+        ? _historyRows
+        : _historyRows.Where(r => r.Type == ConsolidationRunType.BrainConsolidation
+            ? VisibleBrains.Any(b => b.Id == r.BrainId)
+            : VisibleTemplates.Any(t => t.Id == r.TemplateId)).ToList();
+
+    protected override void OnInitialized() => State.OnProjectChanged += HandleProjectChanged;
+
     protected override async Task OnInitializedAsync() => await LoadDataAsync();
+
+    private async void HandleProjectChanged()
+    {
+        try { await InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { /* Already disposed. */ }
+    }
+
+    public void Dispose() => State.OnProjectChanged -= HandleProjectChanged;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -388,7 +424,6 @@
         }
 
         _historyRows = rows;
-        _anyRunCancellable = Access.HasGlobalOperate && rows.Any(r => r.Cancellable);
 
         // Last run per brain and per template, from the rows built above (no per-scope API calls).
         // A queued item for that type and scope wins over a finished run; otherwise MaxBy rather than
@@ -409,6 +444,13 @@
 
     /// <summary>What a run worked on: the brain for a brain consolidation, the template for a scan.</summary>
     private static string? ScopeOf(HistoryRow row) => row.Type == ConsolidationRunType.BrainConsolidation ? row.BrainId : row.TemplateId;
+
+    /// <summary>The current name of what the run worked on; for a deleted brain or pipeline the name stored with the run.</summary>
+    private string ScopeName(HistoryRow row) =>
+        (row.Type == ConsolidationRunType.BrainConsolidation
+            ? _brains.FirstOrDefault(b => b.Id == row.BrainId)?.Name
+            : _templates.FirstOrDefault(t => t.Id == row.TemplateId)?.Name)
+        ?? row.TemplateName ?? row.TemplateId ?? "Global";
 
     private RenderFragment LastRun(ConsolidationRunType type, string scopeId) =>
         @<div>@if (_lastRuns.GetValueOrDefault((type, scopeId)) is { } last)

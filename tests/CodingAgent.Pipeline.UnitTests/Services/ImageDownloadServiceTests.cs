@@ -382,6 +382,78 @@ public class ImageDownloadServiceTests : IDisposable
         privateTokenHeader.Should().Be("my-token");
     }
 
+    [Theory]
+    [InlineData("https://gitlab.com", "https://gitlab.com")]
+    [InlineData("https://gitlab.com/", "https://gitlab.com")]
+    [InlineData("https://gitlab.com/api/v4", "https://gitlab.com")]
+    [InlineData("https://example.com/gitlab", "https://example.com/gitlab")]
+    public async Task DownloadAllAsync_GitLabRelativeUrl_AsksTheApi(string apiUrl, string server)
+    {
+        var (requests, downloaded) = await DownloadFromGitLabAsync(apiUrl, "/uploads/abc123secret/screenshot.png");
+
+        requests.Should().Equal($"{server}/api/v4/projects/42/uploads/abc123secret/screenshot.png");
+        downloaded.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("/uploads/abc123secret/my%20shot.png")]
+    [InlineData("/uploads/abc123secret/shot..final.png")]
+    public async Task DownloadAllAsync_GitLabUploadWithUnusualFileName_IsDownloaded(string path)
+    {
+        var (requests, downloaded) = await DownloadFromGitLabAsync("https://gitlab.com", path);
+
+        requests.Should().Equal($"https://gitlab.com/api/v4/projects/42{path}");
+        downloaded.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("/issues")]
+    [InlineData("/uploads")]
+    [InlineData("/uploadsother/abc/shot.png")]
+    [InlineData("//example.org/uploads/abc/shot.png")]
+    [InlineData("/uploads/../issues")]
+    [InlineData("/uploads/abc/../../issues")]
+    [InlineData("/uploads/../../43/uploads/abc/shot.png")]
+    [InlineData("/uploads/%2e%2e/issues")]
+    [InlineData("/uploads/.%2E/issues")]
+    [InlineData(@"/uploads/..\issues")]
+    [InlineData("/uploads/..%2fissues")]
+    [InlineData("/uploads/%2e%2e%2Fissues")]
+    [InlineData("/uploads/..%5cissues")]
+    public async Task DownloadAllAsync_GitLabRelativeUrlOutsideTheUploads_IsNotRequested(string path)
+    {
+        foreach (var apiUrl in new[] { "https://gitlab.com", "https://example.com/gitlab/api/v4" })
+        {
+            var (requests, downloaded) = await DownloadFromGitLabAsync(
+                apiUrl, path, "/uploads/abc123secret/screenshot.png");
+
+            requests.Should().ContainSingle("only the real upload is requested")
+                .Which.Should().EndWith("/projects/42/uploads/abc123secret/screenshot.png");
+            downloaded.Should().ContainSingle();
+        }
+    }
+
+    /// <summary>Downloads the paths as images of GitLab project 42; returns the requested addresses and the images.</summary>
+    private async Task<(IReadOnlyCollection<string> Requests, IReadOnlyList<DownloadedImage> Downloaded)>
+        DownloadFromGitLabAsync(string apiUrl, params string[] paths)
+    {
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var pngContent = CreateMinimalPng();
+        var handler = new MockHttpMessageHandler(request =>
+        {
+            requests.Enqueue(request.RequestUri!.AbsoluteUri);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(pngContent) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        using var service = new ImageDownloadService(handler);
+
+        var downloaded = await service.DownloadAllAsync(
+            [.. paths.Select(MakeRef)], _tempDir, "my-token", apiUrl, "42", DefaultConfig(), CancellationToken.None);
+
+        return (requests, downloaded);
+    }
+
     // ─── MaxIssueImages config limit ────────────────────────────────────────────
 
     [Fact]
