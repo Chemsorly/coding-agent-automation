@@ -26,8 +26,15 @@ public sealed class FeedbackCommentRelayServiceTests
 {
     private static PullRequestSummary OpenPullRequest(int number, string description) => new()
     {
-        Number = number, Identifier = number.ToString(), Title = "T", Description = description, Labels = [],
-        BranchName = "feature/x", TargetBranch = "main", Url = "https://example.com/pull", IsDraft = false
+        Number = number,
+        Identifier = number.ToString(),
+        Title = "T",
+        Description = description,
+        Labels = [],
+        BranchName = "feature/x",
+        TargetBranch = "main",
+        Url = "https://example.com/pull",
+        IsDraft = false
     };
 
     private readonly Mock<IPipelineApiFeedbackCommentOutboxClient> _outboxClient = new();
