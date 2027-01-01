@@ -47,6 +47,16 @@ jobs:
       - name: Test
         run: dotnet test --no-build --configuration Release --verbosity quiet --logger trx --logger "console;verbosity=minimal" --results-directory TestResults --filter "Category!=E2E&Category!=Integration" --collect:"XPlat Code Coverage"
 
+      # Git and workspace tests without Docker. One project at a time: the filter on the whole solution would also
+      # start the Postgres and Keycloak tests, which have jobs of their own.
+      - name: Test git and workspace handling
+        run: |
+          failed=0
+          for project in Agent Infrastructure Pipeline; do
+            dotnet test "tests/CodingAgent.$project.UnitTests" --no-build --configuration Release --verbosity quiet --logger "console;verbosity=minimal" --filter "Category=Integration" || failed=1
+          done
+          exit "$failed"
+
       - name: Generate coverage report
         uses: danielpalme/ReportGenerator-GitHub-Action@88efc4cb9f41da9b7607cac7859e842453cf97ff # v5.6.5
         with:
