@@ -550,6 +550,24 @@ public class PullRequestFinalizationServiceTests
         run.PrMarkedReadyAt.Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData("src/Foo.cs", "## ⚠️ Built from text by people outside the repository")]
+    [InlineData(".github/workflows/ci.yml", GateConfigGuard.WarningHeading)]
+    public async Task RunPostPrSequenceAsync_WhenTheRunReadOutsideText_ShouldStayDraft_AndSayWhy(string changedFile, string heading)
+    {
+        var sut = new PullRequestFinalizationService(_logger.Object, getChangedFiles: ChangedFiles(changedFile));
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        run.HasOutsideInput = true;
+        var repoProvider = new Mock<IRepositoryProvider>();
+
+        await sut.RunPostPrSequenceAsync(CreatePostPrRequest(run, repoProvider.Object, _ => { }), CancellationToken.None);
+
+        repoProvider.Verify(r => r.UpdatePullRequestAsync(42, It.IsAny<string>(), true, It.IsAny<CancellationToken>()), Times.Never);
+        repoProvider.Verify(r => r.UpdatePullRequestAsync(42, It.Is<string>(b => b != null && b.Contains(heading)), false, It.IsAny<CancellationToken>()), Times.Once);
+        run.PrMarkedReadyAt.Should().BeNull();
+    }
+
     [Fact]
     public async Task RunPostPrSequenceAsync_ChangedFilesLookupThrows_StaysDraft()
     {

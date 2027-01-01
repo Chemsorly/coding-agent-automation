@@ -32,7 +32,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - The confidence gate fails closed. ([Confidence gate](#confidence-gate-is-intentionally-fail-closed))
 - Critical-path failures are fatal, enrichment failures are not; new steps are non-fatal unless a later step needs their output. ([Partial failure](#partial-failure-contract-enrichment-steps-are-non-fatal-critical-path-steps-are-fatal))
 - Exhausted retries end in a draft PR labeled `agent:state:error`. ([Draft PR](#draft-pr-is-the-retry-exhausted-fallback)) A run that hits its credential's limit is queued again instead, and its credential paused. ([Paused credential](#a-paused-credential-holds-work-unless-its-route-row-names-a-fallback))
-- A PR that changes quality-gate configuration stays a draft until a person marks it ready. ([Gate configuration](#a-pr-that-changes-quality-gate-configuration-stays-a-draft))
+- A PR that changes quality-gate configuration, or whose run read text by someone outside the repository, stays a draft until a person marks it ready. ([Gate configuration](#a-pr-that-changes-quality-gate-configuration-stays-a-draft))
 - `agent:state:done` means every step finished and post-PR CI passed. ([agent:state:done](#agentstatedone-ordering-full-pipeline--post-pr-ci-before-label-is-set))
 - A label swap adds the new label before it removes the old one. ([Label swap](#label-swap-add-first-ordering-for-crash-safety))
 - Reviewers run in isolated sessions. ([Isolated review](#code-review-always-uses-isolated-sessions-no-shared-mode))
@@ -386,8 +386,8 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** abandoned draft PRs become a measurable housekeeping burden.
 
 ### A PR that changes quality-gate configuration stays a draft
-<!-- 2026-10-10 -->
-**Rule:** When a PR changes files that configure a quality gate (analyzers, coverage, lint or CI), or its list of changed files can't be read completely, the pipeline leaves it a draft and says why in the PR body. The run still ends as completed, with `agent:state:done`. After a rework that still changes such a file, a ready PR becomes a draft again.
+<!-- 2026-10-10; updated 2027-01-01 -->
+**Rule:** When a PR changes files that configure a quality gate (analyzers, coverage, lint or CI), or its list of changed files can't be read completely, the pipeline leaves it a draft and says why in the PR body. The same holds for a PR whose run read text by someone outside the repository. The run still ends as completed, with `agent:state:done`. After a rework that still changes such a file, a ready PR becomes a draft again.
 **Why:** Fix rounds had widened coverage exclusions to get past the gate, and two such PRs were merged. The prompts ask agents to fix the cause instead, but a model can ignore a prompt. Marking the PR ready is a person's sign-off.
 **Accepting:** an issue with `agent:state:done` can have a draft PR; a configuration change that a person wanted needs the sign-off again after each rework.
 **Not:** a setting for the list of files; a separate label or a failed outcome.
