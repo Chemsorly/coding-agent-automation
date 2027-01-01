@@ -55,12 +55,12 @@ public class CacheCoherencePropertyTests : IDisposable
     [Property(MaxTest = 20, Arbitrary = new[] { typeof(PipelineConfigArbitraries) })]
     public async Task<bool> SaveThenLoad_ProducesSameValues(PipelineConfiguration config)
     {
-        // Use a fresh store each iteration
+        // Use a fresh store each iteration to avoid cache hits
         var store = new PostgresConfigurationStore(_dbFactory);
 
         await store.SavePipelineConfigAsync(config, CancellationToken.None);
 
-        // Load through a second store instance
+        // Create a second store to bypass in-memory cache
         var freshStore = new PostgresConfigurationStore(_dbFactory);
         var loaded = await freshStore.LoadPipelineConfigAsync(CancellationToken.None);
 

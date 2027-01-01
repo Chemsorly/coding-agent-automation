@@ -65,11 +65,7 @@ public sealed class ConnectionLockRaceTests(WorkItemPostgresFixture fixture) : I
 
     private static ProviderConfig Connection(ProviderKind kind, RepositoryRole role = RepositoryRole.Work) => new()
     {
-        Id = Guid.NewGuid().ToString(),
-        Kind = kind,
-        ProviderType = ProviderTypes.GitLab,
-        DisplayName = $"{kind} {role}",
-        RepositoryRole = role,
+        Id = Guid.NewGuid().ToString(), Kind = kind, ProviderType = ProviderTypes.GitLab, DisplayName = $"{kind} {role}", RepositoryRole = role,
         Settings = new Dictionary<string, string> { ["projectId"] = Random.Shared.Next().ToString() }
     };
 
@@ -177,13 +173,8 @@ public sealed class ConnectionLockRaceTests(WorkItemPostgresFixture fixture) : I
             await Task.WhenAny(moving, Task.Delay(TimeSpan.FromSeconds(1)));
         })).CreateAsync(new JobDistributionRequest
         {
-            IssueIdentifier = "acme/api#1",
-            IssueProviderConfigId = issues.Id,
-            RepoProviderConfigId = repo.Id,
-            InitiatedBy = "test",
-            TaskType = WorkItemTaskType.Implementation,
-            TimeoutSeconds = 60,
-            ProjectId = Guid.Parse(shop)
+            IssueIdentifier = "acme/api#1", IssueProviderConfigId = issues.Id, RepoProviderConfigId = repo.Id, InitiatedBy = "test",
+            TaskType = WorkItemTaskType.Implementation, TimeoutSeconds = 60, ProjectId = Guid.Parse(shop)
         }, default);
         var moved = await moving;
 

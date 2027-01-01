@@ -16,11 +16,7 @@ public sealed class ConnectionOwnerPostgresTests(WorkItemPostgresFixture fixture
 
     private static ProviderConfig Connection(Guid id, Guid? owner, string name = "Shop", ProviderKind kind = ProviderKind.Repository) => new()
     {
-        Id = id.ToString(),
-        Kind = kind,
-        ProviderType = ProviderTypes.GitHub,
-        DisplayName = name,
-        OwnerProjectId = owner?.ToString()
+        Id = id.ToString(), Kind = kind, ProviderType = ProviderTypes.GitHub, DisplayName = name, OwnerProjectId = owner?.ToString()
     };
 
     /// <summary>The save of an API replica of the previous release: it writes the row without knowing the column.</summary>

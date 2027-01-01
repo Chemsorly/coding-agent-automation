@@ -70,7 +70,7 @@ public class PostgresConfigurationStoreTests : IDisposable
         };
 
         await _store.SavePipelineConfigAsync(original, CancellationToken.None);
-        // Load through a second store instance
+        // Force cache miss by creating a fresh store
         var freshStore = CreateFreshStore();
         var loaded = await freshStore.LoadPipelineConfigAsync(CancellationToken.None);
 
@@ -798,7 +798,7 @@ public class PostgresConfigurationStoreTests : IDisposable
             await db.SaveChangesAsync();
         }
 
-        // Act: fresh store
+        // Act: fresh store (cache TTL=0 → no cache)
         var freshStore = new PostgresConfigurationStore(
             new InMemoryDbContextFactory(_dbOptions));
         var all = await freshStore.LoadAllTemplatesAsync(CancellationToken.None);
@@ -844,7 +844,7 @@ public class PostgresConfigurationStoreTests : IDisposable
         };
         await _store.SaveTemplateAsync(projectId, template, CancellationToken.None);
 
-        // Act: fresh store
+        // Act: fresh store (cache TTL=0 → no cache)
         var freshStore = new PostgresConfigurationStore(
             new InMemoryDbContextFactory(_dbOptions));
         var all = await freshStore.LoadAllTemplatesAsync(CancellationToken.None);
@@ -902,12 +902,12 @@ public class PostgresConfigurationStoreTests : IDisposable
             .Which.BrainProviderId.Should().Be(brainId);
     }
 
-    // ── Read after write ───────────────────────────────────────────────
+    // ── Cache Invalidation ─────────────────────────────────────────────
 
     [Fact]
     public async Task PipelineConfig_CacheInvalidatedOnSave_ImmediateReadReturnsFresh()
     {
-        // Initial load returns the default
+        // Initial load caches default
         var initial = await _store.LoadPipelineConfigAsync(CancellationToken.None);
         initial.MaxRetries.Should().Be(3);
 
@@ -915,7 +915,7 @@ public class PostgresConfigurationStoreTests : IDisposable
         await _store.SavePipelineConfigAsync(
             new PipelineConfiguration { MaxRetries = 55 }, CancellationToken.None);
 
-        // Immediate read from same store should return the saved data
+        // Immediate read from same store should return fresh data (cache invalidated)
         var reloaded = await _store.LoadPipelineConfigAsync(CancellationToken.None);
         reloaded.MaxRetries.Should().Be(55);
     }
@@ -923,12 +923,12 @@ public class PostgresConfigurationStoreTests : IDisposable
     [Fact]
     public async Task ProviderConfig_CacheInvalidatedOnSave()
     {
-        // Initial load returns empty
+        // Initial load returns empty (caches empty list)
         var empty = await _store.LoadProviderConfigsAsync(
             ProviderKind.Issue, CancellationToken.None);
         empty.Should().BeEmpty();
 
-        // Save a config
+        // Save a config (invalidates cache for that kind)
         await _store.SaveProviderConfigAsync(new ProviderConfig
         {
             Id = Guid.NewGuid().ToString(),
@@ -1090,7 +1090,7 @@ public class PostgresConfigurationStoreTests : IDisposable
             await db.SaveChangesAsync();
         }
 
-        // Load through a second store instance
+        // Use a fresh store to avoid cache
         var freshStore = CreateFreshStore();
 
         // Act: load back from store
