@@ -91,4 +91,13 @@ public sealed record ActiveWorkItemDto
 
     /// <summary>What the run does. Null when an API of an earlier release answers.</summary>
     public WorkItemTaskType? TaskType { get; init; }
+
+    /// <summary>Consolidation run type from <c>JobDistributionRequest.ConsolidationRunType</c>. Null when payload is absent or not a consolidation run.</summary>
+    public ConsolidationRunType? ConsolidationType { get; init; }
+
+    /// <summary>Template ID from <c>JobDistributionRequest.ConsolidationTemplateId</c>. Null for global runs or when payload is absent.</summary>
+    public string? ConsolidationTemplateId { get; init; }
+
+    /// <summary>Template display name from <c>JobDistributionRequest.ConsolidationTemplateName</c>. Null when payload is absent or has no name.</summary>
+    public string? ConsolidationTemplateName { get; init; }
 }

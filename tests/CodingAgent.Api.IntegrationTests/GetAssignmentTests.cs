@@ -793,6 +793,30 @@ public sealed class GetAssignmentTests
         // Add: minimal.IssueDetail.Labels.Should().BeEmpty("Labels must be stripped from minimal payload");
     }
 
+    [Fact]
+    public void BuildMinimalPayload_KeepsTheIssueUrl()
+    {
+        const string issueUrl = "https://github.com/acme/repo/issues/42";
+        var full = MakeFullRequest() with
+        {
+            IssueDetail = new IssueDetail
+            {
+                Identifier = "owner/repo#42",
+                Title = "Fix the crash",
+                Description = "body",
+                Labels = [],
+                IsAuthorVerified = false,
+                Url = issueUrl
+            }
+        };
+
+        var minimal = WorkItemEntityBuilder.BuildMinimalPayload(full);
+
+        minimal.IssueDetail.Should().NotBeNull();
+        minimal.IssueDetail!.Url.Should().Be(issueUrl,
+            "the stored issue keeps its URL so the Work page can link an in-flight row");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -120,6 +120,7 @@ internal static class WorkItemEntityBuilder
                 {
                     Identifier = request.IssueDetail.Identifier,
                     Title = request.IssueDetail.Title,
+                    Url = request.IssueDetail.Url,
                     Description = string.Empty, // Strip body; re-fetched at assignment time
                     Labels = [],
                     IsAuthorVerified = request.IssueDetail.IsAuthorVerified
