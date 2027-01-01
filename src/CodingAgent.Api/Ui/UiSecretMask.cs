@@ -83,7 +83,7 @@ internal static class UiSecretMask
         var restored = incoming with
         {
             Secrets = incoming.Secrets is null ? null : RestoreValues(incoming.Secrets, stored?.Secrets, "project secret", errors),
-            McpServers = incoming.McpServers?.Select(s => Restore(s, stored?.McpServers, errors)).ToList(),
+            McpServers = incoming.McpServers?.Select(s => Restore(s, stored?.McpServers, sameTarget: true, errors)).ToList(),
             Notifications = RestoreNotifications(incoming.Notifications, stored?.Notifications, errors),
         };
         return errors.Count == 0 ? (restored, null) : (null, string.Join(" ", errors));
@@ -126,12 +126,17 @@ internal static class UiSecretMask
         var errors = new List<string>();
         var restored = incoming with
         {
-            McpServers = incoming.McpServers.Select(s => Restore(s, stored?.McpServers, errors)).ToList(),
+            McpServers = incoming.McpServers.Select(s => Restore(s, stored?.McpServers, sameTarget: false, errors)).ToList(),
         };
         return errors.Count == 0 ? (restored, null) : (null, string.Join(" ", errors));
     }
 
-    private static McpServerConfig Restore(McpServerConfig incoming, IReadOnlyList<McpServerConfig>? storedServers, List<string> errors)
+    /// <param name="sameTarget">
+    /// True for a project: a stored value is only used with the URL or command it was entered for, like a provider
+    /// credential (D4). False for an agent profile, which only a global admin edits, who may export every value.
+    /// </param>
+    private static McpServerConfig Restore(
+        McpServerConfig incoming, IReadOnlyList<McpServerConfig>? storedServers, bool sameTarget, List<string> errors)
     {
         // NOTE [WARNING] A project can still get two same-named MCP servers with env or headers (the first save passes
         // because only one is stored), after which every save that sends the masks back gets `400`, including the
@@ -141,7 +146,8 @@ internal static class UiSecretMask
         // one's secret). The issue mandates this code and keeps project duplicates allowed, so keep the code and name this
         // effect in the PR description.
         var sameName = (storedServers ?? []).Where(s => string.Equals(s.Name, incoming.Name, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (sameName.Count > 1 && incoming.Env.Values.Concat(incoming.Headers.Values).Contains(Mask))
+        var masked = incoming.Env.Values.Concat(incoming.Headers.Values).Contains(Mask);
+        if (sameName.Count > 1 && masked)
         {
             // The mask does not say which of them it stands for, and a guess could give one server the key of the other.
             errors.Add($"Two stored MCP servers are named '{incoming.Name}': enter the env values and headers of this server again.");
@@ -149,12 +155,32 @@ internal static class UiSecretMask
         }
 
         var stored = sameName.FirstOrDefault();
+        if (sameTarget && masked && stored is not null && !HasSameTarget(incoming, stored))
+        {
+            errors.Add($"The URL or command of MCP server '{incoming.Name}' changed: enter its env values and headers again.");
+            return incoming;
+        }
+
         return incoming with
         {
             Env = RestoreValues(incoming.Env, stored?.Env, $"env value of MCP server '{incoming.Name}'", errors),
             Headers = RestoreValues(incoming.Headers, stored?.Headers, $"header of MCP server '{incoming.Name}'", errors),
         };
     }
+
+    /// <summary>Whether both servers reach the same place: the URL of an http or sse server, the command line of any other.</summary>
+    private static bool HasSameTarget(McpServerConfig a, McpServerConfig b)
+    {
+        if (IsUrlBased(a) != IsUrlBased(b))
+            return false;
+        return IsUrlBased(a)
+            ? string.Equals(a.Url?.Trim().TrimEnd('/'), b.Url?.Trim().TrimEnd('/'), StringComparison.Ordinal)
+            : string.Equals(a.Command?.Trim(), b.Command?.Trim(), StringComparison.Ordinal) && (a.Args ?? []).SequenceEqual(b.Args ?? []);
+    }
+
+    private static bool IsUrlBased(McpServerConfig server) =>
+        string.Equals(server.Type, "http", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(server.Type, "sse", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The template to store: masked secrets replaced by the stored ones. Null with a reason when a mask has nothing behind it.</summary>
     public static (PipelineJobTemplate? Restored, string? Error) Restore(PipelineJobTemplate incoming, PipelineJobTemplate? stored)
