@@ -63,11 +63,19 @@
     - span_attribute: "pipeline.issue.author_verified"
   last_verified: "2026-11-22"
 
+- component: "OutsideText"
+  scenario: "A run reads an issue for context that an author outside the repository wrote"
+  assertion: >
+    Without an acceptance by a person that is newer than its last edit, title and description are replaced and the
+    number, state and labels stay. A failed or impossible lookup counts as not accepted. An issue without an agent label
+    costs no request.
+  last_verified: "2027-01-01"
+
 - component: "SharedPrOperations.FinalizeReviewComments"
   scenario: "A pull request has comments by authors outside the repository"
   assertion: >
     They are dropped before the cap of 50, so they do not start a rework or count as review feedback. The PR
-    conversation file shows them normalized and quoted under [UNVERIFIED], checked before [HUMAN/AUTHOR]. They are not brain
+    conversation file shows their author and time under [UNVERIFIED], without the text, checked before [HUMAN/AUTHOR]. They are not brain
     evidence. In the PR body they are marked and normalized, with their mentions guarded. A verified-only
     conversation gives byte-identical output.
   observable_signals:

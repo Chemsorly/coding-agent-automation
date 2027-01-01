@@ -205,14 +205,16 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     {
         try
         {
-            var openIssues = (await issueProvider.ListOpenIssuesAsync(1, OpenIssueContextLimit, null, ct)).Items;
+            var listed = await issueProvider.ListOpenIssuesAsync(1, OpenIssueContextLimit, null, ct);
+            // The agent gets no text nobody approved; the duplicate check below is code and compares the real titles.
+            var openIssues = (await OutsideText.FilterAsync(issueProvider, listed, Logger, ct)).Items;
             var scanIssues = openIssues.Where(IsScanIssue).ToList();
             var otherIssues = openIssues.Where(i => !IsScanIssue(i)).ToList();
             var context = ConsolidationPromptBuilder.BuildOpenIssueContext(scanIssues, otherIssues);
             if (!string.IsNullOrEmpty(context))
                 Logger.Information("Including {Count} open issues as context for refactoring detection in run {RunId}",
                     openIssues.Count, jobId);
-            return (context, openIssues.Select(i => i.Title).ToList(), openIssues);
+            return (context, listed.Items.Select(i => i.Title).ToList(), openIssues);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

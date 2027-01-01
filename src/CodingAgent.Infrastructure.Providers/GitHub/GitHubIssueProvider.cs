@@ -330,10 +330,25 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
     public async Task<IssueAcceptance?> GetAcceptanceAsync(IssueIdentifier identifier, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(identifier.Value);
+        return await ReadAcceptanceAsync(Repo, ParseIdentifier(identifier), ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<IssueAcceptance?> GetAcceptanceByUrlAsync(string issueUrl, CancellationToken ct)
+    {
+        // Somebody else's repository has its own people, whose labels approve nothing here.
+        return TryParseIssueHtmlUrl(issueUrl, out var owner, out var repo, out var number)
+            && string.Equals(owner, Owner, StringComparison.OrdinalIgnoreCase)
+                ? await ReadAcceptanceAsync(repo, number, ct)
+                : null;
+    }
+
+    private async Task<IssueAcceptance> ReadAcceptanceAsync(string repo, int number, CancellationToken ct)
+    {
         var query = JsonSerializer.Serialize(new
         {
             query = AcceptanceQuery,
-            variables = new { owner = Owner, repo = Repo, number = ParseIdentifier(identifier) }
+            variables = new { owner = Owner, repo, number }
         });
         var rawBody = await ExecuteWithResilienceAsync(
             async client =>
@@ -346,7 +361,7 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
 
         return ReadAcceptance(rawBody)
             ?? throw new InvalidOperationException(
-                $"The approval of issue #{identifier.Value} in {Owner}/{Repo} could not be read.");
+                $"The approval of issue #{number} in {Owner}/{repo} could not be read.");
     }
 
     /// <summary>The acceptance in a GraphQL answer, or null when the answer does not hold the issue.</summary>

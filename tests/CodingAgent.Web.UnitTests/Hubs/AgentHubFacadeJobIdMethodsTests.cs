@@ -323,7 +323,7 @@ public sealed class AgentHubFacadeJobIdMethodsTests : IDisposable
     }
 
     [Fact]
-    public async Task GetWorkItemRunRecordAsync_ForAConsolidation_ReturnsItsTemplate()
+    public async Task GetWorkItemRunRecordAsync_ReturnsTheConsolidationTemplateAndWhenThePersonQueuedIt()
     {
         // The payload as dispatch serializes it, so a wrong property name in the reader shows.
         var payload = JsonSerializer.Serialize(new JobDistributionRequest
@@ -334,13 +334,15 @@ public sealed class AgentHubFacadeJobIdMethodsTests : IDisposable
             InitiatedBy = InitiatedByConstants.Manual,
             TaskType = WorkItemTaskType.Consolidation,
             TimeoutSeconds = 3600,
-            ConsolidationTemplateId = "template-1"
+            ConsolidationTemplateId = "template-1",
+            AcceptedAt = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero)
         }, PipelineJsonOptions.Default);
         var id = await SeedWorkItem(payload: payload);
 
         var record = await _facade.GetWorkItemRunRecordAsync(id.ToString(), CancellationToken.None);
 
         record!.ConsolidationTemplateId.Should().Be("template-1");
+        record.AcceptedAt.Should().Be(new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero));
     }
 
     [Fact]
