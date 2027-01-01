@@ -1,0 +1,71 @@
+name: Image Scan
+
+# Trivy scans the published images for HIGH/CRITICAL CVEs that have a fix and uploads the result to
+# code scanning (Security tab), one category per image. ci.yml calls this workflow for every image
+# it pushes. Once a week, or started by hand, it scans the -latest images again: new CVEs also
+# become known in images that did not change. Both use the same categories, so a weekly result
+# replaces the one from the last push.
+#
+# Report only: findings never fail the job. It has no secrets and no id-token, so a compromised
+# scanner can neither read the registry credentials nor sign images. The Trivy action and releases
+# were hijacked through moved tags (CVE-2026-33634), hence the digest pin.
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: Commit whose images are scanned (their SHA tag). Without it, the -latest images.
+        type: string
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+jobs:
+  image-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+      # Upload of the scan result to code scanning.
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tag: coding-agent-web }
+          - { tag: coding-agent-api }
+          - { tag: coding-agent-jobcontroller }
+          - { tag: coding-agent-scheduler }
+          - { tag: coding-agent-kiro }
+          - { tag: coding-agent-opencode }
+          - { tag: coding-agent-claude }
+
+    steps:
+      # Trivy reads .trivyignore from the checkout; upload-sarif needs the repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve image reference
+        id: image
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          SUFFIX="${COMMIT:0:7}"
+          echo "ref=docker.io/chemsorly/coding-agent:${{ matrix.tag }}-${SUFFIX:-latest}" >> "$GITHUB_OUTPUT"
+
+      # amd64 only: both architectures build from the same Dockerfile and package sources, so their
+      # findings are near-identical, and every scan pulls the whole image.
+      - name: Scan ${{ matrix.tag }}
+        uses: docker://aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        with:
+          args: >-
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed
+            --platform linux/amd64 --image-src remote --timeout 20m --no-progress
+            --format sarif --output trivy.sarif
+            ${{ steps.image.outputs.ref }}
+
+      - name: Upload scan result to code scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-${{ matrix.tag }}

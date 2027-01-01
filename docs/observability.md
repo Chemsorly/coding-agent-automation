@@ -347,9 +347,7 @@ The counter has no selector label. The Work page shows the job template and the 
 
 **There is no routing refusal alert.** `pipeline.routing.refusals` has no alert rule; the [Routing](#routing) section shows how to find refusals.
 
-**There is no label swap alert.** A label swap that cannot remove the old `agent:*` label logs a Warning with the label and the issue, and counts in `label_swap_remove_exhausted_total` (the swap to `agent:state:in-progress` at dispatch is retried instead and does not count). The Scheduler's label recovery sweep (every 30 minutes by default) keeps one label on an open issue that carries `agent:state:in-progress`, `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement` next to a second status label. Other pairs on an issue stay until a person removes one, as does the old label on a pull request that has its final label; the loop ignores such a pull request either way.
-
-<!-- NOTE [WARNING] The new paragraph says the swap to `agent:state:in-progress` at dispatch "is retried instead and does not count", which is false in the current code: agent pickup (`AgentHub.Registration.cs:48`) goes through `HubIssueOperations` to the non-strict `LabelService.SwapLabelAsync`, so an exhausted remove does increment `label_swap_remove_exhausted_total`, and the only retried, non-counting path (`LabelSwapService.SwapLabelWithRetryAsync`) has no caller under `src/`, so an operator would wrongly rule out dispatch when the counter rises; the issue dictates this sentence verbatim, so name the gap in the PR description or have the issue author correct it. -->
+**There is no label swap alert.** A label swap that cannot remove the old `agent:*` label logs a Warning with the label and the issue, and counts in `label_swap_remove_exhausted_total`. Only the swap for a re-run request of a label triage does not count: the request fails instead. The Scheduler's label recovery sweep (every 30 minutes by default) keeps one label on an open issue that carries `agent:state:in-progress`, `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement` next to a second status label. Other pairs on an issue stay until a person removes one. For pull requests, see [Orphaned Label Recovery](pipeline-orchestration.md#orphaned-label-recovery).
 
 ### Routing
 
@@ -570,7 +568,7 @@ Every agent CLI call inside a step, except the feedback collection, adds an `inv
 
 - `PipelineStepRunner` creates one `Step {StepName}` span per step with `pipeline.step` and `pipeline.run_id` tags.
 - Steps that start their own inner span (e.g. `CloneRepository`, `AnalyzeIssue`) nest that inner span inside the runner-created `Step` span — giving two span levels per step.
-- Steps without an inner span (`FetchIssue`, `DetectRework`, `DownloadIssueImages`, etc.) have only the runner-created span.
+- Steps without an inner span (`DetectRework`, `DownloadIssueImages`, etc.) have only the runner-created span.
 - `VerifyBaseline` is a named inner span with `pipeline.run_id` and `pipeline.issue` tags.
 - `WaitForCi` is emitted for both the pre-PR CI path (`QualityGateExecutor.RunExternalCiPollAsync`) and the post-PR CI path (`CiPollingCoordinator.WaitForPostPrCiAsync`). Tags: `pipeline.run_id`, `pipeline.run_type`, `pipeline.ci_path` (`pre_pr` or `post_pr`), `pipeline.ci_status`, `pipeline.ci_infra_retries`.
 - `PrePrCleanup` is emitted by `PipelineCleanup.RunAsync` as a child of `ExecutePipeline`.

@@ -3,9 +3,10 @@ using CodingAgent.Api.Client;
 using CodingAgent.Web.E2ETests.Fakes;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Services;
-using CodingAgent.Orchestration.Dispatch;
 using Microsoft.Extensions.DependencyInjection;
 using CodingAgent.Orchestration.Registry;
+using CodingAgent.Pipeline;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -26,7 +27,8 @@ namespace CodingAgent.Web.E2ETests.Infrastructure;
 ///   <item>poll <c>GET /api/work-items/pending</c>;</item>
 ///   <item>pick an idle registered agent whose labels satisfy the item's selector, move the item
 ///         <c>Pending → Dispatched</c> with that agent as <c>AssignedAgentId</c> (the API's own compare-and-swap,
-///         as <c>POST /dispatch</c> does without the Kubernetes Job) and post <c>agent:state:in-progress</c>;</item>
+///         as <c>POST /dispatch</c> does without the Kubernetes Job) and set <c>agent:state:in-progress</c>, which
+///         production does when the agent picks the run up;</item>
 ///   <item>bootstrap the agent the way a pod bootstraps: fetch the assignment over HTTP, then
 ///         re-register on the hub declaring its active job.</item>
 /// </list>
@@ -42,7 +44,7 @@ public sealed class FakeJobController : IAsyncDisposable
     private readonly AgentRegistryService _registry;
     private readonly IDbContextFactory<PipelineDbContext> _dbFactory;
     private readonly WorkItemTransitionService _transitions;
-    private readonly ILabelSwapService _labelSwap;
+    private readonly ILabelService _labels;
     private readonly CodingAgent.Api.Dispatch.DispatchRouter _router;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
@@ -96,7 +98,7 @@ public sealed class FakeJobController : IAsyncDisposable
         _registry = registry;
         _dbFactory = dbFactory;
         _transitions = apiServices.GetRequiredService<WorkItemTransitionService>();
-        _labelSwap = apiServices.GetRequiredService<ILabelSwapService>();
+        _labels = apiServices.GetRequiredService<ILabelService>();
         _router = apiServices.GetRequiredService<CodingAgent.Api.Dispatch.DispatchRouter>();
         _loop = Task.Run(() => PollAsync(_cts.Token));
     }
@@ -196,9 +198,10 @@ public sealed class FakeJobController : IAsyncDisposable
 
         // ── Pending items (consolidation and queued runs) ─────────────────────────────────
         // In production the Scheduler's WorkItemDispatchLoop calls POST /dispatch, which takes a
-        // Postgres advisory lock, creates the Job, moves the item to Dispatched and posts
-        // agent:state:in-progress. The harness has neither Postgres nor Kubernetes, so it produces the same
-        // outcome in process: the API's own Pending→Dispatched compare-and-swap and label service.
+        // Postgres advisory lock, creates the Job and moves the item to Dispatched; agent:state:in-progress
+        // follows when the agent picks the run up (AgentHub.RegisterAgent). The harness has neither Postgres
+        // nor Kubernetes, so it does both in process: the API's own Pending→Dispatched compare-and-swap and
+        // label service.
         // Routing writes the row (spec 056), so it runs only when an idle fake agent could take the item; otherwise a test
         // that drives POST /dispatch itself (ProductionDispatchE2ETests) would race this pass on the same rows.
         // The queue is read once per pass, so only agents idle at that moment may take items from it.
@@ -301,8 +304,8 @@ public sealed class FakeJobController : IAsyncDisposable
     }
 
     /// <summary>
-    /// Swaps the item's issue (a review's pull request) to agent:state:in-progress, as the dispatch path does.
-    /// A review's label goes through its repository provider, which only the payload names.
+    /// Swaps the item's issue (a review's pull request) to agent:state:in-progress with the best-effort swap the
+    /// production paths use. A review's label goes through its repository provider, which only the payload names.
     /// </summary>
     private async Task PostInProgressLabelAsync(Guid workItemId, CancellationToken ct)
     {
@@ -316,8 +319,9 @@ public sealed class FakeJobController : IAsyncDisposable
             providerConfigId = repo;
         }
 
-        await _labelSwap.SwapLabelWithRetryAsync(workItemId, new ProviderConfigId(providerConfigId), new IssueIdentifier(item.IssueIdentifier),
-            isReview ? LabelTargetKind.PullRequest : LabelTargetKind.Issue, ct);
+        await _labels.TrySwapLabelAsync(new ProviderConfigId(providerConfigId), new IssueIdentifier(item.IssueIdentifier),
+            AgentLabels.InProgress, isReview ? LabelTargetKind.PullRequest : LabelTargetKind.Issue,
+            Serilog.Log.Logger, nameof(FakeJobController), ct);
     }
 
     /// <summary>

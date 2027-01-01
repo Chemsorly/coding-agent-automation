@@ -114,7 +114,6 @@ public sealed class ApiOrchestrationDiTests : IAsyncLifetime
 
         // Label services
         sp.GetRequiredService<ILabelService>().Should().NotBeNull();
-        sp.GetRequiredService<ILabelSwapService>().Should().NotBeNull();
 
         // Lifecycle & consolidation
         sp.GetRequiredService<PipelineRunLifecycleService>().Should().NotBeNull();
