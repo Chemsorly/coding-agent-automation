@@ -446,13 +446,33 @@ public sealed class ImageDownloadService : IDisposable
         // GitLab relative URL: /uploads/{secret}/{filename}
         if (rawUrl.StartsWith('/') && gitlabApiUrl is not null && gitlabProjectId is not null)
         {
-            // Construct: {gitlabApiUrl}/projects/{id}{rawUrl}
+            // The stored address is the server's; some connections carry the API path already.
             var baseUrl = gitlabApiUrl.TrimEnd('/');
-            var fullUrl = $"{baseUrl}/projects/{gitlabProjectId}{rawUrl}";
-            return Uri.TryCreate(fullUrl, UriKind.Absolute, out var uri) ? uri : null;
+            if (!baseUrl.EndsWith("/api/v4", StringComparison.OrdinalIgnoreCase))
+                baseUrl += "/api/v4";
+
+            // Construct: {server}/api/v4/projects/{id}/uploads/{secret}/{filename}
+            var projectUrl = $"{baseUrl}/projects/{gitlabProjectId}";
+            return Uri.TryCreate($"{projectUrl}/uploads/", UriKind.Absolute, out var uploads)
+                && Uri.TryCreate(projectUrl + rawUrl, UriKind.Absolute, out var uri)
+                && IsBelow(uploads, uri)
+                    ? uri
+                    : null;
         }
 
         return Uri.TryCreate(rawUrl, UriKind.Absolute, out var absoluteUri) ? absoluteUri : null;
+    }
+
+    /// <summary>
+    /// Compares the paths as they are requested, after Uri resolved them. Uri keeps an encoded separator;
+    /// an upload address has none, so a path with one does not count as below the folder.
+    /// </summary>
+    private static bool IsBelow(Uri folder, Uri url)
+    {
+        var path = url.AbsolutePath;
+        return path.StartsWith(folder.AbsolutePath, StringComparison.Ordinal)
+            && !path.Contains("%2F", StringComparison.OrdinalIgnoreCase)
+            && !path.Contains("%5C", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ApplyAuthHeaders(HttpRequestMessage request, Uri url, string authToken, bool isGitLabRelative)
