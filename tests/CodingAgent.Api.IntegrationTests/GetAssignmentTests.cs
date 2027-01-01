@@ -1298,10 +1298,7 @@ public sealed class GetAssignmentTests
             JsonSerializer.Serialize(MakeMinimalRequest() with { ProjectId = projectId }, PipelineJsonOptions.Default));
         var enricher = new FakeAssignmentEnricher((r, p) => Task.FromResult<JobDistributionRequest?>(r with
         {
-            ProviderConfigs = [],
-            QualityGateConfigs = [],
-            ReviewerConfigs = [],
-            McpServers = [],
+            ProviderConfigs = [], QualityGateConfigs = [], ReviewerConfigs = [], McpServers = [],
             PipelineConfiguration = new PipelineConfiguration(),
         }));
 
