@@ -81,6 +81,28 @@ public class IssueReworkServiceTests
         return dict;
     }
 
+    // ── An issue by an outside author needs a person's approval of its current text ──
+
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(1, false)]
+    public async Task WhenAnOutsideIssueWasEditedSinceItsApproval_ShouldNotRequeueIt(int editedMinutesAfter, bool requeued)
+    {
+        var approved = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var repo = new Mock<IRepositoryProvider>();
+        repo.Setup(p => p.ExtractLinkedIssuesAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(["42"]);
+        var issues = new Mock<IIssueProvider>();
+        issues.Setup(i => i.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssueDetail { Identifier = "42", Title = "T", Description = "", Labels = [AgentLabels.Done], IsAuthorVerified = false });
+        issues.Setup(i => i.GetAcceptanceAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssueAcceptance(approved, approved.AddMinutes(editedMinutesAfter)));
+
+        await InvokeAsync(Create(), [MakePr(1)], repo, issues, MakeMap((1, PrMergeabilityStatus.Conflicted)));
+
+        issues.Verify(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), AgentLabels.Next, It.IsAny<CancellationToken>()),
+            requeued ? Times.Once() : Times.Never());
+    }
+
     // ── Non-conflicted PR → no rework ────────────────────────────────────────
 
     [Fact]

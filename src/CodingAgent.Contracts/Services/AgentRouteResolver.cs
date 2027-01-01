@@ -23,8 +23,11 @@ public static class AgentRouteRefusalReason
     /// <summary>The built agent config's Id is used by another config of the assignment.</summary>
     public const string ConfigCollision = "config_collision";
 
+    /// <summary>No person approved the issue as it is now (<see cref="IssueAcceptance"/>).</summary>
+    public const string IssueNotAccepted = "issue_not_accepted";
+
     public static IReadOnlyList<string> All { get; } =
-        [NoRoute, ProfileUnavailable, NoTool, TemplateChanged, ConfigCollision];
+        [NoRoute, ProfileUnavailable, NoTool, TemplateChanged, ConfigCollision, IssueNotAccepted];
 
     /// <summary>The text shown and logged when no route resolves (req 2.9).</summary>
     public const string NoRouteText = "No agent route: set the default route in Settings → Agents → Routing";
