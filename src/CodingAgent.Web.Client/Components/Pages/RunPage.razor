@@ -643,7 +643,7 @@
     private bool _hubSubscribed;  // set to true once SubscribeToRun round-trip completes; surfaced as data-hub-subscribed for E2E tests
     private PipelineStep? _liveStep;
     private readonly List<string> _liveOutput = new();
-    private IDisposable? _outputSub, _stepSub, _completedSub, _snapshotSub, _chatEntrySub, _qualityGateSub;
+    private IDisposable? _outputSub, _stepSub, _completedSub, _snapshotSub, _qualityGateSub;
     // Held so it can be detached from HubConnection.Reconnected in DisposeAsync.
     private Func<string?, Task>? _reconnectedHandler;
     private ElementReference _logRef;
@@ -793,8 +793,6 @@
                 HubMethodNames.OnRunStateSnapshot, (jobId, snap) => OnSnapshot(jobId, snap));
             _completedSub = HubConnection.On<string, JobCompletionPayload>(
                 HubMethodNames.OnRunCompleted, (jobId, _) => OnCompleted(jobId));
-            _chatEntrySub = HubConnection.On<string, ChatRole, string>(
-                HubMethodNames.OnChatEntry, (jobId, role, content) => OnChatEntry(jobId, role, content));
             _qualityGateSub = HubConnection.On<string, QualityGateReport>(
                 HubMethodNames.OnQualityGateResult, (jobId, report) => OnQualityGateResult(jobId, report));
 
@@ -968,18 +966,6 @@
         }
 
         await LoadDiagnosisAsync();
-    }
-
-    // Accumulates incremental chat entries pushed by the hub during an active run.
-    // The initial batch of chat history is seeded from RunStateSnapshot on subscribe.
-    private void OnChatEntry(string jobId, ChatRole role, string content)
-    {
-        if (jobId != RunId) return;
-        _ = InvokeAsync(() =>
-        {
-            _model?.ChatHistory.Add(new ChatEntry { Role = role, Content = content });
-            StateHasChanged();
-        });
     }
 
     // Applies a quality gate result pushed by the hub during an active run.
@@ -1198,8 +1184,6 @@
         // Replace rather than append, so a reconnect's second snapshot does not duplicate entries.
         model.QualityGateHistory.Clear();
         model.QualityGateHistory.AddRange(snapshot.QualityGateHistory);
-        model.ChatHistory.Clear();
-        model.ChatHistory.AddRange(snapshot.ChatHistory);
         if (snapshot.StartedAtOffset != default)
             model.StartedAtOffset = snapshot.StartedAtOffset;
     }
@@ -1227,7 +1211,6 @@
         _stepSub?.Dispose();
         _completedSub?.Dispose();
         _snapshotSub?.Dispose();
-        _chatEntrySub?.Dispose();
         _qualityGateSub?.Dispose();
         _elapsedTimer?.Dispose();
 

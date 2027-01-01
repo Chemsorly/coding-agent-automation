@@ -424,6 +424,41 @@ public class AgentProfileSectionComponentTests : BunitContext
     }
 
     [Fact]
+    public void EditAnotherProfile_ClosesTheOpenServerForm()
+    {
+        Returns(
+            AgentRoutingTestData.Profile("p-1", KiroTemplate, "First", mcpServers: [new McpServerConfig { Name = "context7", Command = "uvx" }]),
+            AgentRoutingTestData.Profile("p-2", KiroTemplate, "Second", mcpServers: [new McpServerConfig { Name = "search", Command = "npx" }]));
+        var cut = RenderSection();
+        cut.Find("[data-testid='profile-row-p-1'] .btn-edit").Click();
+        cut.FindAll("button.btn-edit").Last().Click();
+        cut.FindAll("button").Should().Contain(b => b.TextContent == "Save Server");
+
+        cut.Find("[data-testid='profile-row-p-2'] .btn-edit").Click();
+
+        cut.FindAll("tbody tr td:first-child").Select(c => c.TextContent).Should().Equal("First", "Second", "search");
+        cut.FindAll("button").Should().NotContain(b => b.TextContent == "Save Server");
+        cut.FindAll("button").Should().Contain(b => b.TextContent == "+ Add MCP Server");
+    }
+
+    [Fact]
+    public void AddProfile_StartsWithTheServerFormClosed()
+    {
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "First"));
+        var cut = RenderSection();
+        cut.Find("[data-testid='profile-row-p-1'] .btn-edit").Click();
+        cut.FindAll("button").First(b => b.TextContent.Contains("+ Add MCP Server")).Click();
+        cut.FindAll("button").Should().Contain(b => b.TextContent == "Save Server");
+        // The profile form's Cancel comes after the server form's.
+        cut.FindAll("button.btn-cancel").Last().Click();
+
+        OpenAddForm(cut);
+
+        cut.FindAll("button").Should().NotContain(b => b.TextContent == "Save Server");
+        cut.FindAll("button").Should().Contain(b => b.TextContent == "+ Add MCP Server");
+    }
+
+    [Fact]
     public void AddMcpServer_ArgumentsAreOnePerLine()
     {
         Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "With MCP"));

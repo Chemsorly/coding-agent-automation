@@ -59,7 +59,7 @@ public sealed class ConnectionLockRaceTests(WorkItemPostgresFixture fixture) : I
     private Replica NewReplica()
     {
         var (factory, locks) = fixture.CreateReplica();
-        return new Replica(factory, new PostgresConfigurationStore(factory, TimeSpan.Zero), new ConnectionStore(factory),
+        return new Replica(factory, new PostgresConfigurationStore(factory), new ConnectionStore(factory),
             new ConnectionLock(locks, TimeProvider.System), new OpenWorkReader(factory));
     }
 

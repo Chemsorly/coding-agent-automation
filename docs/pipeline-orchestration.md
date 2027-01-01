@@ -379,6 +379,7 @@ Each sweep:
 ### Error Handling
 
 - Individual sweep failures are logged as warnings and retried on the next interval
+- A sweep that is cancelled while the Scheduler keeps running (the leader lease is lost, or a call times out) is logged as interrupted; the service goes on, and only stopping the Scheduler ends it
 - Individual issue label-swap failures are logged and skipped (other issues continue processing)
 - Provider configuration lookup failures are logged and the provider is skipped
 

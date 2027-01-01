@@ -283,12 +283,7 @@ internal sealed class CiPollingCoordinator
             waitSw.Stop();
         }
 
-        return new QualityGateReport
-        {
-            Compilation = report.Compilation,
-            Tests = report.Tests,
-            ExternalCi = ciGate
-        };
+        return report with { ExternalCi = ciGate, Timestamp = DateTime.UtcNow };
     }
 
     // ── Internal read-head helper (also used by QualityGateExecutor shells) ──
