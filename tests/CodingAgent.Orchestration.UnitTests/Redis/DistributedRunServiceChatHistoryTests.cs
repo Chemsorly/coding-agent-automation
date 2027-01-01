@@ -60,10 +60,6 @@ public sealed class DistributedRunServiceChatHistoryTests
         // Production write path for chat history (agent -> hub -> facade -> run service).
         await hub.ReportChatEntry(jobId, ChatRole.Agent, "analysis complete");
 
-        // TODO: Also assert GetChatHistoryAsync returns the entry before RemoveRun is called.
-        // This would make the repro test self-contained as a regression guard for the full reported
-        // failure mode (SubscribeToRun snapshot seeding), not just the RemoveRun path.
-
         // RunLifecycleManager claims the finished run through RemoveRun.
         var removed = runService.RemoveRun(new RunId(jobId));
 

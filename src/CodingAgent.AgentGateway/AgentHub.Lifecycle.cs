@@ -142,19 +142,16 @@ public sealed partial class AgentHub
 
     /// <summary>
     /// Adds a chat entry to the run's chat history.
-    /// Also pushes <see cref="IUiHubClient.OnChatEntry"/> to the run group.
     /// </summary>
     [RequiresActiveJob]
-    public async Task ReportChatEntry(JobId jobId, ChatRole role, string content)
+    public Task ReportChatEntry(JobId jobId, ChatRole role, string content)
     {
         ArgumentNullException.ThrowIfNull(content);
 
         // Stored through the run service: in Redis mode GetRun returns a copy, so enqueuing on it would be lost.
         _facade.AppendChatEntry(jobId, new ChatEntry { Role = role, Content = content, Timestamp = DateTime.UtcNow });
 
-        // Push chat entry to subscribed UI circuits (Req 5.2)
-        await _uiContext.Clients.Group(UiHubGroups.Run(jobId.Value))
-            .SendAsync(HubMethodNames.OnChatEntry, jobId.Value, role, content);
+        return Task.CompletedTask;
     }
 
     /// <summary>

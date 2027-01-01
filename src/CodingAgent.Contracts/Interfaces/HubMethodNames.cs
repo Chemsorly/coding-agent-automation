@@ -20,7 +20,6 @@ public static class HubMethodNames
     public const string OnOutputLines = nameof(IUiHubClient.OnOutputLines);
     public const string OnStepTransition = nameof(IUiHubClient.OnStepTransition);
     public const string OnRunCompleted = nameof(IUiHubClient.OnRunCompleted);
-    public const string OnChatEntry = nameof(IUiHubClient.OnChatEntry);
     public const string OnQualityGateResult = nameof(IUiHubClient.OnQualityGateResult);
 
     /// <summary>
