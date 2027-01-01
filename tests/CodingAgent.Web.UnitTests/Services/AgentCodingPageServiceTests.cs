@@ -247,6 +247,9 @@ public class AgentCodingPageServiceTests
         var review = _service.ToggleReviewEnabledAsync(template, false);
         // Closing the drawer cancels its token. A toggle is not drawer work and must not be dropped with it.
         _issueDrawerState.Close();
+        // A cancelled wait needs a moment to leave the queue. Releasing the first save at once could let it through.
+        await Task.WhenAny(review, Task.Delay(200));
+        review.IsCompleted.Should().BeFalse();
         first.SetResult();
 
         (await implementation).Should().Be((true, (string?)null));
