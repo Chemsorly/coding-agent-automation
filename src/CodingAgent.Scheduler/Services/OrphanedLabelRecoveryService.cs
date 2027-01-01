@@ -40,9 +40,8 @@ namespace CodingAgent.Scheduler.Services;
 /// Leader-gated (Spec 047 gap fix): only the leader Scheduler replica runs sweeps so that
 /// multiple replicas do not redundantly hammer the issue provider API.
 /// </summary>
-public sealed class OrphanedLabelRecoveryService : BackgroundService
+public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
 {
-    private static readonly TimeSpan DefaultGracePeriod = TimeSpan.FromSeconds(60);
     private const int MinimumSweepIntervalMinutes = 5;
     private static readonly DispatchEligibilityEvaluator _eligibilityEvaluator = new();
 
@@ -52,7 +51,6 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
     private readonly ILabelService _labelService;
     private readonly ILeaderGate? _leaderGate;
     private readonly ILogger _logger;
-    private readonly TimeSpan _gracePeriod;
 
     public OrphanedLabelRecoveryService(
         IRunActivityQuery runService,
@@ -61,7 +59,7 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         ILabelService labelService,
         ILeaderGate? leaderGate,
         ILogger logger)
-        : this(runService, scopeFactory, providerFactory, labelService, leaderGate, logger, DefaultGracePeriod)
+        : this(runService, scopeFactory, providerFactory, labelService, leaderGate, logger, gracePeriod: default)
     {
     }
 
@@ -75,7 +73,14 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         ILabelService labelService,
         ILeaderGate? leaderGate,
         ILogger logger,
-        TimeSpan gracePeriod)
+        TimeSpan gracePeriod,
+        TimeProvider? timeProvider = null)
+        : base(
+            "Orphaned label recovery",
+            logger.ForContext<OrphanedLabelRecoveryService>(),
+            gracePeriod,
+            TimeSpan.FromMinutes(PipelineConstants.DefaultOrphanedLabelSweepIntervalMinutes),
+            timeProvider)
     {
         _runService = runService;
         ArgumentNullException.ThrowIfNull(scopeFactory);
@@ -83,88 +88,44 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         _providerFactory = providerFactory;
         _labelService = labelService;
         _leaderGate = leaderGate;
-        _logger = logger.ForContext<OrphanedLabelRecoveryService>();
-        _gracePeriod = gracePeriod == default ? DefaultGracePeriod : gracePeriod;
-    }
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            _logger.Information("Orphaned label recovery: waiting {GracePeriod} for agents to reconnect", _gracePeriod);
-            await Task.Delay(_gracePeriod, stoppingToken);
-
-            await RunInitialSweepAsync(stoppingToken);
-
-            var intervalMinutes = await LoadSweepIntervalAsync(stoppingToken);
-            _logger.Information("Orphaned label recovery: sweep interval set to {Interval} min", intervalMinutes);
-
-            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(intervalMinutes));
-            while (await timer.WaitForNextTickAsync(stoppingToken))
-            {
-                try
-                {
-                    await RecoverOrphanedLabelsAsync(stoppingToken);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    _logger.Warning(ex, "Orphaned label recovery sweep failed — will retry next interval");
-                }
-            }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            _logger.Information("Orphaned label recovery service stopping"); // NOSONAR S6667 — expected shutdown cancellation; the message says so
-        }
-    }
-
-    /// <summary>
-    /// Runs the first sweep immediately after the grace period.
-    /// Wrapped in try-catch so transient failures do not kill the service permanently.
-    /// </summary>
-    private async Task RunInitialSweepAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            await RecoverOrphanedLabelsAsync(stoppingToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.Warning(ex, "Orphaned label recovery: initial sweep failed — will continue to periodic loop");
-        }
+        _logger = Logger;
     }
 
     /// <summary>
     /// Loads the sweep interval from the pipeline config, clamping to the minimum.
-    /// Falls back to 30 minutes on transient config load failure.
+    /// Falls back to 30 minutes when the read fails or times out.
     /// Creates its own short-lived scope so the HttpClient is released after the read.
     /// </summary>
-    private async Task<int> LoadSweepIntervalAsync(CancellationToken stoppingToken)
+    protected override async Task<TimeSpan> LoadSweepIntervalAsync(CancellationToken ct)
     {
+        var intervalMinutes = PipelineConstants.DefaultOrphanedLabelSweepIntervalMinutes;
         try
         {
             await using var scope = _scopeFactory.CreateAsyncScope();
             var configClient = scope.ServiceProvider.GetRequiredService<IPipelineApiConfigClient>();
-            var config = await configClient.GetPipelineConfigAsync(stoppingToken);
-            var intervalMinutes = Math.Max(config.OrphanedLabelSweepIntervalMinutes, MinimumSweepIntervalMinutes);
+            var config = await configClient.GetPipelineConfigAsync(ct);
+            intervalMinutes = Math.Max(config.OrphanedLabelSweepIntervalMinutes, MinimumSweepIntervalMinutes);
             if (intervalMinutes != config.OrphanedLabelSweepIntervalMinutes)
             {
                 _logger.Warning("OrphanedLabelSweepIntervalMinutes ({Configured}) is below minimum, clamping to {Min} min",
                     config.OrphanedLabelSweepIntervalMinutes, MinimumSweepIntervalMinutes);
             }
-            return intervalMinutes;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.Warning(ex, "Orphaned label recovery: failed to load config — using default interval");
-            return 30; // DefaultOrphanedLabelSweepIntervalMinutes
         }
+
+        _logger.Information("Orphaned label recovery: sweep interval set to {Interval} min", intervalMinutes);
+        return TimeSpan.FromMinutes(intervalMinutes);
     }
+
+    protected override Task SweepAsync(CancellationToken ct) => RecoverOrphanedLabelsAsync(ct);
 
     /// <summary>
     /// Exposed for testing: runs a single recovery sweep synchronously without
     /// going through the BackgroundService timer. In production, sweeps are
-    /// triggered by <see cref="ExecuteAsync"/>.
+    /// triggered by <see cref="PeriodicSweepService"/>.
     /// </summary>
     internal Task SweepOnceForTestAsync(CancellationToken ct) => RecoverOrphanedLabelsAsync(ct);
 

@@ -676,6 +676,8 @@ public static class ConfigEndpoints
     internal static async Task<IResult> ImportConfigAsync(
         IFormFile file,
         IDbContextFactory<PipelineDbContext> dbFactory,
+        // TODO: configStore is unused since the store's cache was removed (#5210). Removing it also means
+        // updating the direct call in ConfigImportWorkItemTests.
         IConfigurationStore configStore,
         IDistributedLockProvider lockProvider,
         JobTemplateStore jobTemplates,
@@ -723,10 +725,6 @@ public static class ConfigEndpoints
             await transaction.CommitAsync(cancellationToken);
         }, ct);
 
-        // Invalidate config store caches after the raw DB write (bypasses the store layer).
-        // This must run AFTER the ExecuteAsync wrapper so it fires exactly once on commit,
-        // not inside the retry lambda where it could fire on a failed attempt before rollback.
-        configStore.InvalidateCaches();
         if (moveSummary is not null)
             AgentRoutingMove.LogSummary(Log.Logger, moveSummary);
 
