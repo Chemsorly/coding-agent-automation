@@ -723,10 +723,6 @@ public static class ConfigEndpoints
             await transaction.CommitAsync(cancellationToken);
         }, ct);
 
-        // Invalidate config store caches after the raw DB write (bypasses the store layer).
-        // This must run AFTER the ExecuteAsync wrapper so it fires exactly once on commit,
-        // not inside the retry lambda where it could fire on a failed attempt before rollback.
-        configStore.InvalidateCaches();
         if (moveSummary is not null)
             AgentRoutingMove.LogSummary(Log.Logger, moveSummary);
 
