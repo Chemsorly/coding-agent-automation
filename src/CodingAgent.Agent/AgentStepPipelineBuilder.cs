@@ -166,4 +166,24 @@ internal static class AgentStepPipelineBuilder
         ]);
         return steps;
     }
+
+    /// <summary>
+    /// Builds the step pipeline for EpicReview (Phase 3).
+    /// Sequence: Clone → CloneProjectRepos → WriteMcpConfig → WriteSteering → RunEnvironmentSetup → SyncBrain → DownloadIssueImages → WriteProjectContext → WriteOpenIssueContext → WriteEpicParts → EpicReview → PostEpicReview.
+    /// </summary>
+    internal static IReadOnlyList<IPipelineStep> BuildEpicReviewStepPipeline(
+        JobAssignmentMessage job,
+        OrchestratorProxy proxy,
+        ProviderConfig repoConfig)
+    {
+        var steps = BuildFullPrefix(job, proxy, repoConfig, includeProjectClone: true);
+        steps.AddRange([
+            new WriteProjectContextStep(),
+            new WriteOpenIssueContextStep(),
+            new WriteEpicPartsStep(job.EpicScope),
+            new EpicReviewStep(),
+            new PostEpicReviewStep(TriageSecretMasking.McpSecrets(job.McpServers))
+        ]);
+        return steps;
+    }
 }

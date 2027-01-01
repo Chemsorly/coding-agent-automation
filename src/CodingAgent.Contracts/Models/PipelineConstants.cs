@@ -78,6 +78,9 @@ public static class PipelineConstants
     /// <summary>Footer suffix for the pipeline's decomposition plan and summary comments.</summary>
     public const string AutomatedDecompositionSuffix = "Automated decomposition via pipeline";
 
+    /// <summary>Footer suffix for the comment of an epic review.</summary>
+    public const string AutomatedEpicReviewSuffix = "Automated epic review via pipeline";
+
     /// <summary>Footer suffix for the pipeline's triage result comment.</summary>
     public const string AutomatedTriageSuffix = "Automated triage via pipeline";
 
