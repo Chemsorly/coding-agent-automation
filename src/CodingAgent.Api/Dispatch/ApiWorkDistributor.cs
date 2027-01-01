@@ -80,7 +80,7 @@ internal sealed class ApiWorkDistributor(
     }
 
     public Task<bool> IsIssueDistributedAsync(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId, CancellationToken ct) =>
-        store.IsDistributedAsync(issueIdentifier.Value, issueProviderConfigId.Value, ct);
+        store.IsDistributedAsync(issueIdentifier, issueProviderConfigId, ct);
 
     public async Task<HashSet<(IssueIdentifier IssueIdentifier, ProviderConfigId IssueProviderConfigId)>> GetActiveIssueIdentifiersAsync(CancellationToken ct) =>
         (await store.GetActiveIdentifiersAsync(ct))

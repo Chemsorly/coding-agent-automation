@@ -85,6 +85,12 @@ public partial class SonarGateBugConditionTests
     // EXPECTED TO FAIL: multiple test methods have no Assert.* calls
     // ─────────────────────────────────────────────────────────────────────────
 
+    /// <summary>The 1-based line of a method, so that lines added above it do not move the check to another method.</summary>
+    private static int LineOf(string relativePath, string methodName) =>
+        Array.FindIndex(
+            File.ReadAllLines(Path.Combine(RepoRoot, relativePath.Replace('/', Path.DirectorySeparatorChar))),
+            line => line.Contains($" {methodName}(", StringComparison.Ordinal)) + 1;
+
     /// <summary>
     /// Validates: Requirements 1.1–1.6
     /// Property: each listed test method body contains at least one Assert.* call.
@@ -120,7 +126,7 @@ public partial class SonarGateBugConditionTests
             ("tests/CodingAgent.Web.IntegrationTests/Smoke/DbModeSmokeTests.cs",                                36,  "DbModeSmokeTests line 36"),
             ("tests/CodingAgent.Infrastructure.UnitTests/Locking/InProcessDistributedLockProviderTests.cs", 44,  "InProcessDistributedLockProviderTests line 44"),
             ("tests/CodingAgent.Infrastructure.UnitTests/Locking/InProcessDistributedLockProviderTests.cs", 93,  "InProcessDistributedLockProviderTests line 93"),
-            ("tests/CodingAgent.Web.UnitTests/DispatchOrchestrationServiceTests.cs",                          2311,  "DispatchOrchestrationServiceTests line 2311 (RevertFailedDistribution_SwapsLabelBackToNext)"),
+            ("tests/CodingAgent.Web.UnitTests/DispatchOrchestrationServiceTests.cs",                          LineOf("tests/CodingAgent.Web.UnitTests/DispatchOrchestrationServiceTests.cs", "RevertFailedDistribution_SwapsLabelBackToNext"), "DispatchOrchestrationServiceTests (RevertFailedDistribution_SwapsLabelBackToNext)"),
             ("tests/CodingAgent.Agent.UnitTests/OpenCode/OpenCodeHealthMonitorTests.cs",                   165,  "OpenCodeHealthMonitorTests line 165"),
         };
 

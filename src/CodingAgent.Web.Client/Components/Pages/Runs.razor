@@ -9,6 +9,7 @@
 @using CodingAgent.Web.Components.Shared
 @inject IUiRunClient RunHistory
 @inject CockpitState State
+@inject PipelineNames Pipelines
 @inject NavigationManager Nav
 
 @*
@@ -73,6 +74,7 @@
                     <colgroup>
                         <col style="width: 300px;" />  @* Run *@
                         <col style="width: 110px;" />  @* Result *@
+                        <col style="width: 170px;" />  @* Pipeline *@
                         <col style="width: 130px;" />  @* Type *@
                         <col style="width: 100px;" />  @* Initiated by *@
                         <col style="width: 100px;" />  @* Duration *@
@@ -92,6 +94,7 @@
                                     Result @SortIndicatorForResult
                                 </button>
                             </th>
+                            <th>Pipeline</th>
                             @* ── Type column: sortable + filter ─────────────────────────────────── *@
                             <th class="@(ActiveSortClass(SortColumn.Type))">
                                 <button class="sort-header" @onclick="() => ToggleSort(SortColumn.Type)">
@@ -179,6 +182,9 @@
                                 </td>
                                 <td>
                                     <span class="step-badge @resultClass" title="@run.FinalStep.ToDisplayName()">@resultLabel</span>
+                                </td>
+                                <td class="pipeline-cell" data-testid="run-pipeline">
+                                    <PipelineLabel Pipeline="Pipelines.ForRun(run)" ProjectName="@run.ProjectName" ShowProject="@(State.SelectedProjectId.Length == 0)" />
                                 </td>
                                 <td>
                                     @if (run.RunType == PipelineRunType.Review)
@@ -364,7 +370,7 @@
         _sortAsc = string.Equals(SortDirFromQuery, "asc", StringComparison.OrdinalIgnoreCase);
     }
 
-    protected override async Task OnInitializedAsync() => await LoadAsync();
+    protected override async Task OnInitializedAsync() => await Task.WhenAll(LoadAsync(), Pipelines.LoadAsync(_cts.Token));
 
     // Re-query when the top-bar project scope changes (reset to the first page for the new scope).
     private async void HandleProjectChanged()

@@ -35,11 +35,11 @@ public sealed class PostgresTriageStore : ITriageStore
     }
 
     /// <inheritdoc/>
-    public async Task<TriageRecord?> GetByIssueAsync(string issueProviderConfigId, string issueIdentifier, CancellationToken ct = default)
+    public async Task<TriageRecord?> GetByIssueAsync(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entity = await db.Triages.AsNoTracking()
-            .FirstOrDefaultAsync(t => t.KeyProviderConfigId == issueProviderConfigId && t.KeyIdentifier == issueIdentifier, ct);
+            .FirstOrDefaultAsync(t => t.KeyProviderConfigId == issueProviderConfigId.Value && t.KeyIdentifier == issueIdentifier.Value, ct);
         return entity is null ? null : TriageEntityMapper.ToRecord(entity);
     }
 
@@ -88,8 +88,16 @@ public sealed class PostgresTriageStore : ITriageStore
             .OrderByDescending(t => t.UpdatedAt)
             .Select(t => new
             {
-                t.Id, t.ProjectId, t.Source, t.KeyProviderConfigId, t.KeyIdentifier, t.State, t.Title, t.Facts,
-                t.CreatedAt, t.UpdatedAt,
+                t.Id,
+                t.ProjectId,
+                t.Source,
+                t.KeyProviderConfigId,
+                t.KeyIdentifier,
+                t.State,
+                t.Title,
+                t.Facts,
+                t.CreatedAt,
+                t.UpdatedAt,
                 IsActive = db.WorkItems.Any(w =>
                     w.IssueIdentifier == t.KeyIdentifier
                     && w.IssueProviderConfigId == t.KeyProviderConfigId
@@ -292,17 +300,17 @@ public sealed class PostgresTriageStore : ITriageStore
 
     private static TriageRecord NewIssueTriage(
         string projectId, string providerConfigId, string identifier, string? title, string? url, DateTimeOffset now) => new()
-    {
-        Id = Guid.NewGuid(),
-        ProjectId = projectId,
-        Source = TriageSource.Issue,
-        IssueProviderConfigId = providerConfigId,
-        IssueIdentifier = identifier,
-        IssueUrl = url,
-        Title = string.IsNullOrWhiteSpace(title) ? $"#{identifier}" : title,
-        CreatedAt = now,
-        UpdatedAt = now,
-    };
+        {
+            Id = Guid.NewGuid(),
+            ProjectId = projectId,
+            Source = TriageSource.Issue,
+            IssueProviderConfigId = providerConfigId,
+            IssueIdentifier = identifier,
+            IssueUrl = url,
+            Title = string.IsNullOrWhiteSpace(title) ? $"#{identifier}" : title,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
 
     /// <inheritdoc/>
     public async Task<TriageRecord?> RecordAttemptStartAsync(TriageAttemptStart start, CancellationToken ct = default)

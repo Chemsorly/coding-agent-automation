@@ -13,6 +13,9 @@ public interface IUiConfigClient
 
     Task<UiPipelineSettings> GetPipelineSettingsAsync(CancellationToken ct = default);
 
+    /// <summary>The pipelines the user can read, disabled ones included, by name.</summary>
+    Task<IReadOnlyList<UiPipelineName>> GetPipelineNamesAsync(CancellationToken ct = default);
+
     /// <summary>The Pipelines page: the readable projects' templates and the configuration the template table shows.</summary>
     Task<UiPipelinesPage> GetPipelinesPageAsync(CancellationToken ct = default);
 }
@@ -27,6 +30,9 @@ public sealed class UiConfigClient(HttpClient http, IUiAccessTokenSource tokens)
 
     public Task<UiPipelineSettings> GetPipelineSettingsAsync(CancellationToken ct = default) =>
         GetAsync("/api/ui/pipeline-settings", UiJsonContext.Default.UiPipelineSettings, ct);
+
+    public Task<IReadOnlyList<UiPipelineName>> GetPipelineNamesAsync(CancellationToken ct = default) =>
+        GetAsync("/api/ui/pipeline-names", UiJsonContext.Default.IReadOnlyListUiPipelineName, ct);
 
     public Task<UiPipelinesPage> GetPipelinesPageAsync(CancellationToken ct = default) =>
         GetAsync("/api/ui/pipelines", UiJsonContext.Default.UiPipelinesPage, ct);

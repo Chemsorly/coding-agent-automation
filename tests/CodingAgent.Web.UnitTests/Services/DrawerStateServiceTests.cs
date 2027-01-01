@@ -16,8 +16,8 @@ public class DrawerStateServiceTests : IDisposable
     private static IssueSummary MakeIssue(string id = "42", string title = "Test Issue") =>
         new() { Identifier = id, Title = title, Labels = Array.Empty<string>() };
 
-    private static PullRequestSummary MakePr() =>
-        new() { Identifier = "99", Number = 99, Title = "PR", BranchName = "feat/x", TargetBranch = "main", Url = "http://x", Description = "", Labels = Array.Empty<string>(), IsDraft = false };
+    private static Task<(bool Success, string? Error, string? SuccessMessage)> Dispatched(PipelineJobTemplate template) =>
+        Task.FromResult<(bool, string?, string?)>((true, null, "Dispatched"));
 
     private static DrawerStateService<IssueSummary> CreateIssueDrawer(
         Func<PipelineJobTemplate, Task<string?>>? loadItems = null,
@@ -27,7 +27,6 @@ public class DrawerStateServiceTests : IDisposable
         return new DrawerStateService<IssueSummary>(
             loadItems ?? (_ => Task.FromResult<string?>(null)),
             loadLabels ?? (_ => Task.FromResult<string?>(null)),
-            (i, t) => Task.FromResult<(bool, string?, string?)>((true, null, "Dispatched")),
             closeOnDispatch);
     }
 
@@ -36,20 +35,17 @@ public class DrawerStateServiceTests : IDisposable
         return new DrawerStateService<PullRequestSummary>(
             _ => Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (p, t) => Task.FromResult<(bool, string?, string?)>((true, null, "Dispatched")),
             closeOnDispatch);
     }
 
     private static DrawerStateService<string> CreateStringDrawer(
         Func<PipelineJobTemplate, Task<string?>>? loadItems = null,
         Func<PipelineJobTemplate, Task<string?>>? loadLabels = null,
-        Func<string, PipelineJobTemplate, Task<(bool, string?, string?)>>? dispatch = null,
         bool closeOnDispatch = false)
     {
         return new DrawerStateService<string>(
             loadItems ?? (_ => Task.FromResult<string?>(null)),
             loadLabels ?? (_ => Task.FromResult<string?>(null)),
-            dispatch ?? ((_, _) => Task.FromResult<(bool, string?, string?)>((true, null, "dispatched"))),
             closeOnDispatch);
     }
 
@@ -60,7 +56,6 @@ public class DrawerStateServiceTests : IDisposable
         var drawer = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (i, t) => Task.FromResult<(bool, string?, string?)>((true, null, "Dispatched")),
             closeOnDispatch);
         await drawer.OpenAsync(template, null);
         return drawer;
@@ -85,8 +80,7 @@ public class DrawerStateServiceTests : IDisposable
             {
                 captured!.Labels = loadedLabels;
                 return Task.FromResult<string?>(null);
-            },
-            (i, t) => Task.FromResult<(bool, string?, string?)>((true, null, null)));
+            });
         captured = drawer;
 
         var error = await drawer.OpenAsync(template, null);
@@ -107,8 +101,7 @@ public class DrawerStateServiceTests : IDisposable
 
         var drawer = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (i, t) => Task.FromResult<(bool, string?, string?)>((true, null, null)));
+            _ => Task.FromResult<string?>(null));
 
         var error = await drawer.OpenAsync(template, () => { notified = true; return Task.CompletedTask; });
 
@@ -128,7 +121,6 @@ public class DrawerStateServiceTests : IDisposable
         var drawer = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (i, t) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
             postLoadAsync: (_, _) => { tcs.SetResult(true); return Task.CompletedTask; });
 
         var error = await drawer.OpenAsync(template, null);
@@ -185,8 +177,7 @@ public class DrawerStateServiceTests : IDisposable
         var template = MakeTemplate();
         var drawer = new DrawerStateService<IssueSummary>(
             _ => { openCalled = true; return Task.FromResult<string?>(null); },
-            _ => Task.FromResult<string?>(null),
-            (i, t) => Task.FromResult<(bool, string?, string?)>((true, null, null)));
+            _ => Task.FromResult<string?>(null));
 
         drawer.IsOpen = false;
         drawer.Template = null;
@@ -209,13 +200,13 @@ public class DrawerStateServiceTests : IDisposable
         var drawer = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (i, t) => { dispatchCalled = true; return Task.FromResult<(bool, string?, string?)>((true, null, "ok")); },
             closeOnDispatch: true);
 
         drawer.Template = MakeTemplate();
         drawer.IsOpen = true;
 
-        var (success, error, msg) = await drawer.DispatchAsync(MakeIssue(), null);
+        var (success, error, msg) = await drawer.DispatchAsync(
+            _ => { dispatchCalled = true; return Task.FromResult<(bool, string?, string?)>((true, null, "ok")); });
 
         Assert.True(success);
         Assert.Equal("ok", msg);
@@ -230,7 +221,7 @@ public class DrawerStateServiceTests : IDisposable
         drawer.Template = MakeTemplate();
         drawer.IsOpen = true;
 
-        var (success, _, _) = await drawer.DispatchAsync(MakePr(), null);
+        var (success, _, _) = await drawer.DispatchAsync(Dispatched);
 
         Assert.True(success);
         Assert.True(drawer.IsOpen); // stays open
@@ -241,7 +232,7 @@ public class DrawerStateServiceTests : IDisposable
     {
         var drawer = CreateIssueDrawer(closeOnDispatch: true);
 
-        var (success, error, msg) = await drawer.DispatchAsync(MakeIssue(), null);
+        var (success, error, msg) = await drawer.DispatchAsync(Dispatched);
 
         Assert.False(success);
         Assert.Contains("template", error, StringComparison.OrdinalIgnoreCase);
@@ -254,22 +245,9 @@ public class DrawerStateServiceTests : IDisposable
         var drawer = CreateIssueDrawer(closeOnDispatch: true);
         drawer.Template = MakeTemplate();
 
-        await drawer.DispatchAsync(MakeIssue(), null);
+        await drawer.DispatchAsync(Dispatched);
 
         Assert.False(drawer.IsDispatching);
-    }
-
-    [Fact]
-    public async Task DispatchAsync_InvokesNotifyStateChanged_OnSuccessWhenCloseOnDispatch()
-    {
-        bool notified = false;
-        var drawer = CreateIssueDrawer(closeOnDispatch: true);
-        drawer.Template = MakeTemplate();
-        drawer.IsOpen = true;
-
-        await drawer.DispatchAsync(MakeIssue(), () => { notified = true; return Task.CompletedTask; });
-
-        Assert.True(notified);
     }
 
     [Fact]
@@ -278,13 +256,13 @@ public class DrawerStateServiceTests : IDisposable
         var drawer = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (i, t) => Task.FromResult<(bool, string?, string?)>((false, "dispatch failed", null)),
             closeOnDispatch: true);
 
         drawer.Template = MakeTemplate();
         drawer.IsOpen = true;
 
-        var (success, error, _) = await drawer.DispatchAsync(MakeIssue(), null);
+        var (success, error, _) = await drawer.DispatchAsync(
+            _ => Task.FromResult<(bool, string?, string?)>((false, "dispatch failed", null)));
 
         Assert.False(success);
         Assert.Equal("dispatch failed", error);
@@ -407,7 +385,6 @@ public class DrawerStateServiceTests : IDisposable
         var drawer = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>("Failed to load items"),
             _ => Task.FromResult<string?>(null),
-            (i, t) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
             postLoadAsync: (_, _) => { postLoadCalled = true; return Task.CompletedTask; });
 
         var error = await drawer.OpenAsync(template, null);
@@ -549,7 +526,6 @@ public class DrawerStateServiceTests : IDisposable
         using var drawer = new DrawerStateService<string>(
             _ => Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
             onTemplateChanged: () => changes++);
 
         await drawer.OpenAsync(MakeTemplate("t-1"), null);
@@ -570,7 +546,6 @@ public class DrawerStateServiceTests : IDisposable
         new(
             template => template.Id == "t-1" ? firstLoad : Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
             postLoadAsync: (template, _) => { postLoaded.Add(template.Id); return Task.CompletedTask; });
 
     [Fact]
@@ -612,7 +587,6 @@ public class DrawerStateServiceTests : IDisposable
         using var drawer = new DrawerStateService<string>(
             _ => Task.FromResult<string?>(null),
             _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
             postLoadAsync: (_, token) => { tokens.Add(token); return Task.CompletedTask; });
 
         await drawer.OpenAsync(MakeTemplate("t-1"), null);
@@ -653,12 +627,19 @@ public class DrawerStateServiceTests : IDisposable
     [Fact]
     public async Task DispatchAsync_IsDispatchingFalseEvenOnException()
     {
-        using var sut = CreateStringDrawer(dispatch: (_, _) => throw new InvalidOperationException("dispatch failed"));
-        await sut.OpenAsync(MakeTemplate(), null);
+        await _sut.OpenAsync(MakeTemplate(), null);
 
-        var act = () => sut.DispatchAsync("item", null);
+        var act = () => _sut.DispatchAsync(_ => throw new InvalidOperationException("dispatch failed"));
         await act.Should().ThrowAsync<InvalidOperationException>();
-        sut.IsDispatching.Should().BeFalse();
+        _sut.IsDispatching.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task DispatchAsync_Throws_WithoutADispatchFunction()
+    {
+        var act = () => _sut.DispatchAsync(null!);
+
+        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("dispatch");
     }
 
     // ── Label management ──────────────────────────────────────────────────

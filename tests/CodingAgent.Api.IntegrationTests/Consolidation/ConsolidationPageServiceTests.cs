@@ -40,9 +40,9 @@ public sealed class ConsolidationPageServiceTests
         TemplateIds = templateIds,
     };
 
-    private static ProviderConfig Brain(string? owner, string id = "brain-1") => new()
+    private static ProviderConfig Brain(string? owner, string id = "brain-1", string? displayName = null) => new()
     {
-        Id = id, Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = id, RepositoryRole = RepositoryRole.Brain, OwnerProjectId = owner
+        Id = id, Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = displayName ?? id, RepositoryRole = RepositoryRole.Brain, OwnerProjectId = owner
     };
 
     [Fact]
@@ -70,9 +70,9 @@ public sealed class ConsolidationPageServiceTests
         var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration(), []);
 
         overview.Templates.Should().Equal(
-            new UiConsolidationTemplate("full", "full-name", true, true, false),
-            new UiConsolidationTemplate("no-brain", "no-brain-name", false, true, false),
-            new UiConsolidationTemplate("no-issues", "no-issues-name", true, false, false));
+            new UiConsolidationTemplate("full", "full-name", "alpha-id", "alpha", true),
+            new UiConsolidationTemplate("no-brain", "no-brain-name", "alpha-id", "alpha", true),
+            new UiConsolidationTemplate("no-issues", "no-issues-name", "alpha-id", "alpha", false));
     }
 
     [Fact]
@@ -83,16 +83,21 @@ public sealed class ConsolidationPageServiceTests
             Project("alpha", templateIds: ["own-flag", "global"]),
             Project("beta", brainReadOnly: false, templateIds: ["project-writes"]),
         };
-        var templates = new[] { Template("own-flag", brainReadOnly: true), Template("global"), Template("project-writes") };
+        var templates = new[]
+        {
+            Template("own-flag", brain: "brain-a", brainReadOnly: true),
+            Template("global", brain: "brain-b"),
+            Template("project-writes", brain: "brain-1"),
+        };
         var readOnlyGlobally = new PipelineConfiguration { BrainReadOnly = true };
 
         var overview = ConsolidationPageService.BuildOverview(projects, templates, readOnlyGlobally, [Brain("beta-id")]);
 
-        overview.Templates.ToDictionary(t => t.Id, t => t.BrainReadOnly).Should().BeEquivalentTo(new Dictionary<string, bool>
+        overview.Brains.ToDictionary(b => b.Id, b => b.ReviewTemplateId).Should().BeEquivalentTo(new Dictionary<string, string?>
         {
-            ["own-flag"] = true,
-            ["global"] = true,
-            ["project-writes"] = false,
+            ["brain-a"] = null,
+            ["brain-b"] = null,
+            ["brain-1"] = "project-writes",
         });
     }
 
@@ -105,22 +110,63 @@ public sealed class ConsolidationPageServiceTests
         var projects = new[] { Project("beta", brainReadOnly: false, templateIds: ["t1"]) };
         var config = new PipelineConfiguration { BrainReadOnly = readOnlyGlobally };
 
-        ConsolidationPageService.BuildOverview(projects, [Template("t1")], config, [Brain(null)]).Templates.Single().BrainReadOnly.Should().Be(locked);
-        ConsolidationPageService.BuildOverview(projects, [Template("t1")], config, []).Templates.Single().BrainReadOnly.Should().Be(locked);
+        ConsolidationPageService.BuildOverview(projects, [Template("t1")], config, [Brain(null)]).Brains.Single().ReviewTemplateId.Should().Be(locked ? null : "t1");
+        ConsolidationPageService.BuildOverview(projects, [Template("t1")], config, []).Brains.Single().ReviewTemplateId.Should().Be(locked ? null : "t1");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Overview_ListsEachBrainOnce_WithTheEnabledTemplatesThatUseIt(bool withConnection)
+    {
+        var projects = new[]
+        {
+            Project("alpha", templateIds: ["enabled-1", "disabled"]),
+            Project("beta", templateIds: ["enabled-2", "brainless"]),
+        };
+        var templates = new[]
+        {
+            Template("enabled-1"),
+            Template("enabled-2"),
+            Template("disabled", enabled: false, brain: "brain-2"),
+            Template("brainless", brain: null),
+        };
+        var repositories = withConnection ? new[] { Brain(null, displayName: "Team brain") } : [];
+
+        var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration(), repositories);
+
+        var brain = overview.Brains.Should().ContainSingle().Subject;
+        brain.Id.Should().Be("brain-1");
+        brain.Name.Should().Be(withConnection ? "Team brain" : "brain-1");
+        brain.TemplateIds.Should().Equal("enabled-1", "enabled-2");
+        brain.ReviewTemplateId.Should().Be("enabled-1");
     }
 
     [Fact]
-    public void Overview_MapsEveryTemplateWithABrain()
+    public void Overview_ReviewStartsFromTheFirstTemplateThatMayWrite()
     {
-        var templates = new[] { Template("enabled"), Template("disabled", enabled: false, brain: "brain-2"), Template("brainless", brain: null) };
-
-        var overview = ConsolidationPageService.BuildOverview([], templates, new PipelineConfiguration(), []);
-
-        overview.BrainProviderByTemplate.Should().BeEquivalentTo(new Dictionary<string, string>
+        var projects = new[] { Project("alpha", templateIds: ["first", "second", "third"]) };
+        var templates = new[]
         {
-            ["enabled"] = "brain-1",
-            ["disabled"] = "brain-2",
-        });
+            Template("first", brainReadOnly: true),
+            Template("second"),
+            Template("third"),
+        };
+
+        var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration(), []);
+
+        overview.Brains.Single().ReviewTemplateId.Should().Be("second");
+    }
+
+    [Fact]
+    public void Overview_OrdersBrainsByNameIgnoringCase()
+    {
+        var projects = new[] { Project("alpha", templateIds: ["zulu", "alpha"]) };
+        var templates = new[] { Template("zulu", brain: "brain-z"), Template("alpha", brain: "brain-a") };
+
+        var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration(), [Brain(null, id: "brain-z", displayName: "Zulu"), Brain(null, id: "brain-a", displayName: "alpha")]);
+
+        overview.Brains.Select(b => b.Name).Should().Equal("alpha", "Zulu");
     }
 
     [Fact]
@@ -218,7 +264,7 @@ public sealed class ConsolidationPageServiceTests
         var result = await BuildService(mockStaleness, config, [Project("beta", brainReadOnly: false, templateIds: ["t1"])], [Template("t1")],
             repositories: Brain(owner)).GetAutoCountersAsync(CancellationToken.None);
 
-        result.BrainCounters.ContainsKey("t1").Should().Be(hasCounter);
+        result.BrainCounters.ContainsKey("brain-1").Should().Be(hasCounter);
     }
 
     [Fact]
@@ -254,8 +300,60 @@ public sealed class ConsolidationPageServiceTests
 
         var result = await service.GetAutoCountersAsync(CancellationToken.None);
 
-        result.BrainCounters.Should().ContainKey("t1")
+        result.BrainCounters.Should().ContainKey("brain-1")
             .WhoseValue.Should().Be(new UiAutoCounter(14, 20, null));
+    }
+
+    [Fact]
+    public async Task GetAutoCounters_SharedBrainWithALockedFirstTemplate_HasACounter()
+    {
+        var config = new PipelineConfiguration { AutoBrainConsolidationAfterRuns = 5 };
+        var mockStaleness = new Mock<ConsolidationStalenessService>();
+        mockStaleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync("brain-1", It.IsAny<CancellationToken>())).ReturnsAsync(4);
+        mockStaleness.Setup(s => s.IsPausedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var result = await BuildService(mockStaleness, config,
+            [Project("p", templateIds: ["locked", "writer"])],
+            [Template("locked", brainReadOnly: true), Template("writer")]).GetAutoCountersAsync(CancellationToken.None);
+
+        result.BrainCounters.Should().ContainKey("brain-1")
+            .WhoseValue.Should().Be(new UiAutoCounter(4, 5, null));
+    }
+
+    [Fact]
+    public async Task GetAutoCounters_PausedBrain_HasPausedText()
+    {
+        var config = new PipelineConfiguration { AutoBrainConsolidationAfterRuns = 5 };
+        var mockStaleness = new Mock<ConsolidationStalenessService>();
+        mockStaleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync("brain-1", It.IsAny<CancellationToken>())).ReturnsAsync(4);
+        mockStaleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync("brain-2", It.IsAny<CancellationToken>())).ReturnsAsync(2);
+        mockStaleness.Setup(s => s.IsPausedAsync("BrainConsolidation:brain-1", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        mockStaleness.Setup(s => s.IsPausedAsync("BrainConsolidation:brain-2", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var result = await BuildService(mockStaleness, config,
+            [Project("p", templateIds: ["t1", "t2"])],
+            [Template("t1", brain: "brain-1"), Template("t2", brain: "brain-2")]).GetAutoCountersAsync(CancellationToken.None);
+
+        result.BrainCounters["brain-1"].Should().Be(new UiAutoCounter(4, 5, "auto paused: the last run failed"));
+        result.BrainCounters["brain-2"].Should().Be(new UiAutoCounter(2, 5, null));
+    }
+
+    [Fact]
+    public async Task GetAutoCounters_OneBrainThrows_OthersStillGetCounters()
+    {
+        var config = new PipelineConfiguration { AutoBrainConsolidationAfterRuns = 5 };
+        var mockStaleness = new Mock<ConsolidationStalenessService>();
+        mockStaleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync("brain-1", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("staleness failure"));
+        mockStaleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync("brain-2", It.IsAny<CancellationToken>())).ReturnsAsync(3);
+        mockStaleness.Setup(s => s.IsPausedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var result = await BuildService(mockStaleness, config,
+            [Project("p", templateIds: ["t1", "t2"])],
+            [Template("t1", brain: "brain-1"), Template("t2", brain: "brain-2")]).GetAutoCountersAsync(CancellationToken.None);
+
+        result.BrainCounters.Should().ContainSingle().Which.Key.Should().Be("brain-2");
+        result.BrainCounters["brain-2"].Count.Should().Be(3);
     }
 
     [Fact]

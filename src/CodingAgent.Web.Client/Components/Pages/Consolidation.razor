@@ -12,7 +12,7 @@
 
 <PageTitle>Consolidation - Coding Agent</PageTitle>
 
-@* Runs end on the agents' side, so the last-run cards and the history refresh on a timer (spec 051 D8). *@
+@* Runs end on the agents' side, so the last-run rows and the history refresh on a timer (spec 051 D8). *@
 <AutoRefresh IntervalSeconds="15" OnTick="TimerRefreshAsync" />
 
 <div class="cockpit-page">
@@ -30,9 +30,9 @@
         </div>
     }
 
-    <!-- Per-Template Cards -->
-    <section class="settings-section">
-        <div class="cockpit-card-header"><h2><Icon Name="clipboard-list" Size="16" /> Template Consolidation</h2></div>
+    <!-- Brains -->
+    <section class="settings-section" data-testid="consolidation-brains">
+        <div class="cockpit-card-header"><h2><Icon Name="brain" Size="16" /> Brains</h2></div>
         @if (_templatesFailed)
         {
             <div class="consolidation-status-message consolidation-status-error" role="alert" data-testid="consolidation-templates-error">The templates could not be loaded. The page tries again by itself.</div>
@@ -48,110 +48,92 @@
                 <div class="monitoring-empty">No enabled templates configured.</div>
             }
         }
+        else if (_brains.Count == 0)
+        {
+            <div class="monitoring-empty">No pipeline uses a brain.</div>
+        }
         else
         {
-            <div class="consolidation-cards">
-                @foreach (var template in _templates)
-                {
-                    var supportsBrain = template.SupportsBrainConsolidation;
-                    var supportsRefactoring = template.SupportsRefactoringDetection;
-                    var brainReadOnly = template.BrainReadOnly;
-                    var lastBrain = _lastRuns.GetValueOrDefault((ConsolidationRunType.BrainConsolidation, template.Id));
-                    var lastRefactoring = _lastRuns.GetValueOrDefault((ConsolidationRunType.RefactoringDetection, template.Id));
-                    var brainCounter = _autoCounters?.BrainCounters.GetValueOrDefault(template.Id); // NOTE [WARNING]: If STJ deserializes a null JSON field into BrainCounters (despite non-nullable type), GetValueOrDefault throws NRE. Use _autoCounters?.BrainCounters?.GetValueOrDefault(template.Id) for safety.
-                    var refactoringCounter = _autoCounters?.RefactoringCounters.GetValueOrDefault(template.Id); // NOTE [WARNING]: Same null-chain risk as BrainCounters — use RefactoringCounters?.GetValueOrDefault in a future cleanup.
-
-                    <div class="consolidation-card">
-                        <h3 class="consolidation-card-title">@template.Name</h3>
-
-                        <div class="consolidation-card-row">
-                            <span class="consolidation-card-label">Brain Consolidation:</span>
-                            @if (supportsBrain)
-                            {
-                                @if (lastBrain != null)
-                                {
-                                    <span class="consolidation-card-value">
-                                        @lastBrain.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") —
-                                        <span class="consolidation-status consolidation-status-@lastBrain.Status.ToLowerInvariant()">@lastBrain.Status</span>
-                                    </span>
-                                }
-                                else
-                                {
-                                    <span class="consolidation-card-value consolidation-muted">Never run</span>
-                                }
-                                @if (brainReadOnly)
-                                {
-                                    <span class="consolidation-card-value consolidation-muted">— read-only for this template</span>
-                                }
-                                <span class="consolidation-card-value consolidation-muted" data-testid="brain-review-hint">Reviews the inbox and updates the skills</span>
-                                @if (brainCounter is not null)
-                                {
-                                    <span class="consolidation-auto-counter" data-testid="auto-counter-brain">@brainCounter.Count / @brainCounter.Threshold runs with inbox since last review@(brainCounter.Blocked is null ? " · auto" : "")</span>
-                                    @if (brainCounter.Blocked is not null)
+            <div class="monitoring-table-wrap">
+                <table class="monitoring-table consolidation-scope-table">
+                    <thead><tr><th>Brain</th><th>Used by</th><th>Last review</th><th>Automatic start</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var brain in _brains)
+                        {
+                            <tr data-testid="consolidation-brain-row">
+                                <td><strong>@brain.Name</strong></td>
+                                <td>@UsedBy(brain)</td>
+                                <td>@LastRun(ConsolidationRunType.BrainConsolidation, brain.Id)</td>
+                                <td>
+                                    @if (brain.ReviewTemplateId is null)
                                     {
-                                        <span class="consolidation-auto-blocked" data-testid="auto-blocked-brain">@brainCounter.Blocked</span>
+                                        <span class="consolidation-muted">read-only</span>
                                     }
-                                }
-                            }
-                            else
-                            {
-                                <span class="consolidation-card-value consolidation-muted">No brain provider configured</span>
-                            }
-                        </div>
-
-                        <div class="consolidation-card-row">
-                            <span class="consolidation-card-label">Refactoring Scan:</span>
-                            @if (supportsRefactoring)
-                            {
-                                @if (lastRefactoring != null)
-                                {
-                                    <span class="consolidation-card-value">
-                                        @lastRefactoring.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") —
-                                        <span class="consolidation-status consolidation-status-@lastRefactoring.Status.ToLowerInvariant()">@lastRefactoring.Status</span>
-                                    </span>
-                                }
-                                else
-                                {
-                                    <span class="consolidation-card-value consolidation-muted">Never run</span>
-                                }
-                                @if (refactoringCounter is not null)
-                                {
-                                    <span class="consolidation-auto-counter" data-testid="auto-counter-refactoring">@refactoringCounter.Count / @refactoringCounter.Threshold closed issues since the last run@(refactoringCounter.Blocked is null ? " · auto" : "")</span>
-                                    @if (refactoringCounter.Blocked is not null)
+                                    else
                                     {
-                                        <span class="consolidation-auto-blocked" data-testid="auto-blocked-refactoring">@refactoringCounter.Blocked</span>
+                                        @AutoStart(_autoCounters?.BrainCounters?.GetValueOrDefault(brain.Id), "brain", "runs with inbox since last review")
                                     }
-                                }
-                            }
-                            else
-                            {
-                                <span class="consolidation-card-value consolidation-muted">No repo/issue provider configured</span>
-                            }
-                        </div>
-
-                        <div class="consolidation-card-actions">
-                            @* Spec 049: consolidation runs need global operator. *@
-                            @if (supportsBrain && Access.HasGlobalOperate)
-                            {
-                                <button class="btn-trigger" disabled="@(brainReadOnly || _triggering || IsRunning(ConsolidationRunType.BrainConsolidation, template.Id))"
-                                        title="@(brainReadOnly ? BrainReadOnlyHint : null)"
-                                        @onclick="() => TriggerConsolidation(ConsolidationRunType.BrainConsolidation, template.Id)">
-                                    <Icon Name="brain" Size="14" /> Brain Consolidation
-                                </button>
-                            }
-                            @if (supportsRefactoring && Access.HasGlobalOperate)
-                            {
-                                <button class="btn-trigger" disabled="@IsRunning(ConsolidationRunType.RefactoringDetection, template.Id)"
-                                        @onclick="() => OpenRefactoringModal(template.Id, template.Name)">
-                                    <Icon Name="search" Size="14" /> Refactoring Scan
-                                </button>
-                            }
-                        </div>
-                    </div>
-                }
+                                </td>
+                                <td>
+                                    @if (Access.HasGlobalOperate)
+                                    {
+                                        <button class="btn-trigger" disabled="@(brain.ReviewTemplateId is null || _triggering || IsRunning(ConsolidationRunType.BrainConsolidation, brain.Id))"
+                                                title="@(brain.ReviewTemplateId is null ? BrainReadOnlyHint : "Reviews the inbox and updates the skills")"
+                                                @onclick="() => TriggerConsolidation(ConsolidationRunType.BrainConsolidation, brain.ReviewTemplateId)">
+                                            <Icon Name="brain" Size="14" /> Brain Consolidation
+                                        </button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
             </div>
         }
     </section>
+
+    @if (!_isLoading && _templates.Count > 0)
+    {
+        <!-- Refactoring scans -->
+        <section class="settings-section" data-testid="consolidation-scans">
+            <div class="cockpit-card-header"><h2><Icon Name="search" Size="16" /> Refactoring scans</h2></div>
+            <div class="monitoring-table-wrap">
+                <table class="monitoring-table consolidation-scope-table">
+                    <thead><tr><th>Pipeline</th><th>Project</th><th>Last scan</th><th>Automatic start</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var template in _templates)
+                        {
+                            <tr data-testid="consolidation-scan-row">
+                                <td><strong>@template.Name</strong></td>
+                                <td>@template.ProjectName</td>
+                                <td>
+                                    @if (template.SupportsRefactoringDetection)
+                                    {
+                                        @LastRun(ConsolidationRunType.RefactoringDetection, template.Id)
+                                    }
+                                    else
+                                    {
+                                        <span class="consolidation-muted">No repo/issue provider configured</span>
+                                    }
+                                </td>
+                                <td>@AutoStart(_autoCounters?.RefactoringCounters?.GetValueOrDefault(template.Id), "refactoring", "closed issues since the last run")</td>
+                                <td>
+                                    @* Spec 049: consolidation runs need global operator. *@
+                                    @if (template.SupportsRefactoringDetection && Access.HasGlobalOperate)
+                                    {
+                                        <button class="btn-trigger" disabled="@IsRunning(ConsolidationRunType.RefactoringDetection, template.Id)"
+                                                @onclick="() => OpenRefactoringModal(template.Id, template.Name)">
+                                            <Icon Name="search" Size="14" /> Refactoring Scan
+                                        </button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
 
     <!-- Run History -->
     <section class="settings-section">
@@ -238,7 +220,7 @@
 
 @code {
     private const string BrainReadOnlyHint =
-        "The brain is read-only for this template. Trigger brain consolidation from a template that writes to this brain.";
+        "This brain is read-only for every pipeline that uses it.";
 
     private sealed record HistoryRow(
         Guid? WorkItemId,
@@ -257,11 +239,9 @@
     private const string QueuedStatus = "Queued";
 
     private IReadOnlyList<UiConsolidationTemplate> _templates = [];
+    private IReadOnlyList<UiConsolidationBrain> _brains = [];
     private readonly Dictionary<(ConsolidationRunType, string?), HistoryRow?> _lastRuns = new();
 
-    // Brain consolidation works on a brain, and several templates can share one: the last run and the
-    // running state shown for a template are those of its brain. Keyed by template id, all templates.
-    private IReadOnlyDictionary<string, string> _brainByTemplate = new Dictionary<string, string>(StringComparer.Ordinal);
     private IReadOnlyList<PipelineRunSummary> _runHistory = [];
     private IReadOnlyList<PendingWorkItemDto> _queued = [];
     private IReadOnlyList<HistoryRow> _historyRows = [];
@@ -313,10 +293,11 @@
     {
         try
         {
-            // The API works out each card's capabilities (spec 051 2.4b).
+            // The API works out each template's capabilities (spec 051 2.4b).
             var overview = await ConsolidationApi.GetOverviewAsync();
             _templates = overview.Templates;
-            _brainByTemplate = overview.BrainProviderByTemplate;
+            // Null when an API of the previous release answers, during a deployment.
+            _brains = overview.Brains ?? [];
             _templatesFailed = false;
         }
         catch (Exception ex)
@@ -409,36 +390,53 @@
         _historyRows = rows;
         _anyRunCancellable = Access.HasGlobalOperate && rows.Any(r => r.Cancellable);
 
-        // Last run per template and type, from the rows built above (no per-template API calls).
-        // A template's last brain consolidation is the last one of its brain, whichever template it was
-        // triggered from. A queued item for that type and scope wins over a finished run; otherwise
-        // MaxBy rather than the first match, because with includeActive the API puts in-flight runs
-        // ahead of the paged history without re-sorting, so the list is not strictly newest first.
+        // Last run per brain and per template, from the rows built above (no per-scope API calls).
+        // A queued item for that type and scope wins over a finished run; otherwise MaxBy rather than
+        // the first match, because with includeActive the API puts in-flight runs ahead of the paged
+        // history without re-sorting, so the list is not strictly newest first.
         _lastRuns.Clear();
-        foreach (var templateId in _templates.Select(t => t.Id))
+        var scopes = _brains.Select(b => (Type: ConsolidationRunType.BrainConsolidation, b.Id))
+            .Concat(_templates.Select(t => (Type: ConsolidationRunType.RefactoringDetection, t.Id)));
+        foreach (var (type, scopeId) in scopes)
         {
-            foreach (var type in new[] { ConsolidationRunType.BrainConsolidation, ConsolidationRunType.RefactoringDetection })
-            {
-                var scoped = rows
-                    .Where(r => r.Type == type && IsSameScope(r, templateId))
-                    .ToList();
-                _lastRuns[(type, templateId)] =
-                    scoped.Where(r => r.Queued).MaxBy(r => r.StartedAt)
-                    ?? scoped.MaxBy(r => r.StartedAt);
-            }
+            var scoped = rows.Where(r => r.Type == type && ScopeOf(r) == scopeId).ToList();
+            _lastRuns[(type, scopeId)] =
+                scoped.Where(r => r.Queued).MaxBy(r => r.StartedAt) ?? scoped.MaxBy(r => r.StartedAt);
         }
 
         _isLoading = false;
     }
 
-    /// <summary>
-    /// Whether a run (or queued item) worked on what the template's consolidation of the same type works on: the same
-    /// brain for brain consolidation, the same template otherwise. The review of a global brain names no template.
-    /// </summary>
-    private bool IsSameScope(HistoryRow row, string? templateId) => row.Type == ConsolidationRunType.BrainConsolidation
-        ? templateId is not null && row.BrainId is not null
-            && _brainByTemplate.TryGetValue(templateId, out var brain) && string.Equals(brain, row.BrainId, StringComparison.Ordinal)
-        : row.TemplateId == templateId;
+    /// <summary>What a run worked on: the brain for a brain consolidation, the template for a scan.</summary>
+    private static string? ScopeOf(HistoryRow row) => row.Type == ConsolidationRunType.BrainConsolidation ? row.BrainId : row.TemplateId;
+
+    private RenderFragment LastRun(ConsolidationRunType type, string scopeId) =>
+        @<div>@if (_lastRuns.GetValueOrDefault((type, scopeId)) is { } last)
+        {
+            <span>@last.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") — </span>
+            <span class="consolidation-status consolidation-status-@last.Status.ToLowerInvariant()">@last.Status</span>
+        }
+        else
+        {
+            <span class="consolidation-muted">Never run</span>
+        }</div>;
+
+    private static RenderFragment AutoStart(UiAutoCounter? counter, string kind, string unit) =>
+        @<div>@if (counter is null)
+        {
+            <span>—</span>
+        }
+        else
+        {
+            <span class="consolidation-auto-counter" data-testid="auto-counter-@kind">@counter.Count / @counter.Threshold @unit@(counter.Blocked is null ? " · auto" : "")</span>
+            @if (counter.Blocked is not null)
+            {
+                <div class="consolidation-auto-blocked" data-testid="auto-blocked-@kind">@counter.Blocked</div>
+            }
+        }</div>;
+
+    private string UsedBy(UiConsolidationBrain brain) =>
+        string.Join(", ", _templates.Where(t => brain.TemplateIds.Contains(t.Id)).Select(t => t.Name));
 
     /// <summary>The brain in the key of a queued review, "BrainConsolidation:{brain}"; null for another key.</summary>
     private static string? BrainInKey(string key)
@@ -500,7 +498,7 @@
         return _historyRows.Any(r =>
             (r.Active || r.Queued) &&
             r.Type == type &&
-            IsSameScope(r, templateId));
+            ScopeOf(r) == templateId);
     }
 
     private async Task CancelQueuedRun(HistoryRow row)

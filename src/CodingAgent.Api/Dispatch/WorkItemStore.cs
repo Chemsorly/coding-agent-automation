@@ -165,12 +165,12 @@ internal sealed class WorkItemStore(
     /// <see cref="PipelineConstants.DefaultRestartDedupCooldown"/>. One query, so an item that
     /// ends in between cannot make both conditions read false.
     /// </summary>
-    public async Task<bool> IsDistributedAsync(string issueIdentifier, string issueProviderConfigId, CancellationToken ct)
+    public async Task<bool> IsDistributedAsync(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         return await db.WorkItems
             .AsNoTracking()
-            .Where(w => w.IssueIdentifier == issueIdentifier && w.IssueProviderConfigId == issueProviderConfigId)
+            .Where(w => w.IssueIdentifier == issueIdentifier.Value && w.IssueProviderConfigId == issueProviderConfigId.Value)
             .WhereActiveOrRecentlyTerminal(RecentTerminalCutoff())
             .AnyAsync(ct);
     }
@@ -234,13 +234,13 @@ internal sealed class WorkItemStore(
     /// silently-succeeded run (hub completion report was lost) from a genuinely dead one.
     /// </summary>
     public async Task<WorkItemLatestOutcome?> GetLatestOutcomeAsync(
-        string issueIdentifier, string issueProviderConfigId, CancellationToken ct)
+        IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var row = await db.WorkItems
             .AsNoTracking()
-            .Where(w => w.IssueIdentifier == issueIdentifier
-                     && w.IssueProviderConfigId == issueProviderConfigId)
+            .Where(w => w.IssueIdentifier == issueIdentifier.Value
+                     && w.IssueProviderConfigId == issueProviderConfigId.Value)
             .OrderByDescending(w => w.CreatedAt)
             .Select(w => new { w.Status, w.Result })
             .FirstOrDefaultAsync(ct);

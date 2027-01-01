@@ -126,7 +126,7 @@ public sealed class DistributedRunServiceTests
     // ── MarkRecentlyCompleted / WasRecentlyCompleted ──────────────────────────
 
     [Fact]
-    public void MarkAndWasRecentlyCompleted_UsesCanonicalKeyFormat()
+    public async Task MarkAndWasRecentlyCompleted_UsesCanonicalKeyFormat()
     {
         var issue = new IssueIdentifier("org/repo#42");
         var configId = new ProviderConfigId("prov-1");
@@ -134,6 +134,7 @@ public sealed class DistributedRunServiceTests
         _sut.MarkRecentlyCompleted(issue, configId);
 
         _sut.WasRecentlyCompleted(issue, configId).Should().BeTrue();
+        (await _store.ExistsAsync("recently-completed:prov-1:org/repo#42")).Should().BeTrue();
     }
 
     [Fact]

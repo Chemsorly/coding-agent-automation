@@ -144,12 +144,16 @@ public class PrReviewDrawerServiceTests
         SetupRepoProvider(items: new[] { MakePr() });
         await _service.OpenPrDrawerAsync("t-1", new[] { template });
         Assert.True(_service.DrawerState.IsOpen);
-        _mockDispatch.Setup(d => d.DispatchPullRequestAsync("t-1", 5, It.IsAny<CancellationToken>())).ReturnsAsync("⏳ Queued PR #5 for review");
+        var dispatching = SetupDrawerDispatch(rework: false, Task.FromResult("⏳ Queued PR #5 for review"));
 
-        var (success, _, _) = await _service.DispatchFromPrDrawerAsync(MakePr());
+        var (success, error, message) = await _service.DispatchFromPrDrawerAsync(MakePr());
 
         Assert.True(success);
+        Assert.Null(error);
+        Assert.Equal("⏳ Queued PR #5 for review", message);
         Assert.True(_service.DrawerState.IsOpen); // PR drawer stays open
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
     }
 
     // ── DispatchReworkFromPrDrawerAsync ──
@@ -188,6 +192,7 @@ public class PrReviewDrawerServiceTests
         Assert.True(success);
         Assert.Null(error);
         Assert.Equal("⏳ Queued PR #5 for rework", message);
+        Assert.True(_service.DrawerState.IsOpen); // PR drawer stays open
         Assert.False(_service.DrawerState.IsDispatching);
         _mockDispatch.Verify(d => d.DispatchPullRequestReworkAsync("t-1", 5, CancellationToken.None), Times.Once);
         _mockDispatch.VerifyNoOtherCalls();
@@ -206,6 +211,65 @@ public class PrReviewDrawerServiceTests
         Assert.False(success);
         Assert.Equal("PR #5 already has queued or running work.", error);
         Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    // ── A failed dispatch from the drawer, review and rework ──
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DispatchFromTheDrawer_KeepsTheDrawerOpen_WhenTheApiRefuses(bool rework)
+    {
+        SetupRepoProvider(items: new[] { MakePr() });
+        await _service.OpenPrDrawerAsync("t-1", new[] { MakeTemplate() });
+        var dispatching = SetupDrawerDispatch(rework, Task.FromException<string>(new InvalidOperationException("PR #5 is already queued.")));
+
+        var (success, error, _) = await DispatchFromDrawerAsync(rework);
+
+        Assert.False(success);
+        Assert.Equal("PR #5 is already queued.", error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DispatchFromTheDrawer_KeepsTheDrawerOpen_WhenTheDispatchThrows(bool rework)
+    {
+        SetupRepoProvider(items: new[] { MakePr() });
+        await _service.OpenPrDrawerAsync("t-1", new[] { MakeTemplate() });
+        var dispatching = SetupDrawerDispatch(rework, Task.FromException<string>(new HttpRequestException("Connection refused.")));
+
+        var (success, error, _) = await DispatchFromDrawerAsync(rework);
+
+        Assert.False(success);
+        Assert.Equal("Could not dispatch — Connection refused.", error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    private Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromDrawerAsync(bool rework) =>
+        rework ? _service.DispatchReworkFromPrDrawerAsync(MakePr()) : _service.DispatchFromPrDrawerAsync(MakePr());
+
+    /// <summary>
+    /// Answers the review or rework dispatch of PR 5 for t-1 with <paramref name="answer"/>. The returned list records,
+    /// per call, whether the drawer showed that it was dispatching.
+    /// </summary>
+    private List<bool> SetupDrawerDispatch(bool rework, Task<string> answer)
+    {
+        var dispatching = new List<bool>();
+        var setup = rework
+            ? _mockDispatch.Setup(d => d.DispatchPullRequestReworkAsync("t-1", 5, CancellationToken.None))
+            : _mockDispatch.Setup(d => d.DispatchPullRequestAsync("t-1", 5, CancellationToken.None));
+        setup.Returns(() =>
+        {
+            dispatching.Add(_service.DrawerState.IsDispatching);
+            return answer;
+        });
+        return dispatching;
     }
 
     // ── Template change ──

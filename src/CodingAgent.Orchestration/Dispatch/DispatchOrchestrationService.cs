@@ -634,6 +634,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
             BrainProviderConfigId = result.CreatedRun.BrainProviderConfigId,
             PipelineProviderConfigId = result.CreatedRun.PipelineProviderConfigId,
             InitiatedBy = result.CreatedRun.InitiatedBy ?? InitiatedByConstants.Rehydrated,
+            AcceptedAt = result.CreatedRun.InitiatedBy == InitiatedByConstants.Manual ? DateTimeOffset.UtcNow : null,
             TaskType = taskType,
             TimeoutSeconds = (int)result.PipelineConfiguration.AgentTimeout.TotalSeconds,
             ProjectId = ParseProjectId(result.Project.Id, logger),

@@ -17,6 +17,7 @@ namespace CodingAgent.Web.Ui;
 [JsonSerializable(typeof(UiHealthResponse))]
 [JsonSerializable(typeof(IReadOnlyList<UiProject>))]
 [JsonSerializable(typeof(IReadOnlyList<UiTemplate>))]
+[JsonSerializable(typeof(IReadOnlyList<UiPipelineName>))]
 [JsonSerializable(typeof(UiPipelineSettings))]
 [JsonSerializable(typeof(UiFirstRunState))]
 [JsonSerializable(typeof(UiMoveTemplateRequest))]

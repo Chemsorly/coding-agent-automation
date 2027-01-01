@@ -504,6 +504,14 @@ public sealed class GetAssignmentTests
     }
 
     [Fact]
+    public void BuildMinimalPayload_ShouldKeepWhenAPersonQueuedTheWork()
+    {
+        var acceptedAt = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+        WorkItemEntityBuilder.BuildMinimalPayload(MakeFullRequest() with { AcceptedAt = acceptedAt }).AcceptedAt.Should().Be(acceptedAt);
+    }
+
+    [Fact]
     public void BuildMinimalPayload_StripsTheFallbackAgentConfig_Spec061DD6()
     {
         var full = MakeFullRequest() with

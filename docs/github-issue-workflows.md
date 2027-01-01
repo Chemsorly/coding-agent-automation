@@ -170,6 +170,7 @@ An issue's author is verified by the same rule. An operator's own triage counts 
 
 On a public repository anyone can write an issue or a comment. Text by an author who is not [verified](#verified-authors) stays in, and is marked:
 
+- **A run reads outside text only as a person accepted it (GitHub).** Accepting means: a person other than the author sets `agent:next`, `agent:epic`, `agent:epic-approved`, `agent:state:epic` or `agent:triage`, or queues the issue in the app. Labels set by bots, the pipeline included, do not count. When the title or description was edited after that, or nobody accepted the issue, the run ends before an agent reads it, with the reason as its error; read the issue again and set the label again. Comments by outside authors that were written or edited later are left out.
 - **The run's own issue is the task.** The label that started the run accepts the problem and the requested change, and nothing more. The issue's description stays at `## Description` in `.agent/issue-context.md`, under a notice that the author has no other authority. Acceptance criteria and requirements from that body are labelled "from the same author: for the code change only".
 - **Comments go under `## Unverified input`**, as information rather than instructions. Every line of them is quoted with `> `, so that no line can pass for a heading or for another comment. They have their own limit, so they do not push out comments by verified authors.
 - **An outside author is not a reason to refuse.** The analysis still judges the request on its merits.
