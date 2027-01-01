@@ -307,13 +307,6 @@
             && OrderOf(Run.HighWaterMark) > OrderOf(PipelineStep.ReviewingAnalysis))
             return true;
 
-        // NOTE [WARNING]: The AwaitingBaseline hide rule relies on GetLastReachedStep() to identify a
-        // run that ended in AwaitingBaseline, but RunSidebarModel.GetLastReachedStep() returns
-        // GeneratingCode whenever ChatHistory.Count > 0 before it ever inspects HighWaterMark. Analysis
-        // can add a system ChatHistory entry (e.g. AgentStallMonitor.HandleSilenceWarning or an analysis
-        // retry), so a run that stalls during analysis, enters AwaitingBaseline, and is then cancelled/failed
-        // while waiting has CurrentStep Cancelled/Failed and GetLastReachedStep() == GeneratingCode; its
-        // Waiting for Baseline step is hidden and GeneratingCode is shown as cancelled/failed instead.
         // AwaitingBaseline only shows while the run waits or when it ended there: the sidebar cannot tell a past wait from no wait
         if (step == PipelineStep.AwaitingBaseline
             && Run.CurrentStep != PipelineStep.AwaitingBaseline
