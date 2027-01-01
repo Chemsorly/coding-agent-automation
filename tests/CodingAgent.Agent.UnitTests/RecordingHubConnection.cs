@@ -8,7 +8,7 @@ using Moq;
 namespace CodingAgent.Agent.UnitTests;
 
 /// <summary>A hub invocation recorded by <see cref="RecordingHubConnection"/>.</summary>
-internal sealed record HubInvocation(string MethodName, object?[] Args);
+internal sealed record HubInvocation(string MethodName, object?[] Args, CancellationToken CancellationToken);
 
 /// <summary>
 /// <see cref="HubConnection"/> test double that never opens a transport. The <c>InvokeAsync</c> and
@@ -85,7 +85,7 @@ internal sealed class RecordingHubConnection : HubConnection
         Exception? ex;
         lock (_invocations)
         {
-            _invocations.Add(new HubInvocation(methodName, args));
+            _invocations.Add(new HubInvocation(methodName, args, cancellationToken));
             CompleteWaiters();
             // Drain queue first; fall back to InvokeException when queue is empty
             ex = InvokeExceptionQueue.Count > 0

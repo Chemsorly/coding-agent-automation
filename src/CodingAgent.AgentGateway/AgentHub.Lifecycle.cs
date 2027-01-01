@@ -142,19 +142,16 @@ public sealed partial class AgentHub
 
     /// <summary>
     /// Adds a chat entry to the run's chat history.
-    /// Also pushes <see cref="IUiHubClient.OnChatEntry"/> to the run group.
     /// </summary>
     [RequiresActiveJob]
-    public async Task ReportChatEntry(JobId jobId, ChatRole role, string content)
+    public Task ReportChatEntry(JobId jobId, ChatRole role, string content)
     {
         ArgumentNullException.ThrowIfNull(content);
 
         // Stored through the run service: in Redis mode GetRun returns a copy, so enqueuing on it would be lost.
         _facade.AppendChatEntry(jobId, new ChatEntry { Role = role, Content = content, Timestamp = DateTime.UtcNow });
 
-        // Push chat entry to subscribed UI circuits (Req 5.2)
-        await _uiContext.Clients.Group(UiHubGroups.Run(jobId.Value))
-            .SendAsync(HubMethodNames.OnChatEntry, jobId.Value, role, content);
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -191,14 +188,14 @@ public sealed partial class AgentHub
     /// <summary>
     /// Records <c>pipeline.run.quality_gate.results</c> counter for each gate in the report.
     /// Called by <see cref="ReportQualityGateResult"/> on the API side.
-    /// Uses the QgcResults list when present (multi-QGC mode) so each QGC pair contributes
+    /// Uses the QgcResults list when present, so each configured gate (one or more) contributes
     /// its own compilation and tests gate measurement; otherwise falls back to the aggregate
-    /// flat fields for backward compat with single-QGC payloads.
+    /// flat fields, for reports without configured gates.
     /// </summary>
     private static void RecordQualityGateResultMetrics(PipelineRunType runType, QualityGateReport report)
     {
-        // In multi-QGC mode, the aggregate flat fields collapse per-QGC detail so we record
-        // from QgcResults instead. In single-QGC mode QgcResults is empty and we use flat fields.
+        // The aggregate flat fields collapse the detail of the configured gates, so we record
+        // from QgcResults instead. It is empty only when no gate ran.
         if (report.QgcResults.Count > 0)
         {
             foreach (var qgcResult in report.QgcResults)

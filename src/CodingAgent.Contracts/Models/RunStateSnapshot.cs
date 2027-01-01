@@ -11,8 +11,8 @@ namespace CodingAgent.Pipeline.Models;
 /// including <see cref="HighWaterMark"/> and <see cref="IssueLabels"/> which are absent
 /// from <c>PipelineRunSummary</c>.
 ///
-/// MessagePack serialization is mandatory: the hub uses <c>AddMessagePackProtocol()</c>
-/// exclusively. All properties must carry <c>[Key(N)]</c> attributes.
+/// The UI hub sends it as JSON (it accepts no other protocol). As a <c>[MessagePackObject]</c>
+/// all properties must still carry <c>[Key(N)]</c> attributes.
 /// </summary>
 [MessagePackObject]
 public sealed record RunStateSnapshot
@@ -139,14 +139,7 @@ public sealed record RunStateSnapshot
     [Key(40)]
     public string? BrainProviderConfigId { get; init; }
 
-    /// <summary>
-    /// Chat history entries accumulated during the run.
-    /// Carried in the snapshot so a UI subscriber connecting mid-run receives the full
-    /// conversation context without needing a separate REST endpoint.
-    /// Incremental entries arrive via <c>OnChatEntry</c> hub events after the snapshot.
-    /// </summary>
-    [Key(41)]
-    public IReadOnlyList<ChatEntry> ChatHistory { get; init; } = Array.Empty<ChatEntry>();
+    // Key(41) is retired (was ChatHistory). Do not reuse.
 
     /// <summary>Web link to the brain inbox file committed for this run (spec 054, D22). Wire-compat: additive.</summary>
     [Key(42)]
