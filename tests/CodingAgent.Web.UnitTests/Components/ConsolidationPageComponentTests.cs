@@ -600,7 +600,7 @@ public class ConsolidationPageComponentTests : BunitContext
         var sharedRow = BrainRow(cut, "Repo A");
         Assert.Contains("Running", sharedRow.TextContent);
         Assert.DoesNotContain("Never run", sharedRow.TextContent);
-        Assert.Contains("Team brain", cut.Find(".consolidation-history-table tbody tr").TextContent);
+        Assert.Contains("brain-shared", cut.Find(".consolidation-history-table tbody tr").TextContent);
     }
 
     [Fact]
@@ -2107,5 +2107,262 @@ public class ConsolidationPageComponentTests : BunitContext
             cut.FindAll(".consolidation-summary-cell").Select(c => c.TextContent).Should().Contain("dispatched run");
             AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
         }
+    }
+
+    // ═══ Issue #5234: the page follows the project switcher and names each run's scope ═══
+
+    private static List<PipelineProject> TwoProjects() =>
+    [
+        new PipelineProject { Id = "a", Name = "Alpha", TemplateIds = ["t1"], Enabled = true },
+        new PipelineProject { Id = "b", Name = "Beta", TemplateIds = ["t2"], Enabled = true },
+    ];
+
+    [Fact]
+    public void ProjectSelected_ShowsOnlyItsPipelinesAndTheirBrains()
+    {
+        RegisterServices(
+            templates:
+            [
+                CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-a"),
+                CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-b", repoProviderId: "repo-2", issueProviderId: "issue-2"),
+            ],
+            projects: TwoProjects(),
+            runHistory:
+            [
+                CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t1", "Repo A"),
+                CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t2", "Repo B", running: true, workItemId: Guid.NewGuid()),
+            ]);
+        Services.GetRequiredService<CockpitState>().SetProject("a", "Alpha");
+
+        var cut = Render<Consolidation>();
+
+        var scanRow = Assert.Single(cut.FindAll("[data-testid='consolidation-scan-row']"));
+        scanRow.TextContent.Should().Contain("Repo A").And.NotContain("Repo B");
+        var brainRow = Assert.Single(cut.FindAll("[data-testid='consolidation-brain-row']"));
+        brainRow.TextContent.Should().Contain("brain-a").And.NotContain("brain-b");
+        cut.FindAll(".cockpit-card-header h2").Single(h => h.TextContent.Contains("Run History"))
+            .TextContent.Should().Contain("(1)");
+        var historyRow = Assert.Single(cut.FindAll(".consolidation-history-table tbody tr"));
+        historyRow.TextContent.Should().Contain("Refactoring Scan").And.Contain("Repo A").And.NotContain("Repo B");
+        cut.FindAll(".consolidation-history-table thead th").Select(th => th.TextContent.Trim()).Should().NotContain("Actions");
+        cut.FindAll(".btn-cancel-run").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ProjectSelected_KeepsTheSharedBrainAndItsRuns()
+    {
+        RegisterServices(
+            templates:
+            [
+                CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-shared"),
+                CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-shared", repoProviderId: "repo-2", issueProviderId: "issue-2"),
+            ],
+            projects: TwoProjects(),
+            runHistory:
+            [
+                CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, null, "Team brain", brainId: "brain-shared"),
+                CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t1", "Repo A"),
+                CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t2", "Repo B"),
+            ]);
+        Services.GetRequiredService<CockpitState>().SetProject("a", "Alpha");
+
+        var cut = Render<Consolidation>();
+
+        var scanRow = Assert.Single(cut.FindAll("[data-testid='consolidation-scan-row']"));
+        scanRow.TextContent.Should().Contain("Repo A");
+        var brainRow = Assert.Single(cut.FindAll("[data-testid='consolidation-brain-row']"));
+        brainRow.Children[1].TextContent.Should().Be("Repo A, Repo B");
+        cut.FindAll(".cockpit-card-header h2").Single(h => h.TextContent.Contains("Run History"))
+            .TextContent.Should().Contain("(2)");
+        var historyRows = cut.FindAll(".consolidation-history-table tbody tr");
+        historyRows.Should().HaveCount(2);
+        historyRows.Select(r => r.TextContent).Should().Contain(t => t.Contains("Brain Consolidation") && t.Contains("brain-shared"));
+        historyRows.Select(r => r.TextContent).Should().Contain(t => t.Contains("Refactoring Scan") && t.Contains("Repo A"));
+        cut.Markup.Should().NotContain("Repo B</strong>");
+        historyRows.Should().NotContain(r => r.TextContent.Contains("Repo B"));
+    }
+
+    [Fact]
+    public void ProjectChanged_UpdatesThePageWithoutANewRequest()
+    {
+        RegisterServices(
+            templates:
+            [
+                CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-a"),
+                CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-b", repoProviderId: "repo-2", issueProviderId: "issue-2"),
+            ],
+            projects: TwoProjects(),
+            runHistory:
+            [
+                CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t1", "Repo A"),
+                CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t2", "Repo B"),
+            ]);
+        var cut = Render<Consolidation>();
+        cut.FindAll("[data-testid='consolidation-scan-row']").Should().HaveCount(2);
+        cut.FindAll(".consolidation-history-table tbody tr").Should().HaveCount(2);
+
+        Services.GetRequiredService<CockpitState>().SetProject("a", "Alpha");
+
+        cut.WaitForAssertion(() =>
+        {
+            var scanRow = Assert.Single(cut.FindAll("[data-testid='consolidation-scan-row']"));
+            scanRow.TextContent.Should().Contain("Repo A");
+            var historyRow = Assert.Single(cut.FindAll(".consolidation-history-table tbody tr"));
+            historyRow.TextContent.Should().Contain("Repo A");
+            cut.FindAll(".cockpit-card-header h2").Single(h => h.TextContent.Contains("Run History"))
+                .TextContent.Should().Contain("(1)");
+        });
+        _mockConsolidationClient.Verify(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockRunHistoryClient.Verify(s => s.GetRunHistoryAsync(
+            It.Is<RunHistoryQuery>(q =>
+                q.Page == 1 && q.PageSize == 200 && q.ProjectId == null &&
+                q.RunType == PipelineRunType.Consolidation &&
+                q.FeedbackOnly == false && q.IncludeActive == true),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void ProjectSelected_BrainRunningFromAnotherProject_KeepsTheButtonDisabled()
+    {
+        RegisterServices(
+            templates:
+            [
+                CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-shared"),
+                CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-shared", repoProviderId: "repo-2", issueProviderId: "issue-2"),
+                CreateTemplate(id: "t3", name: "Repo C", brainProviderId: "brain-other", repoProviderId: "repo-3", issueProviderId: "issue-3"),
+            ],
+            projects:
+            [
+                new PipelineProject { Id = "a", Name = "Alpha", TemplateIds = ["t1", "t3"], Enabled = true },
+                new PipelineProject { Id = "b", Name = "Beta", TemplateIds = ["t2"], Enabled = true },
+            ],
+            runHistory:
+            [
+                CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t2", "Repo B", running: true, brainId: "brain-shared"),
+            ]);
+        Services.GetRequiredService<CockpitState>().SetProject("a", "Alpha");
+
+        var cut = Render<Consolidation>();
+
+        BrainButton(cut, "Repo A").HasAttribute("disabled").Should().BeTrue();
+        BrainButton(cut, "Repo A").GetAttribute("title").Should().Be("Reviews the inbox and updates the skills");
+        BrainButton(cut, "Repo C").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void ProjectWithoutPipelines_SaysSo()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-a")],
+            projects:
+            [
+                new PipelineProject { Id = "a", Name = "Alpha", TemplateIds = ["t1"], Enabled = true },
+                new PipelineProject { Id = "b", Name = "Beta", TemplateIds = [], Enabled = true },
+            ],
+            runHistory: [CreateConsolidationRun()]);
+        Services.GetRequiredService<CockpitState>().SetProject("b", "Beta");
+
+        var cut = Render<Consolidation>();
+
+        cut.Markup.Should().Contain("No pipelines in this project.");
+        cut.FindAll("[data-testid='consolidation-brain-row']").Should().BeEmpty();
+        cut.FindAll("[data-testid='consolidation-scans']").Should().BeEmpty();
+        cut.Markup.Should().Contain("No consolidation runs in this project.");
+        cut.Markup.Should().NotContain("No consolidation runs yet.");
+        cut.FindAll(".cockpit-card-header h2").Single(h => h.TextContent.Contains("Run History"))
+            .TextContent.Should().Contain("(0)");
+    }
+
+    [Fact]
+    public void ProjectSelected_WithoutABrain_SaysSo()
+    {
+        RegisterServices(
+            templates:
+            [
+                CreateTemplate(id: "t1", name: "Repo A", brainProviderId: null),
+                CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-b", repoProviderId: "repo-2", issueProviderId: "issue-2"),
+            ],
+            projects: TwoProjects());
+        Services.GetRequiredService<CockpitState>().SetProject("a", "Alpha");
+
+        var cut = Render<Consolidation>();
+
+        cut.Markup.Should().Contain("No pipeline uses a brain.");
+        cut.FindAll("[data-testid='consolidation-brain-row']").Should().BeEmpty();
+        cut.FindAll(".consolidation-scope-table").Should().ContainSingle();
+        Assert.Single(cut.FindAll("[data-testid='consolidation-scan-row']")).TextContent.Should().Contain("Repo A");
+        cut.FindAll("[data-testid='consolidation-scans']").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void History_NamesTheBrain_NotThePipelineTheReviewStartedFrom()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-x")],
+            runHistory: [CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t1", "Old pipeline name", brainId: "brain-x")]);
+        _mockConsolidationClient
+            .Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiConsolidationOverview(
+                [new UiConsolidationTemplate("t1", "Repo A", "p1", "Default", true)],
+                [new UiConsolidationBrain("brain-x", "Team brain", ["t1"], "t1")]));
+
+        var cut = Render<Consolidation>();
+
+        var cell = cut.Find(".consolidation-history-table tbody tr").Children[1].TextContent.Trim();
+        cell.Should().Be("Team brain");
+        cell.Should().NotBe("brain-x");
+        cell.Should().NotBe("Old pipeline name");
+    }
+
+    [Fact]
+    public void History_RunWithoutAStoredName_ShowsThePipelineName()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(id: "t1", name: "Current pipeline name")],
+            runHistory: [CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t1", null)]);
+
+        var cut = Render<Consolidation>();
+
+        cut.Find(".consolidation-history-table tbody tr").Children[1].TextContent.Trim()
+            .Should().Be("Current pipeline name");
+    }
+
+    [Fact]
+    public void History_RunOfADeletedPipeline_ShowsTheStoredName()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(id: "t1", name: "Current pipeline")],
+            runHistory: [CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "gone", "Deleted pipeline")]);
+
+        var cut = Render<Consolidation>();
+
+        cut.Find(".consolidation-history-table tbody tr").Children[1].TextContent.Trim()
+            .Should().Be("Deleted pipeline");
+    }
+
+    [Fact]
+    public void History_RunOfADeletedPipelineWithoutStoredName_ShowsTheId()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(id: "t1", name: "Current pipeline")],
+            runHistory: [CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "gone", null)]);
+
+        var cut = Render<Consolidation>();
+
+        cut.Find(".consolidation-history-table tbody tr").Children[1].TextContent.Trim()
+            .Should().Be("gone");
+    }
+
+    [Fact]
+    public void History_RunOfADeletedBrain_ShowsTheStoredName()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-x")],
+            runHistory: [CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t1", "Stored brain name", brainId: "missing-brain")]);
+
+        var cut = Render<Consolidation>();
+
+        cut.Find(".consolidation-history-table tbody tr").Children[1].TextContent.Trim()
+            .Should().Be("Stored brain name");
     }
 }
