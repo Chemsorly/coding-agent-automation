@@ -136,7 +136,8 @@ public sealed class AssignmentEnricherTriageTests
     [Fact]
     public async Task TrackerTriage_ReadsTheTrackerIssue_AndFindsItsTriageByTheIssue()
     {
-        _store.Setup(s => s.GetByIssueAsync("t-api", "431", It.IsAny<CancellationToken>())).ReturnsAsync((TriageRecord?)null);
+        _store.Setup(s => s.GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("t-api"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((TriageRecord?)null);
         _store.Setup(s => s.ListRecentAsync(Project.Id, It.IsAny<DateTimeOffset>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
@@ -145,6 +146,24 @@ public sealed class AssignmentEnricherTriageTests
         var request = Enriched(result);
         _infra.Captured!.PullRequest.Should().BeNull("a tracker triage's report comes from the tracker");
         request.TriageContextMarkdown.Should().Contain("None: this is the first attempt.");
+        _store.Verify(s => s.GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("t-api"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task TrackerTriage_WithoutAProviderId_LooksUpNoTriage(string? tracker)
+    {
+        _store.Setup(s => s.ListRecentAsync(Project.Id, It.IsAny<DateTimeOffset>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var act = () => Enricher(_store.Object).EnrichAsync(Identity(tracker!, "431"), Project, CancellationToken.None);
+
+        // The claim still fails later, where the dispatch core needs the provider ID. The triage lookup before
+        // it is skipped, so the history is still read.
+        await act.Should().ThrowAsync<ArgumentException>();
+        _store.Verify(s => s.GetByIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<ProviderConfigId>(), It.IsAny<CancellationToken>()), Times.Never);
+        _store.Verify(s => s.ListRecentAsync(Project.Id, It.IsAny<DateTimeOffset>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -187,7 +206,8 @@ public sealed class AssignmentEnricherTriageTests
             Result = new TriageResult { Verdict = TriageVerdict.CauseFound, Summary = "The other project's secret summary" },
         }) with
         { ProjectId = Guid.NewGuid().ToString(), Source = TriageSource.Issue, IssueProviderConfigId = "t-api", IssueIdentifier = "431" };
-        _store.Setup(s => s.GetByIssueAsync("t-api", "431", It.IsAny<CancellationToken>())).ReturnsAsync(foreign);
+        _store.Setup(s => s.GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("t-api"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(foreign);
         _store.Setup(s => s.ListRecentAsync(Project.Id, It.IsAny<DateTimeOffset>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
@@ -195,6 +215,8 @@ public sealed class AssignmentEnricherTriageTests
 
         Enriched(result).TriageContextMarkdown.Should().NotContain("The other project's secret summary")
             .And.Contain("None: this is the first attempt.");
+        // The other project's record was found: the filter left it out, not a lookup that found nothing
+        _store.Verify(s => s.GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("t-api"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

@@ -268,7 +268,8 @@ public sealed class LabelTriageRealWorkerTests : HeadlessE2ETestBase
             .ToList());
 
     private Task<TriageRecord?> GetTriageAsync(string issueId) =>
-        Fixture.ApiServices.GetRequiredService<ITriageStore>().GetByIssueAsync("issue-e2e", issueId, CancellationToken.None);
+        Fixture.ApiServices.GetRequiredService<ITriageStore>()
+            .GetByIssueAsync(new IssueIdentifier(issueId), new ProviderConfigId("issue-e2e"), CancellationToken.None);
 
     // ── Tests ───────────────────────────────────────────────────────────────────────
 

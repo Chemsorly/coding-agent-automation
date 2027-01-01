@@ -160,6 +160,21 @@ public sealed class DispatchDedupEndpointTests
         isDistributed.Should().BeFalse();
     }
 
+    /// <summary>
+    /// An empty provider ID names no provider, so nothing is distributed under it. The seeded row has an
+    /// empty provider ID too: the answer is false because of the ID, not because no row matches.
+    /// </summary>
+    [Fact]
+    public async Task GetIsDistributed_ReturnsFalse_ForAnEmptyProviderId()
+    {
+        var issueId = NewIssueId();
+        Seed(issueId, "", WorkItemStatus.Running);
+
+        var isDistributed = await IsDistributedAsync(issueId, "");
+
+        isDistributed.Should().BeFalse();
+    }
+
     // ── is-distributed: recently-terminated cooldown ─────────────────────────────
 
     [Theory]
@@ -420,6 +435,22 @@ public sealed class DispatchDedupEndpointTests
     public async Task LatestOutcome_NoWorkItem_Returns404()
     {
         var (statusCode, outcome) = await GetLatestOutcomeHttpAsync(NewIssueId(), NewProviderId());
+
+        statusCode.Should().Be(HttpStatusCode.NotFound);
+        outcome.Should().BeNull();
+    }
+
+    /// <summary>
+    /// An empty provider ID names no provider, so there is no outcome under it, even when a row with an
+    /// empty provider ID exists.
+    /// </summary>
+    [Fact]
+    public async Task LatestOutcome_EmptyProviderId_Returns404()
+    {
+        var issueId = NewIssueId();
+        SeedWithCreatedAt(issueId, "", WorkItemStatus.Failed, DateTimeOffset.UtcNow);
+
+        var (statusCode, outcome) = await GetLatestOutcomeHttpAsync(issueId, "");
 
         statusCode.Should().Be(HttpStatusCode.NotFound);
         outcome.Should().BeNull();
