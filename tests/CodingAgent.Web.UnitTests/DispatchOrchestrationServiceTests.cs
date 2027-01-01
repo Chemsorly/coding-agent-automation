@@ -443,6 +443,29 @@ public partial class DispatchOrchestrationServiceTests
 
     // ── IDispatchOrchestrationService interface method tests ───────────────────
 
+    [Theory]
+    [InlineData(InitiatedByConstants.Manual, true)]
+    [InlineData(InitiatedByConstants.LoopIssue, false)]
+    public async Task PrepareDistributionRequestAsync_ShouldRecordTheAcceptance_OnlyWhenAPersonQueuedTheWork(string initiatedBy, bool recorded)
+    {
+        SetupStandardMocks();
+        _mockProviderConfigStore
+            .Setup(s => s.GetProviderConfigByIdAsync("repo-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProviderConfig { Id = "repo-1", DisplayName = "Repo", ProviderType = "github", Kind = ProviderKind.Repository });
+        var request = await CreateService().PrepareDistributionRequestAsync(
+            new ImplementationDispatchOrchestrationRequest
+            {
+                IssueIdentifier = "issue-42",
+                IssueProviderId = "issue-1",
+                RepoProviderId = "repo-1",
+                InitiatedBy = initiatedBy,
+                Project = TestProject
+            },
+            CancellationToken.None);
+
+        request!.AcceptedAt.HasValue.Should().Be(recorded);
+    }
+
     [Fact]
     public async Task PrepareDistributionRequestAsync_ReturnsJobDistributionRequest_WithCorrectFields()
     {
