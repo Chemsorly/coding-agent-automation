@@ -6,6 +6,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Ui;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
@@ -183,6 +184,7 @@ public class TokenCostConditionalDisplayTests : BunitContext
         Services.AddSingleton(mockHistory.Object);
         Services.AddSingleton(Mock.Of<CodingAgent.Web.Ui.IUiTriageClient>());
         Services.AddSingleton(mockHub.Object);
+        Services.AddPipelineNames();
         Services.AddSingleton(new CockpitState());
         Services.AddSingleton(Mock.Of<IJSRuntime>());
     }

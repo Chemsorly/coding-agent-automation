@@ -304,6 +304,18 @@ public sealed class AssignmentEnricherTests
     }
 
     [Fact]
+    public async Task EnrichAsync_ShouldReadOnlyWhatAPersonAccepted()
+    {
+        var setup = new Setup();
+        var acceptedAt = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+        await setup.Build().EnrichAsync(MakeIdentity() with { AcceptedAt = acceptedAt }, MakeProject(), CancellationToken.None);
+
+        setup.Infra.CapturedRequest!.OnlyAccepted.Should().BeTrue();
+        setup.Infra.CapturedRequest.AcceptedAt.Should().Be(acceptedAt);
+    }
+
+    [Fact]
     public async Task EnrichAsync_PinnedRoute_BuildsTheAgentConfigFromTheProfileAndTheRoute()
     {
         var setup = new Setup();
@@ -1817,6 +1829,16 @@ public sealed class AssignmentEnricherOceCancellationTests
             l => l.Error(It.IsAny<string>(), It.IsAny<IssueIdentifier>()),
             Times.Never,
             "a client cancellation must not be recorded as a dispatch failure");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenNoPersonApprovedTheIssueAsItIs_ShouldRefuseTheClaimWithTheReason()
+    {
+        var enricher = MakeEnricherWithThrowingInfra(new IssueNotAcceptedException("read it again"), MockLogger());
+
+        var result = await enricher.EnrichAsync(MakeIdentity(), MakeProject(), CancellationToken.None);
+
+        result.Should().Be(new EnrichmentResult.Refused(AgentRouteRefusalReason.IssueNotAccepted, "read it again"));
     }
 
     [Fact]

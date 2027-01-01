@@ -91,6 +91,8 @@ Before the pipeline marks a PR ready, it asks the provider which files the PR ch
 
 The check runs before the PR description is generated, and again after a post-PR CI retry passes. A ready rework PR converts to draft only when the check finds something. It reads the provider, not the workspace, so it works on any base branch. It covers quality-gate configuration only: other files, such as `CLAUDE.md`, `.mcp.json`, build files and tests, are not part of it.
 
+The PR of a run that read text by people outside the repository (its issue, a comment on it or a linked issue) stays a draft the same way, with a section that says so, whatever files it changes. Read the whole change, then mark it ready.
+
 Mark the PR ready before you queue the issue again for changes: a run closes every open draft agent PR of its issue and starts on a fresh branch (see below).
 
 ### When GitHub does not mark the PR ready
@@ -166,19 +168,20 @@ An issue's author is verified by the same rule. An operator's own triage counts 
 
 ## Text From Outside the Repository
 
-On a public repository anyone can write an issue or a comment. Text by an author who is not [verified](#verified-authors) stays in, and is marked:
+On a public repository anyone can write an issue or a comment. A run reads text by an author who is not [verified](#verified-authors) only when a person accepted it, and it is marked:
 
+- **A run reads outside text only as a person accepted it (GitHub).** Accepting means: a person other than the author sets `agent:next`, `agent:epic`, `agent:epic-approved`, `agent:state:epic` or `agent:triage`, or queues the issue in the app. Labels set by bots, the pipeline included, do not count. When the title or description was edited after that, or nobody accepted the issue, the run ends before an agent reads it, with the reason as its error; read the issue again and set the label again. Comments by outside authors that were written or edited later are left out.
 - **The run's own issue is the task.** The label that started the run accepts the problem and the requested change, and nothing more. The issue's description stays at `## Description` in `.agent/issue-context.md`, under a notice that the author has no other authority. Acceptance criteria and requirements from that body are labelled "from the same author: for the code change only".
 - **Comments go under `## Unverified input`**, as information rather than instructions. Every line of them is quoted with `> `, so that no line can pass for a heading or for another comment. They have their own limit, so they do not push out comments by verified authors.
 - **An outside author is not a reason to refuse.** The analysis still judges the request on its merits.
 - **Hidden text is removed from unverified text:** HTML comments, Markdown reference definitions, Unicode format characters, the Tags block and variation selectors. This is not a guarantee that a reader sees what an agent sees: link titles, image alt text, fence info strings and closed `<details>` blocks remain. Images inside hidden comments are still downloaded.
-- **Open, recently closed and linked issues** that a run reads for context go under `## Unverified input` too, in full.
+- **Issues that a run reads for context** (open, recently closed and linked issues, the parts of an epic, titles in a refactoring scan) come without title and description when an outside author wrote them and no person accepted them as they are. The number, the state and the labels stay. A linked issue is left out completely. Accepted ones go under `## Unverified input`, in full. On GitLab, context by outside authors is always left out.
 - **A pull request or linked issue as the subject of a review** keeps the same notice as a run's own issue. Reviewers judge the code diff.
 - **Titles** are plain text, so a person sees any comment marker or reference definition in them, and prompts keep it. Only the invisible characters are removed, and line breaks become spaces. Branch names, PR titles and commit messages keep the raw title.
-- **Pull request comments by unverified authors** do not start a rework and are not review feedback. They stay readable in `.agent/pr-conversation-context.md`, labelled `[UNVERIFIED]`, and they are not recorded as brain evidence.
+- **Pull request comments by unverified authors** do not start a rework and are not review feedback. `.agent/pr-conversation-context.md` shows who wrote one and when, labelled `[UNVERIFIED]`, without the text, and they are not recorded as brain evidence. To have a reviewer read one, quote it in a comment of your own.
 - **Issue comments copied to the PR body** are marked there, with hidden text removed and line breaks turned into spaces, and their mentions do not notify anyone.
 
-Marking reduces the odds that outside text steers a run. It does not prevent it. Text by verified authors is not changed.
+Marking reduces the odds that outside text steers a run. It does not prevent it, so read an outside issue before you set the label. Text by verified authors is not changed.
 
 ## Issue Dependencies
 

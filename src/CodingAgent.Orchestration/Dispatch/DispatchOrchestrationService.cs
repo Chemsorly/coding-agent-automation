@@ -455,7 +455,8 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     {
         try
         {
-            return await issueProvider.GetIssueAsync(issueNumber, ct);
+            var issue = await issueProvider.GetIssueAsync(issueNumber, ct);
+            return await MayBeLinkedAsync(issueProvider, issue, ct) ? issue : null;
         }
         catch (OperationCanceledException)
         {
@@ -474,6 +475,16 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
             PipelineTelemetry.DispatchLinkedIssueFetchFailed.Add(1);
             return null;
         }
+    }
+
+    /// <summary>An issue by an author outside the repository that no person accepted is not given to the run.</summary>
+    private async Task<bool> MayBeLinkedAsync(IIssueProvider issueProvider, IssueDetail issue, CancellationToken ct)
+    {
+        if (await OutsideText.MayBeReadAsync(issueProvider, issue, _logger, ct))
+            return true;
+
+        _logger.Information("Linked issue #{IssueNumber} is left out: its author is outside the repository, and no person has approved it", issue.Identifier);
+        return false;
     }
 
     private static LinkedIssueContext ToLinkedIssueContext(IssueDetail issue) => new()
@@ -519,7 +530,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         try
         {
             var parent = await issueProvider.GetParentIssueAsync(issue.Identifier, ct);
-            if (parent is not null && seen.Add(parent.Identifier))
+            if (parent is not null && await MayBeLinkedAsync(issueProvider, parent, ct) && seen.Add(parent.Identifier))
             {
                 results.Add(ToLinkedIssueContext(parent));
                 parentResolved = 1;
@@ -634,6 +645,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
             BrainProviderConfigId = result.CreatedRun.BrainProviderConfigId,
             PipelineProviderConfigId = result.CreatedRun.PipelineProviderConfigId,
             InitiatedBy = result.CreatedRun.InitiatedBy ?? InitiatedByConstants.Rehydrated,
+            AcceptedAt = result.CreatedRun.InitiatedBy == InitiatedByConstants.Manual ? DateTimeOffset.UtcNow : null,
             TaskType = taskType,
             TimeoutSeconds = (int)result.PipelineConfiguration.AgentTimeout.TotalSeconds,
             ProjectId = ParseProjectId(result.Project.Id, logger),

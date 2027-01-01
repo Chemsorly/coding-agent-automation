@@ -3,7 +3,7 @@ using System.Text;
 namespace CodingAgent.Pipeline.Services;
 
 /// <summary>What the quality-gate configuration guard found. The values are the <c>pipeline.pr.guard_result</c> tag.</summary>
-internal enum GateConfigGuardStatus { Clean, Changed, Unverifiable }
+internal enum GateConfigGuardStatus { Clean, Changed, Unverifiable, OutsideInput }
 
 /// <summary>The guard's result. <paramref name="GateFiles"/> is empty unless the status is Changed.</summary>
 internal sealed record GateConfigGuardResult(GateConfigGuardStatus Status, IReadOnlyList<string> GateFiles);
@@ -32,6 +32,7 @@ public static class GateConfigGuard
 
     internal const string WarningHeading = "## ⚠️ Quality-gate configuration changed";
     internal const string UnverifiableHeading = "## ⚠️ Could not verify the changed files";
+    internal const string OutsideInputHeading = "## ⚠️ Built from text by people outside the repository";
 
     /// <summary>
     /// Returns the changed paths that configure a quality gate, in input order and without duplicates.
@@ -93,6 +94,16 @@ public static class GateConfigGuard
         sb.Append('\n');
         sb.Append("Check the changed files, then mark the PR ready for review.\n");
         return sb.ToString();
+    }
+
+    /// <summary>Returns <paramref name="body"/> followed by a section saying the run read text by people outside the repository.</summary>
+    internal static string AppendOutsideInputSection(string body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+
+        return body + "\n\n" + OutsideInputHeading + "\n\n"
+            + "The issue, a comment on it or a linked issue was written by somebody outside this repository. The pipeline left this PR as a draft so that a person reads the whole change before it can be merged.\n\n"
+            + "Look for changes the issue does not need, above all in build files, scripts and tests, then mark the PR ready for review.\n";
     }
 
     private static bool IsGateConfigFile(string path)

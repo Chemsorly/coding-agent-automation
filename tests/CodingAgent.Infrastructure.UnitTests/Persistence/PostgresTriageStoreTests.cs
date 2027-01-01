@@ -60,8 +60,9 @@ public sealed class PostgresTriageStoreTests : IDisposable
         var record = Issue(ProjectA, "tracker-1", "431");
         await Store().CreateAsync(record);
 
-        (await Store().GetByIssueAsync("tracker-1", "431"))!.Id.Should().Be(record.Id);
-        (await Store().GetByIssueAsync("tracker-1", "432")).Should().BeNull();
+        (await Store().GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("tracker-1")))!.Id.Should().Be(record.Id);
+        (await Store().GetByIssueAsync(new IssueIdentifier("432"), new ProviderConfigId("tracker-1"))).Should().BeNull();
+        (await Store().GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("tracker-2"))).Should().BeNull();
     }
 
     [Fact]
@@ -317,7 +318,7 @@ public sealed class PostgresTriageStoreTests : IDisposable
         var saved = await store.RecordResultAsync(TrackerReport("w1", TriageVerdict.CauseFound));
 
         saved.Attempts.Should().ContainSingle();
-        (await Store().GetByIssueAsync("tracker-1", "431")).Should().NotBeNull();
+        (await Store().GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("tracker-1"))).Should().NotBeNull();
     }
 
     // ── RecordAttemptStart ───────────────────────────────────────────────────
@@ -333,7 +334,7 @@ public sealed class PostgresTriageStoreTests : IDisposable
         var attempt = saved.Attempts.Should().ContainSingle().Subject;
         attempt.WorkItemId.Should().Be("w1");
         attempt.Result.Should().BeNull();
-        (await Store().GetByIssueAsync("tracker-1", "431"))!.Id.Should().Be(saved.Id);
+        (await Store().GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("tracker-1")))!.Id.Should().Be(saved.Id);
     }
 
     [Fact]

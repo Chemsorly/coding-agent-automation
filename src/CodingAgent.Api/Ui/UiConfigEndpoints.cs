@@ -19,6 +19,7 @@ internal static class UiConfigEndpoints
         group.MapGet("/projects", GetProjects);
         group.MapGet("/projects/{projectId}/templates", GetTemplates);
         group.MapGet("/pipeline-settings", GetPipelineSettings);
+        group.MapGet("/pipeline-names", GetPipelineNames);
         group.MapGet("/pipelines", GetPipelinesPage);
         return group;
     }
@@ -105,6 +106,23 @@ internal static class UiConfigEndpoints
     {
         var settings = await config.LoadPipelineConfigAsync(ct);
         return TypedResults.Ok(new UiPipelineSettings(settings.MaxRetries, settings.TriageRetentionDays));
+    }
+
+    /// <summary>GET /api/ui/pipeline-names — the pipelines the user can read, disabled ones included, by name.</summary>
+    internal static async Task<IResult> GetPipelineNames(IUserAccess access, IProjectStore projects, CancellationToken ct)
+    {
+        var global = access.CanRead(null);
+        var projectNames = (await projects.LoadProjectsAsync(ct))
+            .Where(p => access.CanRead(p.Id))
+            .SelectMany(p => p.TemplateIds.Select(id => (TemplateId: id, p.Name)))
+            .GroupBy(x => x.TemplateId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.Ordinal);
+        var names = (await projects.LoadAllTemplatesAsync(ct))
+            .Where(t => global || projectNames.ContainsKey(t.Id))
+            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(t => new UiPipelineName(t.Id, t.Name, t.Enabled, projectNames.GetValueOrDefault(t.Id), t.IssueProviderId, t.RepoProviderId))
+            .ToList();
+        return TypedResults.Ok(names);
     }
 }
 

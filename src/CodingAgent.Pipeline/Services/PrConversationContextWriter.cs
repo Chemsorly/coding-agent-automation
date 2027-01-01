@@ -31,7 +31,7 @@ public static class PrConversationContextWriter
             var contextDir = Path.Combine(context.Run.WorkspacePath!, AgentWorkspacePaths.MetadataDirectory);
             Directory.CreateDirectory(contextDir);
 
-            var content = PrConversationContextFormatter.Format(comments);
+            var content = PrConversationContextFormatter.Format(comments.Select(WithoutOutsideText).ToList());
             var filePath = Path.Combine(context.Run.WorkspacePath!, AgentWorkspacePaths.PrConversationContextFilePath);
             await File.WriteAllTextAsync(filePath, content, ct);
 
@@ -53,4 +53,24 @@ public static class PrConversationContextWriter
             return [];
         }
     }
+
+    /// <summary>
+    /// A comment by somebody outside the repository shows who wrote it and when, without its text. A maintainer who wants
+    /// a reviewer to read it quotes it.
+    /// </summary>
+    private static PrConversationComment WithoutOutsideText(PrConversationComment comment) => comment.IsVerified != false
+        ? comment
+        : new PrConversationComment
+        {
+            Author = comment.Author,
+            CreatedAt = comment.CreatedAt,
+            Body = OutsideText.LeftOut,
+            IsBot = comment.IsBot,
+            IsAuthor = comment.IsAuthor,
+            IsVerified = false,
+            FilePath = comment.FilePath,
+            Line = comment.Line,
+            IsResolved = comment.IsResolved,
+            IsSystemNote = comment.IsSystemNote
+        };
 }

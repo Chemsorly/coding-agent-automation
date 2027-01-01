@@ -548,6 +548,7 @@
     display: block;
     margin-top: 3px;
     width: 100%;
+    max-width: 120px;
     font-size: 0.72rem;
     padding: 1px 4px;
     border: 1px solid var(--ctl-border);
@@ -558,6 +559,10 @@
     /* overflow-hidden on th would clip the dropdown; keep overflow: visible on th.th-has-hint pattern */
 }
 .cockpit .monitoring-table thead th:has(.column-filter) { overflow: visible; vertical-align: top; }
+
+/* Which pipeline a row belongs to: a long repository name wraps instead of widening the table. */
+.cockpit .pipeline-cell { white-space: normal; overflow-wrap: anywhere; min-width: 130px; max-width: 220px; }
+.cockpit .pipeline-cell-project { display: block; font-size: 0.72rem; color: var(--text-muted); }
 
 /* Links cell: prevent row click propagation visually; flex layout for icon links. */
 .cockpit .runs-links-cell { display: flex; align-items: center; gap: 5px; overflow: visible; white-space: nowrap; }
@@ -1176,9 +1181,8 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
 .cockpit .monitoring-status-busy { background: var(--warning-bg); }
 .cockpit .monitoring-status-disconnected { background: var(--error-bg); }
 
-/* Consolidation last-run line: date and pill stay together; hints move to the next line. */
-.cockpit .consolidation-card-row { flex-wrap: wrap; }
-.cockpit .consolidation-card-row > .consolidation-card-value:not(.consolidation-muted) { flex-shrink: 0; white-space: nowrap; }
+/* Consolidation: on a phone the two tables scroll instead of breaking every word. */
+.cockpit .consolidation-scope-table td { min-width: 120px; }
 
 .cockpit .dispatch-drawer .agent-detail-section h4.dispatch-template-name { text-transform: none; letter-spacing: 0; }
 

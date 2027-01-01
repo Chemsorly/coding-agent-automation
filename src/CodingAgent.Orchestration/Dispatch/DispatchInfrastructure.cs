@@ -246,6 +246,7 @@ public class DispatchInfrastructure
 
             logger.Information("Issue {IssueIdentifier} is one of {EpicPartCount} parts of epic {EpicUrl}",
                 part.Value, scope.Parts.Count, scope.Url);
+            scope = await OutsideText.FilterAsync(issueProvider, scope, logger, timeout.Token);
             return scope with { Parts = scope.Parts.Select(p => p with { Description = "" }).ToList() };
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -273,7 +274,7 @@ public class DispatchInfrastructure
         if (parts.Count == 0)
             throw new InvalidOperationException($"Epic {epic.Identifier} has no linked parts any more");
 
-        return new EpicScope
+        var scope = new EpicScope
         {
             Identifier = epic.Identifier,
             Title = epic.Title,
@@ -281,6 +282,8 @@ public class DispatchInfrastructure
             IsAuthorVerified = epic.IsAuthorVerified,
             Parts = parts.Select(CutDescription).ToList()
         };
+        // The epic itself was checked when the work was claimed.
+        return (await OutsideText.FilterAsync(issueProvider, scope, Serilog.Log.Logger, ct)) with { Title = epic.Title };
     }
 
     private static EpicPart CutDescription(EpicPart part)
@@ -389,12 +392,17 @@ public class DispatchInfrastructure
     /// Pre-fetches issue details, comments, and detects existing analysis with staleness signals
     /// (gate_rejection, gate_wont_do, agent_error_since). Returns <c>null</c> if the issue
     /// provider config is not found.
+    /// With <paramref name="onlyAccepted"/>, text by authors outside the repository counts only as it was when a person
+    /// accepted the issue (<see cref="IssueAcceptance"/>, <paramref name="acceptedAt"/>): newer comments are left out, and
+    /// an issue that is not accepted, or was edited since, throws <see cref="IssueNotAcceptedException"/>.
     /// </summary>
     internal async Task<IssueContextResult?> BuildIssueContextAsync(
         IssueIdentifier issueIdentifier,
         ProviderConfigId issueProviderId,
         CancellationToken ct,
-        bool newestComments = false)
+        bool newestComments = false,
+        bool onlyAccepted = false,
+        DateTimeOffset? acceptedAt = null)
     {
         var issueConfig = await Resolution.ConfigStore
             .GetProviderConfigByIdAsync(issueProviderId.Value, ProviderKind.Issue, ct);
@@ -410,6 +418,8 @@ public class DispatchInfrastructure
             parsedIssue = new IssueDescriptionParser().Parse(
                 issueDetail.IsAuthorVerified ? issueDetail.Description : AgentTextNormalizer.Normalize(issueDetail.Description));
             var allComments = await issueProvider.ListCommentsAsync(issueIdentifier, ct);
+            if (onlyAccepted)
+                allComments = await KeepAcceptedAsync(issueProvider, issueDetail, allComments, acceptedAt, ct);
             // Cap at 50 comments per kind, per REQ-4.4 (the newest ones when asked: a triage needs the latest feedback)
             const int maxCommentsPerKind = 50;
             if (allComments.Count <= maxCommentsPerKind)
@@ -544,6 +554,29 @@ public class DispatchInfrastructure
     }
 
     /// <summary>
+    /// The comments a run may read. Asks the tracker only when somebody outside the repository wrote the issue or a
+    /// comment, and after both were read, so that an edit made in between shows.
+    /// </summary>
+    private static async Task<IReadOnlyList<IssueComment>> KeepAcceptedAsync(
+        IIssueProvider issueProvider, IssueDetail issue, IReadOnlyList<IssueComment> comments, DateTimeOffset? acceptedAt,
+        CancellationToken ct)
+    {
+        if (issue.IsAuthorVerified && comments.All(c => c.IsVerified != false))
+            return comments;
+        if (await issueProvider.GetAcceptanceAsync(issue.Identifier, ct) is not { } acceptance)
+            return comments;
+        if (!issue.IsAuthorVerified && acceptance.Refusal(acceptedAt) is { } refusal)
+            throw new IssueNotAcceptedException(refusal);
+
+        var kept = comments.Where(c => c.IsVerified != false || acceptance.Covers(c, acceptedAt)).ToList();
+        if (kept.Count < comments.Count)
+            Serilog.Log.Information(
+                "Issue {IssueIdentifier}: left out {CommentCount} comment(s) by authors outside the repository, written after the issue was accepted",
+                issue.Identifier, comments.Count - kept.Count);
+        return kept;
+    }
+
+    /// <summary>
     /// Extracts image references from an issue body and its comments.
     /// Virtual so that test subclasses can override it to simulate extraction failure
     /// without requiring <see cref="IssueImageExtractor"/> to be mockable.
@@ -614,7 +647,8 @@ public class DispatchInfrastructure
         // A review is about a pull request, so its context comes from the pull request, never from the tracker.
         var issueContext = request.PullRequest is { } pullRequest
             ? BuildPullRequestContext(pullRequest)
-            : await BuildIssueContextAsync(issueIdentifier, issueProviderId, ct, request.NewestComments);
+            : await BuildIssueContextAsync(issueIdentifier, issueProviderId, ct, request.NewestComments,
+                request.OnlyAccepted, request.AcceptedAt);
         if (issueContext is null)
         {
             logger.Error("Issue provider config '{ConfigId}' not found", issueProviderId);

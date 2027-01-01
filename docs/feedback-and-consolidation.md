@@ -38,10 +38,10 @@ Dispatches an agent to review the brain knowledge repository. Several repositori
 
 - **Global and project brains:** a global brain can be selected for the repositories of every project, by that project's admins too. A brain that a project owns can be used by that project only (see [Connections of a Project](projects.md#connections-of-a-project)). A repository uses one brain at a time.
 - **Who can read and write a global brain:** every project admin can read it by selecting it, and the runs of their repositories write inbox files to it, which the review may turn into lines for everybody. Give a brain that not every team may read to its project. To let a project's runs only read, turn on the project's Brain Read-Only. Use a separate token for each brain.
-- **Trigger:** from the card of any template that uses the brain, by a global operator. An admin of the project that owns a brain can start its review from the project's Pipelines tab.
+- **Trigger:** from the brain's row on the Consolidation page, by a global operator. An admin of the project that owns a brain can start its review from the project's Pipelines tab.
 - **What it runs with:** the review of a project's brain belongs to the project: it runs with the project's settings, MCP servers, steering and secrets, and the Consolidation route of the template it starts from, and the project's members see it with its counts. The review of a **global brain belongs to no project**: it runs with the global settings and the global Consolidation route, gets nothing of a project, and only global users see or cancel it. No team's tools can then change the lines every team gets. The template it is started from only decides whether the brain is writable. Both get a token for the brain only, none for a repository.
-- **One run per brain at a time:** templates that share a brain share its running state and its last run on the Consolidation page, and a second trigger for the same brain is rejected as already running.
-- **Read-only brains:** brain consolidation writes to the brain, so it does not run from a template whose brain is read-only (the template's `BrainReadOnly`, or the global `BrainReadOnly` with the project's override). The review of a global brain does not run while the global `BrainReadOnly` is on, even when a project overrides it. The button is disabled with the reason, and the trigger refuses it. Trigger it from a template that writes to the brain. For GitHub App brain providers, runs get a read-only token (`contents: read`) when the brain is read-only, so a misbehaving agent cannot push to it even if it tries.
+- **One run per brain at a time:** the page shows one row per brain, with one running state and one last run, and a second trigger for the same brain is rejected as already running.
+- **Read-only brains:** brain consolidation writes to the brain, so it does not run from a template whose brain is read-only (the template's `BrainReadOnly`, or the global `BrainReadOnly` with the project's override). The review of a global brain does not run while the global `BrainReadOnly` is on, even when a project overrides it. The page starts the review from a pipeline that may write to the brain; the button is disabled with the reason only when the brain is read-only for every pipeline that uses it. The trigger refuses a review started from a template whose brain is read-only. For GitHub App brain providers, runs get a read-only token (`contents: read`) when the brain is read-only, so a misbehaving agent cannot push to it even if it tries.
 
 It runs the brain review (see [Brain consolidation v2 review prompt](#brain-consolidation-v2-review-prompt)): the agent reads `.agent/brain-review-input.md`, which lists the recent inbox files and the current skill files, promotes causes that recur across runs or repositories into the skill files (`projects/<repository>/SKILL.md`, `technology/<label>/SKILL.md`, `general/SKILL.md`), and writes `.agent/brain-review-summary.json`.
 
@@ -121,10 +121,11 @@ Automatic runs record `InitiatedBy = "consolidation:auto"`, visible in the Initi
 
 ### Consolidation Page
 
-The page is reached through the "Consolidation" item in the sidebar navigation. It displays:
+The page is reached through the "Consolidation" item in the sidebar navigation. The page follows the project switcher: with a project selected it shows that project's pipelines and runs, and a shared brain shows up for every project that uses it. It displays:
 
-- Per-template cards with trigger buttons and last-run status
-- Automatic-start counters per card, with the reason when an automatic start is paused or waiting (see Automatic Start)
+- A Brains table (one row per brain: who uses it, last review, automatic start, button)
+- A Refactoring scans table (one row per pipeline with its project)
+- Automatic-start counters per row, with the reason when an automatic start is paused or waiting (see Automatic Start)
 - Run history table across all consolidation types
 
 A refactoring scan opens a dialog that shows the run parameters (max issues, hotspot lookback, adversarial review), the auto-dispatch option and the focus before it starts. The "Scan for refactorings" button of a repository page opens the same dialog and, after the start, shows the API's answer. Reading the run parameters needs a global role: without one the dialog says that they could not be loaded, and the scan can still be started. A focused scan (Structure, Correctness, Design or Tests) runs only that detection agent and proposes only its categories; Phase 0 runs the test coverage only for the All and Tests focus.

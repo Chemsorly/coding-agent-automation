@@ -182,6 +182,14 @@ public sealed class IssueReworkService : IIssueReworkService
             return;
         }
 
+        if (!await IsAcceptedAsync(issueProvider, issue, ct))
+        {
+            _logger.Information(
+                "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} waits for a person to approve it again — skipping rework swap",
+                issueIdString, prNumber);
+            return;
+        }
+
         try
         {
             await AgentLabelOperations.SwapAsync(
@@ -212,6 +220,25 @@ public sealed class IssueReworkService : IIssueReworkService
             _logger.Warning(ex,
                 "IssueReworkService: failed to swap label on issue {IssueId} linked to PR #{PrNumber}: {Error}",
                 issueIdString, prNumber, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Whether the label this service sets may start a run: it is not a person's, so an issue by an author outside the
+    /// repository must still be as a person accepted it. A failed lookup counts as no.
+    /// </summary>
+    private async Task<bool> IsAcceptedAsync(IIssueProvider issueProvider, IssueDetail issue, CancellationToken ct)
+    {
+        if (issue.IsAuthorVerified)
+            return true;
+        try
+        {
+            return await issueProvider.GetAcceptanceAsync(issue.Identifier, ct) is not { } acceptance || acceptance.Refusal() is null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex, "IssueReworkService: the approval of issue {IssueId} could not be read: {Error}", issue.Identifier, ex.Message);
+            return false;
         }
     }
 }

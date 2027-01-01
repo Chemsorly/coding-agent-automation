@@ -30,7 +30,7 @@ public class ConsolidationActionsColumnTests : BunitContext
     {
         Services.AddTestAccess(); // Spec 049: global admin, so every control renders as before
         _mockConsolidationClient.Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new UiConsolidationOverview([], new Dictionary<string, string>()));
+            .ReturnsAsync(new UiConsolidationOverview([], []));
 
         // Default run history: empty
         _mockRunHistoryClient
@@ -133,8 +133,8 @@ public class ConsolidationActionsColumnTests : BunitContext
         _mockConsolidationClient
             .Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UiConsolidationOverview(
-                [new UiConsolidationTemplate("t1", "Test Template", SupportsBrainConsolidation: true, SupportsRefactoringDetection: false, BrainReadOnly: false)],
-                new Dictionary<string, string> { ["t1"] = "brain-1" }));
+                [new UiConsolidationTemplate("t1", "Test Template", "p1", "Default", false)],
+                [new UiConsolidationBrain("brain-1", "Team brain", ["t1"], "t1")]));
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var headers = cut.FindAll(".monitoring-table thead th")
+        var headers = cut.FindAll(".consolidation-history-table thead th")
             .Select(e => e.TextContent.Trim())
             .ToList();
         headers.Should().NotContain("Actions",
@@ -168,7 +168,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var headers = cut.FindAll(".monitoring-table thead th")
+        var headers = cut.FindAll(".consolidation-history-table thead th")
             .Select(e => e.TextContent.Trim())
             .ToList();
         headers.Should().Contain("Actions",
@@ -186,7 +186,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var headers = cut.FindAll(".monitoring-table thead th")
+        var headers = cut.FindAll(".consolidation-history-table thead th")
             .Select(e => e.TextContent.Trim())
             .ToList();
         headers.Should().NotContain("Actions",
@@ -217,7 +217,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var rows = cut.FindAll(".monitoring-table tbody tr");
+        var rows = cut.FindAll(".consolidation-history-table tbody tr");
         rows.Should().ContainSingle();
         rows[0].TextContent.Should().Contain("Queued");
         rows[0].QuerySelector(".consolidation-status-queued").Should().NotBeNull();
@@ -237,7 +237,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var rows = cut.FindAll(".monitoring-table tbody tr");
+        var rows = cut.FindAll(".consolidation-history-table tbody tr");
         rows.Should().ContainSingle("a run whose WorkItemId is already shown as queued must not be rendered again");
         rows[0].TextContent.Should().Contain("Queued");
         rows[0].TextContent.Should().NotContain("Running");
@@ -275,7 +275,7 @@ public class ConsolidationActionsColumnTests : BunitContext
         var header = cut.FindAll(".cockpit-card-header h2").Single(h => h.TextContent.Contains("Run History"));
         header.TextContent.Should().Contain("(2)",
             "the count is the queued row plus the run row; the duplicate run row is hidden");
-        cut.FindAll(".monitoring-table tbody tr").Should().HaveCount(2);
+        cut.FindAll(".consolidation-history-table tbody tr").Should().HaveCount(2);
     }
 
     [Fact]
@@ -286,7 +286,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var brainButton = cut.FindAll(".consolidation-card .btn-trigger")
+        var brainButton = cut.FindAll("[data-testid='consolidation-brain-row'] .btn-trigger")
             .Single(b => b.TextContent.Contains("Brain Consolidation"));
         brainButton.HasAttribute("disabled").Should().BeTrue("a queued run of the same type and scope keeps the trigger disabled");
     }
@@ -299,8 +299,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var brainRow = cut.FindAll(".consolidation-card-row")
-            .Single(r => r.TextContent.Contains("Brain Consolidation:"));
+        var brainRow = cut.Find("[data-testid='consolidation-brain-row']");
         brainRow.TextContent.Should().Contain("Queued");
         brainRow.TextContent.Should().NotContain("Never run");
     }
@@ -314,7 +313,7 @@ public class ConsolidationActionsColumnTests : BunitContext
         var cut = Render<Consolidation>();
 
         cut.FindAll(".btn-cancel-run").Should().BeEmpty("only a global operator may cancel a queued run");
-        var headers = cut.FindAll(".monitoring-table thead th").Select(e => e.TextContent.Trim());
+        var headers = cut.FindAll(".consolidation-history-table thead th").Select(e => e.TextContent.Trim());
         headers.Should().NotContain("Actions");
     }
 }

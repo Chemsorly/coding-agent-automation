@@ -30,14 +30,6 @@ public static class EpicReviewCommentRenderer
         var outcome = result.Outcome;
         var sb = new StringBuilder();
         sb.AppendLine(CommentMarkers.EpicReview);
-        // NOTE [WARNING]: An epic with a phase 1 plan now gets a second comment with the decomposition-plan marker, and
-        // nothing tells the phase 2 agent which to use: DecompositionStep uses the newest only as an existence check and
-        // writes all comments to issue-context.md, DecompositionPromptBuilder.cs:176-177 names "the plan comment" by
-        // marker alone, and the dedup list holds only open agent:generated issues, so after approving a PartsProposed
-        // review the delivered first-round parts can be created again (recently closed issues in .agent/open-issues/
-        // only partly guard this). Not fixed here: the issue prescribes this code and forbids changing phase 2, and a
-        // sentence in the comment saying that its table replaces every earlier plan would change the expected lines of
-        // an existing renderer test. Name it in the PR description as a follow-up.
         if (outcome == EpicReviewOutcome.PartsProposed)
             sb.AppendLine(CommentMarkers.DecompositionPlan);
         sb.AppendLine();

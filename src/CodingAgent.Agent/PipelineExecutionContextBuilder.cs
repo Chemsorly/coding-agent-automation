@@ -98,6 +98,9 @@ internal sealed class PipelineExecutionContextBuilder
 
         run.IssueLabels = job.IssueDetail.Labels;
         run.IsSubjectAuthorVerified = job.IssueDetail.IsAuthorVerified;
+        run.HasOutsideInput = !job.IssueDetail.IsAuthorVerified
+            || job.IssueComments?.Any(c => c.IsVerified == false) == true
+            || job.LinkedIssueContexts?.Any(i => !i.IsAuthorVerified) == true;
         run.CommitType = ConventionalCommitTypes.Resolve(job.IssueDetail.Description, job.IssueDetail.Labels);
 
         // Orchestrators

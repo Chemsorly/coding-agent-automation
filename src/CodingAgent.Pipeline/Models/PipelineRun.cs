@@ -36,6 +36,12 @@ public sealed partial class PipelineRun
     /// </summary>
     public bool IsSubjectAuthorVerified { get; set; }
 
+    /// <summary>
+    /// Whether the run read text by somebody outside the repository: its issue, a comment on it or a linked issue. Its pull
+    /// request then stays a draft until a person marks it ready.
+    /// </summary>
+    public bool HasOutsideInput { get; set; }
+
     /// <summary>The title for prompt text. Branch names, PR titles and commit messages use <see cref="IssueTitle"/>.</summary>
     public string GetPromptIssueTitle() =>
         IsSubjectAuthorVerified ? IssueTitle : AgentTextNormalizer.NormalizeTitle(IssueTitle);

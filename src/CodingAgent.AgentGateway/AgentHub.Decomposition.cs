@@ -1,6 +1,7 @@
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using Microsoft.AspNetCore.SignalR;
 
 namespace CodingAgent.AgentGateway;
@@ -201,7 +202,8 @@ public sealed partial class AgentHub
         await using var issueProvider = _facade.CreateIssueProvider(issueConfig);
         try
         {
-            return await issueProvider.ListOpenIssuesAsync(page, pageSize, labels, CancellationToken.None);
+            return await OutsideText.FilterAsync(issueProvider,
+                await issueProvider.ListOpenIssuesAsync(page, pageSize, labels, CancellationToken.None), _logger, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -228,7 +230,9 @@ public sealed partial class AgentHub
         try
         {
             // Context only, so an unknown author reads as unverified instead of costing a request
-            return await issueProvider.ListClosedIssuesAsync(page, pageSize, labels, since, lookUpAuthors: false, CancellationToken.None);
+            return await OutsideText.FilterAsync(issueProvider,
+                await issueProvider.ListClosedIssuesAsync(page, pageSize, labels, since, lookUpAuthors: false, CancellationToken.None),
+                _logger, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -338,7 +342,8 @@ public sealed partial class AgentHub
         try
         {
             return await ExecuteWithIssueProviderAsync<PagedResult<IssueSummary>>(jobId.Value, "list open issues",
-                (provider, ct) => provider.ListOpenIssuesAsync(page, pageSize, labels, ct));
+                async (provider, ct) => await OutsideText.FilterAsync(
+                    provider, await provider.ListOpenIssuesAsync(page, pageSize, labels, ct), _logger, ct));
         }
         catch (HubException)
         {
@@ -379,7 +384,8 @@ public sealed partial class AgentHub
         try
         {
             return await ExecuteWithIssueProviderAsync<PagedResult<IssueSummary>>(jobId.Value, "list closed issues",
-                (provider, ct) => provider.ListClosedIssuesAsync(page, pageSize, labels, since, ct));
+                async (provider, ct) => await OutsideText.FilterAsync(
+                    provider, await provider.ListClosedIssuesAsync(page, pageSize, labels, since, ct), _logger, ct));
         }
         catch (HubException)
         {
@@ -424,7 +430,7 @@ public sealed partial class AgentHub
         try
         {
             return await ExecuteWithIssueProviderAsync<IssueDetail>(jobId.Value, $"get issue '{identifier}'",
-                (provider, ct) => provider.GetIssueAsync(identifier, ct));
+                async (provider, ct) => await ReadableAsync(jobId, provider, await provider.GetIssueAsync(identifier, ct), ct));
         }
         catch (HubException)
         {
@@ -456,7 +462,7 @@ public sealed partial class AgentHub
         try
         {
             return await ExecuteWithIssueProviderAsync<IReadOnlyList<IssueComment>>(jobId.Value, $"list comments for issue '{identifier}'",
-                (provider, ct) => provider.ListCommentsAsync(identifier, ct));
+                async (provider, ct) => await ReadableAsync(jobId, provider, identifier, await provider.ListCommentsAsync(identifier, ct), ct));
         }
         catch (HubException)
         {
@@ -520,5 +526,34 @@ public sealed partial class AgentHub
         var meta = await _facade.GetWorkItemIssueMetadataAsync(jobId, CancellationToken.None);
         return meta?.IssueIdentifier
             ?? throw new HubException($"No active run or work item found for job {jobId.Value}");
+    }
+
+    /// <summary>
+    /// The issue as the run may read it. Its own issue must still be as a person accepted it: the run cannot work without
+    /// the text, so a refusal fails the call. Any other issue is context and comes without a text nobody accepted.
+    /// </summary>
+    private async Task<IssueDetail> ReadableAsync(JobId jobId, IIssueProvider provider, IssueDetail issue, CancellationToken ct)
+    {
+        if (issue.IsAuthorVerified)
+            return issue;
+
+        var record = await _facade.GetWorkItemRunRecordAsync(jobId, ct);
+        if (!string.Equals(record?.IssueIdentifier, issue.Identifier, StringComparison.Ordinal))
+            return await OutsideText.FilterAsync(provider, issue, _logger, ct);
+
+        var acceptance = await provider.GetAcceptanceAsync(issue.Identifier, ct);
+        return acceptance?.Refusal(record!.AcceptedAt) is { } refusal ? throw new IssueNotAcceptedException(refusal) : issue;
+    }
+
+    /// <summary>The comments as the run may read them: without those by outside authors that no person accepted.</summary>
+    private async Task<IReadOnlyList<IssueComment>> ReadableAsync(
+        JobId jobId, IIssueProvider provider, string identifier, IReadOnlyList<IssueComment> comments, CancellationToken ct)
+    {
+        if (comments.All(c => c.IsVerified != false) || await provider.GetAcceptanceAsync(identifier, ct) is not { } acceptance)
+            return comments;
+
+        var record = await _facade.GetWorkItemRunRecordAsync(jobId, ct);
+        var acceptedAt = string.Equals(record?.IssueIdentifier, identifier, StringComparison.Ordinal) ? record!.AcceptedAt : null;
+        return comments.Where(c => c.IsVerified != false || acceptance.Covers(c, acceptedAt)).ToList();
     }
 }

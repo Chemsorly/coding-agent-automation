@@ -74,6 +74,7 @@ internal static class WorkItemEntityBuilder
             BrainProviderConfigId = request.BrainProviderConfigId,
             PipelineProviderConfigId = request.PipelineProviderConfigId,
             InitiatedBy = request.InitiatedBy,
+            AcceptedAt = request.AcceptedAt,
             TaskType = request.TaskType,
             AgentSelector = request.AgentSelector,
             TimeoutSeconds = request.TimeoutSeconds,

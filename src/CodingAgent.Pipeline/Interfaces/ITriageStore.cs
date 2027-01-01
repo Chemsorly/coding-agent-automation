@@ -10,7 +10,7 @@ public interface ITriageStore
     Task<TriageRecord?> GetAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>Finds the triage of a tracker issue.</summary>
-    Task<TriageRecord?> GetByIssueAsync(string issueProviderConfigId, string issueIdentifier, CancellationToken ct = default);
+    Task<TriageRecord?> GetByIssueAsync(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId, CancellationToken ct = default);
 
     /// <summary>The id of the triage's running WorkItem (Pending, Dispatched or Running), or null.</summary>
     Task<string?> GetActiveWorkItemIdAsync(TriageRecord record, CancellationToken ct = default);

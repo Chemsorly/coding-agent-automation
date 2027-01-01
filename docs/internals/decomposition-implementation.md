@@ -50,16 +50,16 @@ Adversarial review validates: no overlap with open issues, each sub-issue is rig
 
 1. Reads `.agent/decomposition-plan.md` from workspace
 2. Formats comment with `<!-- agent:decomposition-plan -->` marker + approval instructions
-3. Checks for existing plan comment via `ListCommentsAsync` + marker search (most recent match by a verified author)
-4. If existing: updates via `UpdateCommentAsync`; if not: posts new via `PostCommentAsync`
+3. Finds the current plan via `ListCommentsAsync` (newest plan comment by a verified author; see `EpicPlanComments`). The comment of an epic review is never updated
+4. If the current plan is not an epic review's comment: updates via `UpdateCommentAsync`; if it is a review's comment or there is none: posts new via `PostCommentAsync`
 5. Swaps label to `agent:state:review`
 
 ## Phase 2 Step Details
 
 ### DecompositionStep
 
-1. Validates plan comment exists (marker detection, verified authors only); fails the run if the epic has no such comment
-2. Writes the epic body and all comments (including plan comment) to `.agent/issue-context.md`. Text by unverified authors is marked: the body under a notice, comments under "## Unverified input"
+1. Finds the current plan: the newest plan comment by a verified author. A later epic review that proposes no sub-issues ends the plan before it, so there is none. Fails the run if there is no current plan
+2. Writes the epic body and all comments to `.agent/issue-context.md`, but of the plan comments only the current one. Text by unverified authors is marked: the body under a notice, comments under "## Unverified input"
 3. Queries existing `agent:generated` sub-issues for deduplication context; fails the run if the epic's own tracker can't be listed
 4. Builds decomposition prompt with `MaxDecompositionSubIssues` cap
 5. Executes agent — expects `.agent/sub-issues/*.json` output
@@ -167,5 +167,6 @@ All paths defined as constants in `AgentWorkspacePaths`.
 |--------|---------|
 | `<!-- agent:decomposition-plan -->` | Identifies plan comment (first line) |
 | `<!-- agent:decomposition-summary -->` | Identifies summary comment |
+| `<!-- agent:epic-review -->` | Identifies the comment of an epic review; with missing sub-issues it carries the plan marker too |
 
-A rerun of Phase 1 finds the plan comment by its marker and updates it; the marker counts only on a comment by a verified author. A rerun of Phase 2 posts a new summary comment.
+A rerun of Phase 1 finds the current plan comment by its marker and updates it, unless the current plan is an epic review's comment, in which case it posts a new one; the marker counts only on a comment by a verified author. A rerun of Phase 2 posts a new summary comment.

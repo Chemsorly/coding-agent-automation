@@ -110,8 +110,8 @@ public sealed class UiConsolidationEndpointTests(ApiWebApplicationFactory factor
         var overview = await reader.GetOverviewAsync();
         var scan = await reader.GetRefactoringScanSettingsAsync(Template);
 
-        overview.Templates.Should().ContainEquivalentOf(new UiConsolidationTemplate(Template, "delta-api", true, true, false));
-        overview.BrainProviderByTemplate.Should().Contain(Template, "brain-delta");
+        overview.Templates.Should().ContainEquivalentOf(new UiConsolidationTemplate(Template, "delta-api", Project, "Delta", true));
+        overview.Brains.Should().Contain(b => b.Id == "brain-delta" && b.TemplateIds.Contains(Template));
         scan.MaxProposals.Should().Be(9);
         scan.MaxProposalsIsProjectOverride.Should().BeTrue();
     }

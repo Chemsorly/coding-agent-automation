@@ -206,6 +206,6 @@ The review switch (`triageReviewEnabled`, on by default, per project) and the re
   details out of label triages on public trackers.
 - Moving an operator triage to a tracker, triaging a failed run from its page, and links to the app in tracker
   comments are not supported yet.
-- A report or comment by someone outside the repository goes under "Unverified input", with hidden text removed, and
-  open and closed issues of the trackers are marked the same way. The agent treats them as leads. This reduces the
-  odds that such text steers the investigation. It does not prevent it.
+- A report or comment by someone outside the repository goes under "Unverified input", with hidden text removed. Open and
+  closed issues by such authors that no person has accepted come without title and description, so the triage can miss
+  that one of them reports the same problem. To include one, set a label that starts work on it, or quote it.

@@ -338,9 +338,13 @@ public class AssignmentEnricher
             AdditionalRepoProviderIds: (projectContext?.Repositories ?? projectReviewRepositories)?
                 .Select(r => r.RepoProviderId).OfType<string>().ToList(),
             PullRequest: prebuiltSubject,
-            NewestComments: identity.TaskType == WorkItemTaskType.Triage);
+            NewestComments: identity.TaskType == WorkItemTaskType.Triage,
+            OnlyAccepted: true,
+            AcceptedAt: identity.AcceptedAt);
 
-        var core = await _infra.PrepareDispatchCoreAsync(coreRequest, ct);
+        var (core, notAccepted) = await PrepareCoreAsync(coreRequest, ct);
+        if (notAccepted is not null)
+            return Refuse(identity, claim.Template, AgentRouteRefusalReason.IssueNotAccepted, notAccepted).Refusal!;
         if (core is null)
         {
             _logger.Warning(
@@ -389,6 +393,26 @@ public class AssignmentEnricher
             PreviousFeedbackCategories = await ReadFeedbackCategoriesAsync(identity, project, ct),
             EpicScope = await ReadEpicScopeAsync(identity, issueContext.IssueDetail, ct),
         });
+    }
+
+    private async Task<((
+        IReadOnlyList<QualityGateConfiguration> QualityGates,
+        IReadOnlyList<ReviewerConfiguration> Reviewers,
+        DispatchInfrastructure.IssueContextResult IssueContext,
+        IReadOnlyList<ProviderConfig> ProviderConfigs,
+        PipelineConfiguration Config,
+        bool ForceRefresh,
+        string? StalenessSignal,
+        int RefreshCount)? Core, string? NotAccepted)> PrepareCoreAsync(DispatchCoreRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return (await _infra.PrepareDispatchCoreAsync(request, ct), null);
+        }
+        catch (IssueNotAcceptedException ex)
+        {
+            return (null, ex.Message);
+        }
     }
 
     /// <summary>The parts an epic review compares with the code, or the epic whose part an implementation run builds.</summary>
@@ -504,7 +528,10 @@ public class AssignmentEnricher
         }
         else
         {
-            triage = await _triageStore.GetByIssueAsync(identity.IssueProviderConfigId, identity.IssueIdentifier, ct);
+            // ProviderConfigId rejects an empty string; an issue of an unnamed provider has no triage
+            triage = string.IsNullOrEmpty(identity.IssueProviderConfigId)
+                ? null
+                : await _triageStore.GetByIssueAsync(identity.IssueIdentifier, new ProviderConfigId(identity.IssueProviderConfigId), ct);
             if (triage is not null && triage.ProjectId != project.Id)
             {
                 // A tracker two projects poll: the earlier attempts belong to the other project and stay out of this run

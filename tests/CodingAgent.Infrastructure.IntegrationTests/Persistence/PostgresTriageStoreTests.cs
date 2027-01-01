@@ -112,7 +112,7 @@ public sealed class PostgresTriageStoreTests : IClassFixture<TriagePostgresFixtu
         second.Id.Should().Be(first.Id);
         second.Attempts.Select(a => a.WorkItemId).Should().Equal("w1", "w2");
         second.State.Should().Be(TriageState.NeedsReview);
-        (await Store().GetByIssueAsync("tracker-1", "431"))!.Id.Should().Be(first.Id);
+        (await Store().GetByIssueAsync(new IssueIdentifier("431"), new ProviderConfigId("tracker-1")))!.Id.Should().Be(first.Id);
     }
 
     [Fact]
