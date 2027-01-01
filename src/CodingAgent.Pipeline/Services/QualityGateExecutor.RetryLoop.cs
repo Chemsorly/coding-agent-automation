@@ -494,12 +494,7 @@ public partial class QualityGateExecutor
         context.Callbacks.EmitOutputLine("♻️ CI failed — re-running it once on unchanged code before asking the agent to fix it");
         context.Callbacks.TransitionTo(PipelineStep.RunningQualityGates);
 
-        var localOnly = new QualityGateReport
-        {
-            Compilation = report.Compilation,
-            Tests = report.Tests,
-            ExternalCi = null
-        };
+        var localOnly = report with { ExternalCi = null, Timestamp = DateTime.UtcNow };
         var rerun = await AppendExternalCiIfNeededAsync(context, localOnly, allowEmptyCommit: true, ct: ct);
         if (rerun.ExternalCi is null)
             return null;
