@@ -275,7 +275,7 @@ public sealed class RunsAndConsolidationDetailTests : E2ETestBase
     {
         const string templateName = "ReadOnly-Brain-Template";
         const string expectedTitle =
-            "The brain is read-only for this template. Trigger brain consolidation from a template that writes to this brain.";
+            "This brain is read-only for every pipeline that uses it.";
 
         await Fixture.ConfigStore.SaveTemplateAsync(WellKnownIds.DefaultProjectId, new PipelineJobTemplate
         {
@@ -296,13 +296,13 @@ public sealed class RunsAndConsolidationDetailTests : E2ETestBase
 
         // Assert the button title tooltip
         var button = Page.Locator(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Brain Consolidation')");
+            $"[data-testid='consolidation-brain-row']:has-text('{templateName}') button:has-text('Brain Consolidation')");
         var title = await button.GetAttributeAsync("title");
         Assert.Equal(expectedTitle, title);
 
-        // Assert the card body contains the read-only indicator text
-        var card = Page.Locator($".consolidation-card:has(.consolidation-card-title:has-text('{templateName}'))");
-        await Assertions.Expect(card).ToContainTextAsync("read-only for this template");
+        // Assert the brain row contains the read-only indicator text
+        var brainRow = Page.Locator($"[data-testid='consolidation-brain-row']:has-text('{templateName}')");
+        await Assertions.Expect(brainRow).ToContainTextAsync("read-only");
     }
 
     // ── Consolidation: refactoring modal shows project overrides ───────────────

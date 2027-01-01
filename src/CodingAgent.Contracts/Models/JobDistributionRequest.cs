@@ -29,6 +29,12 @@ public record JobDistributionRequest
     /// <summary>User or system identity that initiated this work item.</summary>
     public required string InitiatedBy { get; init; }
 
+    /// <summary>
+    /// When a person queued the work in the app, which accepts the issue as it is then (see <see cref="IssueAcceptance"/>).
+    /// Null for every other work, whose acceptance is the label on the issue.
+    /// </summary>
+    public DateTimeOffset? AcceptedAt { get; init; }
+
     /// <summary>Type of work to perform.</summary>
     public required WorkItemTaskType TaskType { get; init; }
 

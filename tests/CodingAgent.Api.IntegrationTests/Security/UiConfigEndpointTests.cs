@@ -2,11 +2,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AwesomeAssertions;
+using CodingAgent.Api.Ui;
 using CodingAgent.Contracts.Auth;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using Xunit;
 
 namespace CodingAgent.Api.IntegrationTests.Security;
@@ -123,10 +126,75 @@ public sealed class UiConfigEndpointTests(ApiWebApplicationFactory factory)
 
     [Theory]
     [InlineData("/api/ui/projects")]
+    [InlineData("/api/ui/pipeline-names")]
     [InlineData("/api/ui/pipeline-settings")]
     [InlineData("/api/ui/projects/6f1c2a9e-0000-0000-0000-00000000000a/templates")]
     public async Task ConfigReads_RefuseATokenWithoutAnyRole(string path)
     {
         (await Client(AccessGrant.None).GetAsync(path)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task PipelineNames_AScopedUserSeesOnlyItsOwnProjects()
+    {
+        await SeedAsync();
+
+        var names = await Client(TestUserTokens.Scoped(TestUserTokens.ProjectA, AccessRole.ReadOnly))
+            .GetFromJsonAsync<List<UiPipelineName>>("/api/ui/pipeline-names", Json);
+
+        names.Should().Contain(new UiPipelineName(TemplateA, "alpha-api", true, "Alpha", "ip", "rp"));
+        names.Should().NotContain(n => n.Name == "charlie-api" || n.Id == TemplateC);
+    }
+
+    [Fact]
+    public async Task PipelineNames_AGlobalReaderSeesDisabledOnesToo()
+    {
+        await SeedAsync();
+
+        var names = await Client(TestUserTokens.Global(AccessRole.ReadOnly))
+            .GetFromJsonAsync<List<UiPipelineName>>("/api/ui/pipeline-names", Json);
+
+        names.Should().Contain(new UiPipelineName(TemplateC, "charlie-api", false, "Charlie", "ip", "rp"));
+    }
+
+    [Fact]
+    public async Task PipelineNames_Handler_OrdersIgnoreCase_KeepsProjectlessForGlobal_AndHidesUnreadableProjects()
+    {
+        var beta = new PipelineJobTemplate
+        {
+            Id = "t-beta", Name = "Beta", Enabled = true, IssueProviderId = "i-beta", RepoProviderId = "r-beta",
+        };
+        var alpha = new PipelineJobTemplate
+        {
+            Id = "t-alpha", Name = "alpha", Enabled = false, IssueProviderId = "i-alpha", RepoProviderId = "r-alpha",
+        };
+        var orphan = new PipelineJobTemplate
+        {
+            Id = "t-orphan", Name = "orphan", Enabled = false, IssueProviderId = "i-orphan", RepoProviderId = "r-orphan",
+        };
+        var projects = new[]
+        {
+            new PipelineProject { Id = "p-a", Name = "Alpha", TemplateIds = ["t-beta"] },
+            new PipelineProject { Id = "p-b", Name = "Omega", TemplateIds = ["t-alpha"] },
+        };
+        var store = new Mock<IProjectStore>();
+        store.Setup(s => s.LoadProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(projects);
+        store.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineJobTemplate[] { beta, alpha, orphan });
+
+        var global = new Mock<IUserAccess>();
+        global.Setup(a => a.CanRead(It.IsAny<string?>())).Returns(true);
+        var globalResult = await UiConfigEndpoints.GetPipelineNames(global.Object, store.Object, CancellationToken.None);
+        var globalOk = globalResult.Should().BeOfType<Ok<List<UiPipelineName>>>().Subject;
+        globalOk.Value.Should().Equal(
+            new UiPipelineName("t-alpha", "alpha", false, "Omega", "i-alpha", "r-alpha"),
+            new UiPipelineName("t-beta", "Beta", true, "Alpha", "i-beta", "r-beta"),
+            new UiPipelineName("t-orphan", "orphan", false, null, "i-orphan", "r-orphan"));
+
+        var scoped = new Mock<IUserAccess>();
+        scoped.Setup(a => a.CanRead(It.IsAny<string?>())).Returns<string?>(id => id == "p-a");
+        var scopedResult = await UiConfigEndpoints.GetPipelineNames(scoped.Object, store.Object, CancellationToken.None);
+        var scopedOk = scopedResult.Should().BeOfType<Ok<List<UiPipelineName>>>().Subject;
+        scopedOk.Value.Should().Equal(new UiPipelineName("t-beta", "Beta", true, "Alpha", "i-beta", "r-beta"));
     }
 }

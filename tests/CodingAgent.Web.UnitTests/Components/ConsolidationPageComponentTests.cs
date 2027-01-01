@@ -189,7 +189,7 @@ public class ConsolidationPageComponentTests : BunitContext
             "GetRunHistoryAsync must be called during page load");
 
         // Assert: the run history table contains the run from the pipeline-run read path
-        var rows = cut.FindAll(".monitoring-table tbody tr");
+        var rows = cut.FindAll(".consolidation-history-table tbody tr");
         Assert.Contains("test summary", rows[0].TextContent);
         Assert.Contains("Brain Consolidation", rows[0].TextContent);
         Assert.Contains("Succeeded", rows[0].TextContent);
@@ -201,7 +201,7 @@ public class ConsolidationPageComponentTests : BunitContext
     // ═══ Requirement 1.2: Per-template cards render ═══
 
     [Fact]
-    public void RendersTemplateCards_ForEnabledTemplates()
+    public void RendersAScanRow_ForEnabledTemplates()
     {
         var templates = new List<PipelineJobTemplate>
         {
@@ -212,14 +212,14 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var cards = cut.FindAll(".consolidation-card");
-        Assert.Equal(2, cards.Count);
-        Assert.Contains("DotNet Repo", cards[0].TextContent);
-        Assert.Contains("Python Repo", cards[1].TextContent);
+        var rows = cut.FindAll("[data-testid='consolidation-scan-row']");
+        Assert.Equal(2, rows.Count);
+        Assert.Contains("DotNet Repo", rows[0].TextContent);
+        Assert.Contains("Python Repo", rows[1].TextContent);
     }
 
     [Fact]
-    public void DoesNotRenderCards_ForDisabledTemplates()
+    public void DoesNotRenderAScanRow_ForDisabledTemplates()
     {
         var templates = new List<PipelineJobTemplate>
         {
@@ -230,9 +230,75 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var cards = cut.FindAll(".consolidation-card");
-        Assert.Single(cards);
-        Assert.Contains("Active", cards[0].TextContent);
+        var rows = cut.FindAll("[data-testid='consolidation-scan-row']");
+        Assert.Single(rows);
+        Assert.Contains("Active", rows[0].TextContent);
+    }
+
+    [Fact]
+    public void BrainsTable_TwoTemplatesShareABrain_ShowsOneRowThatNamesBoth()
+    {
+        var templates = new List<PipelineJobTemplate>
+        {
+            CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-shared"),
+            CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-shared", repoProviderId: "repo-2", issueProviderId: "issue-2")
+        };
+        RegisterServices(templates: templates);
+        _mockConsolidationClient
+            .Setup(s => s.GetAutoCountersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiConsolidationAutoCounters(
+                new Dictionary<string, UiAutoCounter> { ["brain-shared"] = new UiAutoCounter(7, 20, null) },
+                new Dictionary<string, UiAutoCounter>()));
+
+        var cut = Render<Consolidation>();
+
+        var row = Assert.Single(cut.FindAll("[data-testid='consolidation-brain-row']"));
+        Assert.Equal("Repo A, Repo B", row.Children[1].TextContent);
+        var button = Assert.Single(row.QuerySelectorAll(".btn-trigger"));
+        Assert.Contains("Brain Consolidation", button.TextContent);
+        cut.WaitForAssertion(() =>
+        {
+            var counter = Assert.Single(cut.FindAll("[data-testid='auto-counter-brain']"));
+            Assert.Contains("7 / 20 runs with inbox since last review", counter.TextContent);
+        });
+    }
+
+    [Fact]
+    public void ScansTable_NamesTheProjectOfEachPipeline()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(id: "t1", name: "First Repo"), CreateTemplate(id: "t2", name: "Second Repo")],
+            projects:
+            [
+                new PipelineProject { Id = "a", Name = "Alpha", TemplateIds = ["t1"], Enabled = true },
+                new PipelineProject { Id = "b", Name = "Beta", TemplateIds = ["t2"], Enabled = true },
+            ]);
+
+        var cut = Render<Consolidation>();
+
+        var rows = cut.FindAll("[data-testid='consolidation-scan-row']");
+        rows.Should().HaveCount(2);
+        rows[0].Children[0].TextContent.Should().Be("First Repo");
+        rows[0].Children[1].TextContent.Should().Be("Alpha");
+        rows[1].Children[0].TextContent.Should().Be("Second Repo");
+        rows[1].Children[1].TextContent.Should().Be("Beta");
+    }
+
+    [Fact]
+    public void OverviewWithoutBrains_StillShowsTheScans()
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+        _mockConsolidationClient
+            .Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiConsolidationOverview(
+                [new UiConsolidationTemplate("t1", "Test Template", "p1", "Default", true)],
+                null!));
+
+        var cut = Render<Consolidation>();
+
+        ScanRow(cut, "Test Template").Children[1].TextContent.Should().Be("Default");
+        cut.FindAll("[data-testid='consolidation-brain-row']").Should().BeEmpty();
+        cut.Markup.Should().Contain("No pipeline uses a brain.");
     }
 
     [Fact]
@@ -266,7 +332,7 @@ public class ConsolidationPageComponentTests : BunitContext
     // ═══ Brain consolidation works on the brain, which templates can share ═══
 
     [Fact]
-    public void BrainButton_DisabledWithTheReason_WhenTheTemplatesBrainIsReadOnly()
+    public void BrainButton_StartsFromTheTemplateThatMayWrite()
     {
         var templates = new List<PipelineJobTemplate>
         {
@@ -274,13 +340,22 @@ public class ConsolidationPageComponentTests : BunitContext
             CreateTemplate(id: "t2", name: "Writer", repoProviderId: "repo-2", issueProviderId: "issue-2")
         };
         RegisterServices(templates: templates);
+        _mockConsolidationClient.Setup(s => s.TriggerAsync(
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
 
-        Assert.True(BrainButton(cut, "Reader").HasAttribute("disabled"));
-        Assert.Contains("read-only for this template", Card(cut, "Reader").TextContent);
-        Assert.False(BrainButton(cut, "Writer").HasAttribute("disabled"),
+        cut.FindAll("[data-testid='consolidation-brain-row']").Should().ContainSingle();
+        var row = BrainRow(cut, "Reader");
+        Assert.Equal("Reader, Writer", row.Children[1].TextContent);
+        Assert.False(BrainButton(cut, "Reader").HasAttribute("disabled"),
             "another template that writes to the same brain can still consolidate it");
+        Assert.Equal("Reviews the inbox and updates the skills", BrainButton(cut, "Reader").GetAttribute("title"));
+        BrainButton(cut, "Reader").Click();
+
+        _mockConsolidationClient.Verify(s => s.TriggerAsync(
+            ConsolidationRunType.BrainConsolidation, "t2", false, It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -293,6 +368,169 @@ public class ConsolidationPageComponentTests : BunitContext
         var cut = Render<Consolidation>();
 
         Assert.True(BrainButton(cut, "Repo").HasAttribute("disabled"));
+        Assert.Contains("read-only", BrainRow(cut, "Repo").TextContent);
+        Assert.Equal("This brain is read-only for every pipeline that uses it.", BrainButton(cut, "Repo").GetAttribute("title"));
+    }
+
+    [Fact]
+    public void ReadOnlyBrain_ShowsReadOnlyInsteadOfCounter()
+    {
+        RegisterServices(
+            templates: [CreateTemplate(name: "Repo")],
+            pipelineConfig: new PipelineConfiguration { BrainReadOnly = true });
+        _mockConsolidationClient
+            .Setup(s => s.GetAutoCountersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiConsolidationAutoCounters(
+                new Dictionary<string, UiAutoCounter> { ["brain-1"] = new UiAutoCounter(4, 20, null) },
+                new Dictionary<string, UiAutoCounter>()));
+
+        var cut = Render<Consolidation>();
+
+        cut.WaitForAssertion(() =>
+        {
+            _mockConsolidationClient.Verify(s => s.GetAutoCountersAsync(It.IsAny<CancellationToken>()), Times.Once);
+            Assert.Contains("read-only", BrainRow(cut, "Repo").TextContent);
+            cut.FindAll("[data-testid='auto-counter-brain']").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public void BrainRow_ShowsPausedCounterAndDashForMissingCounter()
+    {
+        RegisterServices(templates:
+        [
+            CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-paused"),
+            CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-missing", repoProviderId: "repo-2", issueProviderId: "issue-2"),
+        ]);
+        _mockConsolidationClient
+            .Setup(s => s.GetAutoCountersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiConsolidationAutoCounters(
+                new Dictionary<string, UiAutoCounter> { ["brain-paused"] = new UiAutoCounter(3, 10, "auto paused: the last run failed") },
+                new Dictionary<string, UiAutoCounter>()));
+
+        var cut = Render<Consolidation>();
+
+        cut.WaitForAssertion(() =>
+        {
+            var blocked = cut.Find("[data-testid='auto-blocked-brain']");
+            blocked.TextContent.Should().Be("auto paused: the last run failed");
+            var counter = cut.Find("[data-testid='auto-counter-brain']");
+            counter.TextContent.Should().Contain("3 / 10 runs with inbox since last review");
+            counter.TextContent.Should().NotContain("· auto");
+        });
+        BrainRow(cut, "Repo B").Children[3].TextContent.Trim().Should().Be("—");
+    }
+
+    [Fact]
+    public void BrainsAndScansTables_HaveTheirColumnHeadersAndClasses()
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+
+        var cut = Render<Consolidation>();
+
+        var tables = cut.FindAll(".monitoring-table.consolidation-scope-table");
+        tables.Should().HaveCount(2);
+        tables[0].QuerySelectorAll("thead th").Select(th => th.TextContent.Trim())
+            .Should().Equal("Brain", "Used by", "Last review", "Automatic start", "");
+        tables[1].QuerySelectorAll("thead th").Select(th => th.TextContent.Trim())
+            .Should().Equal("Pipeline", "Project", "Last scan", "Automatic start", "");
+        cut.Find("[data-testid='consolidation-brains'] h2").TextContent.Trim().Should().Be("Brains");
+        cut.Find("[data-testid='consolidation-scans'] h2").TextContent.Trim().Should().Be("Refactoring scans");
+    }
+
+    [Fact]
+    public void ScansSection_IsNotRenderedWhileLoading()
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+        var history = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        _mockRunHistoryClient
+            .Setup(s => s.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(history.Task);
+
+        var cut = Render<Consolidation>();
+
+        cut.FindAll("[data-testid='consolidation-scans']").Should().BeEmpty();
+        history.SetResult(HistoryPage());
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='consolidation-scans']").Should().ContainSingle());
+    }
+
+    [Fact]
+    public void BrainRow_UsesTheBrainsName()
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+        _mockConsolidationClient
+            .Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiConsolidationOverview(
+                [new UiConsolidationTemplate("t1", "Test Template", "p1", "Default", true)],
+                [new UiConsolidationBrain("brain-1", "Team brain", ["t1"], "t1")]));
+
+        var cut = Render<Consolidation>();
+
+        BrainRow(cut, "Test Template").Children[0].TextContent.Should().Be("Team brain");
+    }
+
+    [Fact]
+    public void RunningScan_DisablesOnlyThatPipelinesScanButton()
+    {
+        var templates = new List<PipelineJobTemplate>
+        {
+            CreateTemplate(id: "t1", name: "Repo A"),
+            CreateTemplate(id: "t2", name: "Repo B", repoProviderId: "repo-2", issueProviderId: "issue-2")
+        };
+        RegisterServices(templates: templates, runHistory:
+            [CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t1", "Repo A", running: true)]);
+
+        var cut = Render<Consolidation>();
+
+        Assert.True(ScanRow(cut, "Repo A").QuerySelector(".btn-trigger")!.HasAttribute("disabled"));
+        Assert.False(ScanRow(cut, "Repo B").QuerySelector(".btn-trigger")!.HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void ScanRun_IsShownOnItsScanRowButNotAsTheBrainsLastReview()
+    {
+        RegisterServices(
+            templates: [CreateTemplate()],
+            runHistory: [CreateConsolidationRun(ConsolidationRunType.RefactoringDetection, "t1", "Test Template", PipelineStep.Completed)]);
+
+        var cut = Render<Consolidation>();
+
+        BrainRow(cut, "Test Template").Children[2].TextContent.Should().Contain("Never run");
+        ScanRow(cut, "Test Template").Children[2].TextContent.Should().Contain("Succeeded");
+    }
+
+    [Fact]
+    public void QueuedReview_BeatsANewerFinishedRun()
+    {
+        RegisterServices(
+            templates: [CreateTemplate()],
+            runHistory: [CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t1", "Test Template", PipelineStep.Completed, startedAt: DateTimeOffset.UtcNow)]);
+        var workItems = new Mock<IUiWorkItemClient>();
+        workItems.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PendingWorkItemDto>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    IssueIdentifier = "BrainConsolidation:brain-1",
+                    IssueProviderConfigId = "consolidation",
+                    TaskType = WorkItemTaskType.Consolidation,
+                    CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+                    AgentSelector = "",
+                    RetryCount = 0,
+                    TimeoutSeconds = 3600,
+                    ConsolidationType = ConsolidationRunType.BrainConsolidation,
+                    ConsolidationTemplateId = "t1",
+                    ConsolidationTemplateName = "Test Template",
+                }
+            });
+        Services.AddSingleton(workItems.Object);
+
+        var cut = Render<Consolidation>();
+
+        var lastRun = BrainRow(cut, "Test Template").Children[2].TextContent;
+        lastRun.Should().Contain("Queued");
+        lastRun.Should().NotContain("Succeeded");
     }
 
     [Fact]
@@ -312,9 +550,11 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
+        Assert.Equal("Repo A, Repo B", BrainRow(cut, "Repo B").Children[1].TextContent);
         Assert.True(BrainButton(cut, "Repo B").HasAttribute("disabled"), "Repo B shares the brain that Repo A is consolidating");
         Assert.False(BrainButton(cut, "Repo C").HasAttribute("disabled"), "Repo C has its own brain");
-        var refactoringB = Card(cut, "Repo B").QuerySelectorAll(".btn-trigger").Single(b => b.TextContent.Contains("Refactoring Scan"));
+        var refactoringB = ScanRow(cut, "Repo B").QuerySelector(".btn-trigger")!;
+        Assert.Contains("Refactoring Scan", refactoringB.TextContent);
         Assert.False(refactoringB.HasAttribute("disabled"), "a refactoring scan works on the repository, not the brain");
     }
 
@@ -334,15 +574,14 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var brainRowB = Card(cut, "Repo B").QuerySelectorAll(".consolidation-card-row")
-            .Single(r => r.TextContent.Contains("Brain Consolidation:"));
+        var brainRowB = BrainRow(cut, "Repo B");
         Assert.Contains("Succeeded", brainRowB.TextContent);
         Assert.DoesNotContain("Never run", brainRowB.TextContent);
     }
 
-    /// <summary>Spec 062: the review of a global brain has no template; it is still every card's that shares the brain.</summary>
+    /// <summary>Spec 062: the review of a global brain has no template; it still shows in the row of the brain it works on.</summary>
     [Fact]
-    public void TheReviewOfAGlobalBrain_IsShownOnEveryCardOfThatBrain_AndByTheBrainsName()
+    public void TheReviewOfAGlobalBrain_IsShownInTheRowOfThatBrain()
     {
         var templates = new List<PipelineJobTemplate>
         {
@@ -358,7 +597,10 @@ public class ConsolidationPageComponentTests : BunitContext
         Assert.True(BrainButton(cut, "Repo A").HasAttribute("disabled"));
         Assert.True(BrainButton(cut, "Repo B").HasAttribute("disabled"));
         Assert.False(BrainButton(cut, "Repo C").HasAttribute("disabled"));
-        Assert.Contains("Team brain", cut.Find(".monitoring-table tbody tr").TextContent);
+        var sharedRow = BrainRow(cut, "Repo A");
+        Assert.Contains("Running", sharedRow.TextContent);
+        Assert.DoesNotContain("Never run", sharedRow.TextContent);
+        Assert.Contains("Team brain", cut.Find(".consolidation-history-table tbody tr").TextContent);
     }
 
     [Fact]
@@ -382,21 +624,21 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var refactoringRowA = Card(cut, "Repo A").QuerySelectorAll(".consolidation-card-row")
-            .Single(r => r.TextContent.Contains("Refactoring Scan:"));
+        var refactoringRowA = ScanRow(cut, "Repo A");
         Assert.Contains("Succeeded", refactoringRowA.TextContent);
         Assert.DoesNotContain("Failed", refactoringRowA.TextContent);
         // A refactoring scan works on its template's repository, so another template's scan does not count.
         Assert.DoesNotContain("Cancelled", refactoringRowA.TextContent);
     }
 
-    private static AngleSharp.Dom.IElement Card(IRenderedComponent<Consolidation> cut, string templateName) =>
-        cut.FindAll(".consolidation-card")
-            .Single(c => c.QuerySelector(".consolidation-card-title")!.TextContent == templateName);
+    private static AngleSharp.Dom.IElement BrainRow(IRenderedComponent<Consolidation> cut, string pipelineName) =>
+        cut.FindAll("[data-testid='consolidation-brain-row']").Single(r => r.Children[1].TextContent.Split(", ").Contains(pipelineName));
 
-    private static AngleSharp.Dom.IElement BrainButton(IRenderedComponent<Consolidation> cut, string templateName) =>
-        Card(cut, templateName).QuerySelectorAll(".btn-trigger")
-            .Single(b => b.TextContent.Contains("Brain Consolidation"));
+    private static AngleSharp.Dom.IElement ScanRow(IRenderedComponent<Consolidation> cut, string pipelineName) =>
+        cut.FindAll("[data-testid='consolidation-scan-row']").Single(r => r.Children[0].TextContent == pipelineName);
+
+    private static AngleSharp.Dom.IElement BrainButton(IRenderedComponent<Consolidation> cut, string pipelineName) =>
+        BrainRow(cut, pipelineName).QuerySelector(".btn-trigger")!;
 
     [Fact]
     public void HidesBrainButton_WhenNoBrainProvider()
@@ -409,8 +651,8 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var cardButtons = cut.FindAll(".consolidation-card .btn-trigger");
-        Assert.DoesNotContain(cardButtons, b => b.TextContent.Contains("Brain Consolidation"));
+        cut.FindAll("[data-testid='consolidation-brain-row']").Should().BeEmpty();
+        cut.Markup.Should().Contain("No pipeline uses a brain.");
     }
 
     [Fact]
@@ -439,8 +681,9 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var cardButtons = cut.FindAll(".consolidation-card .btn-trigger");
-        Assert.DoesNotContain(cardButtons, b => b.TextContent.Contains("Refactoring Scan"));
+        var scanRow = ScanRow(cut, "Test Template");
+        Assert.Contains("No repo/issue provider configured", scanRow.TextContent);
+        Assert.DoesNotContain(scanRow.QuerySelectorAll(".btn-trigger"), b => b.TextContent.Contains("Refactoring Scan"));
     }
 
     // ═══ Harness suggestions removed: the page must not render the section ═══
@@ -483,7 +726,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var rows = cut.FindAll(".monitoring-table tbody tr");
+        var rows = cut.FindAll(".consolidation-history-table tbody tr");
         Assert.Equal(2, rows.Count);
         Assert.Contains("Brain Consolidation", rows[0].TextContent);
         Assert.Contains("DotNet Repo", rows[0].TextContent);
@@ -532,7 +775,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        var rows = cut.FindAll(".monitoring-table tbody tr");
+        var rows = cut.FindAll(".consolidation-history-table tbody tr");
         Assert.Single(rows);
         Assert.Contains("Brain Consolidation", rows[0].TextContent);
         Assert.Contains("Repo A", rows[0].TextContent);
@@ -1187,8 +1430,7 @@ public class ConsolidationPageComponentTests : BunitContext
         ]);
 
     private static void OpenRefactoringScan(IRenderedComponent<Consolidation> cut, string templateName) =>
-        cut.FindAll(".consolidation-card")
-            .Single(card => card.QuerySelector(".consolidation-card-title")!.TextContent == templateName)
+        ScanRow(cut, templateName)
             .QuerySelectorAll("button.btn-trigger").Single(button => button.TextContent.Contains("Refactoring Scan"))
             .Click();
 
@@ -1278,8 +1520,9 @@ public class ConsolidationPageComponentTests : BunitContext
 
         var cut = Render<Consolidation>();
 
-        // The per-card trigger buttons render only for global operators (spec 049).
+        // The trigger buttons render only for global operators (spec 049).
         cut.FindAll(".btn-trigger").Any(b => b.TextContent.Contains("Brain Consolidation")).Should().Be(visible);
+        cut.FindAll(".btn-trigger").Any(b => b.TextContent.Contains("Refactoring Scan")).Should().Be(visible);
     }
 
     // ── Issue #3592: Automatic-start counters ─────────────────────────────────
@@ -1293,7 +1536,7 @@ public class ConsolidationPageComponentTests : BunitContext
         _mockConsolidationClient
             .Setup(s => s.GetAutoCountersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UiConsolidationAutoCounters(
-                new Dictionary<string, UiAutoCounter> { ["t1"] = new UiAutoCounter(14, 20, null) },
+                new Dictionary<string, UiAutoCounter> { ["brain-1"] = new UiAutoCounter(14, 20, null) },
                 new Dictionary<string, UiAutoCounter>()));
 
         var cut = Render<Consolidation>();
@@ -1308,7 +1551,7 @@ public class ConsolidationPageComponentTests : BunitContext
     }
 
     [Fact]
-    public void AutoCounters_TwoTemplatesShareABrain_BothCardsShowSameCounter()
+    public void AutoCounters_TwoTemplatesShareABrain_TheCounterIsShownOnce()
     {
         // Two templates that share the same brain provider.
         var templates = new List<PipelineJobTemplate>
@@ -1319,28 +1562,26 @@ public class ConsolidationPageComponentTests : BunitContext
         };
         RegisterServices(templates: templates);
 
-        // Both templates receive the same count (brain is deduplicated server-side).
+        // The brain counter is keyed by brain ID (brain is deduplicated server-side).
         // The acceptance-criterion test AutoCounters_TwoTemplatesShareABrain_CountsOncePerBrain (below)
         // verifies that CountBrainRunsSinceLastConsolidationAsync is called exactly once for the shared brain.
-        // This page-level test verifies that both Blazor cards correctly render the deduplicated count.
+        // This page-level test verifies that the single brain row renders the deduplicated count once.
         _mockConsolidationClient
             .Setup(s => s.GetAutoCountersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UiConsolidationAutoCounters(
                 new Dictionary<string, UiAutoCounter>
                 {
-                    ["t1"] = new UiAutoCounter(7, 20, null),
-                    ["t2"] = new UiAutoCounter(7, 20, null)
+                    ["brain-shared"] = new UiAutoCounter(7, 20, null)
                 },
                 new Dictionary<string, UiAutoCounter>()));
 
         var cut = Render<Consolidation>();
 
-        // Both cards show the brain counter with the same value.
         cut.WaitForAssertion(() =>
         {
             var counters = cut.FindAll("[data-testid='auto-counter-brain']");
-            counters.Should().HaveCount(2, "both templates sharing a brain should show a counter");
-            counters.Should().AllSatisfy(c => c.TextContent.Should().Contain("7 / 20 runs with inbox since last review"));
+            counters.Should().ContainSingle("two templates sharing a brain share one counter");
+            counters[0].TextContent.Should().Contain("7 / 20 runs with inbox since last review");
         });
     }
 
@@ -1424,13 +1665,13 @@ public class ConsolidationPageComponentTests : BunitContext
         _mockConsolidationClient
             .Setup(s => s.GetAutoCountersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UiConsolidationAutoCounters(
-                new Dictionary<string, UiAutoCounter> { ["t1"] = new UiAutoCounter(5, 20, null) },
+                new Dictionary<string, UiAutoCounter> { ["brain-1"] = new UiAutoCounter(5, 20, null) },
                 new Dictionary<string, UiAutoCounter>()));  // refactoring counter absent (failed)
 
         var cut = Render<Consolidation>();
 
         // Page still renders without crashing.
-        Assert.NotEmpty(cut.FindAll(".consolidation-card"));
+        Assert.NotEmpty(cut.FindAll("[data-testid='consolidation-scan-row']"));
 
         // The brain counter is shown.
         cut.WaitForAssertion(() =>
@@ -1447,10 +1688,10 @@ public class ConsolidationPageComponentTests : BunitContext
     /// Verifies the acceptance criterion "(the staleness mock is called once for that brain)":
     /// <c>ConsolidationPageService.GetAutoCountersAsync</c> must call
     /// <c>CountBrainRunsSinceLastConsolidationAsync</c> exactly once per unique brain id,
-    /// even when multiple templates share that brain, via the <c>seenBrainCounts</c> deduplication guard.
+    /// even when multiple templates share that brain.
     /// This is a plain xUnit test (not bUnit) because it exercises the API service layer directly,
     /// where <c>ConsolidationStalenessService</c> lives. The page-side rendering of the deduplicated
-    /// value is covered by <see cref="AutoCounters_TwoTemplatesShareABrain_BothCardsShowSameCounter"/>.
+    /// value is covered by <see cref="AutoCounters_TwoTemplatesShareABrain_TheCounterIsShownOnce"/>.
     /// </summary>
     [Fact]
     public async Task AutoCounters_TwoTemplatesShareABrain_CountsOncePerBrain()
@@ -1538,9 +1779,9 @@ public class ConsolidationPageComponentTests : BunitContext
             Times.Once,
             "Templates sharing a brain must not cause duplicate CountBrainRunsSinceLastConsolidationAsync calls");
 
-        // Both templates receive a counter with the deduplicated count.
-        result.BrainCounters.Should().ContainKey("t1").WhoseValue.Count.Should().Be(14);
-        result.BrainCounters.Should().ContainKey("t2").WhoseValue.Count.Should().Be(14);
+        // The shared brain receives one counter with the deduplicated count.
+        result.BrainCounters.Should().ContainSingle().Which.Key.Should().Be(BrainId);
+        result.BrainCounters[BrainId].Count.Should().Be(14);
     }
 
     // ═══ Issue #4986: type names come from UiFormatters.FormatConsolidationType ═══
@@ -1628,8 +1869,8 @@ public class ConsolidationPageComponentTests : BunitContext
         .ThrowsAsync(new HttpRequestException("unreachable"));
 
     private static UiConsolidationOverview OneTemplateOverview() => new(
-        [new UiConsolidationTemplate("t1", "Test Template", SupportsBrainConsolidation: true, SupportsRefactoringDetection: false, BrainReadOnly: false)],
-        new Dictionary<string, string> { ["t1"] = "brain-1" });
+        [new UiConsolidationTemplate("t1", "Test Template", "p1", "Default", false)],
+        [new UiConsolidationBrain("brain-1", "Team brain", ["t1"], "t1")]);
 
     private static PagedResult<PipelineRunSummary> HistoryPage(params PipelineRunSummary[] runs) =>
         new() { Items = runs.ToList(), Page = 1, PageSize = 200, HasMore = false };
@@ -1656,8 +1897,8 @@ public class ConsolidationPageComponentTests : BunitContext
         await TickAsync(cut);
 
         AssertErrorLine(cut, TemplatesErrorSelector, TemplatesError);
-        cut.Find(TemplatesErrorSelector).NextElementSibling!.ClassName.Should().Be("consolidation-cards");
-        Card(cut, "Test Template").QuerySelector(".consolidation-status-running").Should().NotBeNull();
+        cut.Find(TemplatesErrorSelector).NextElementSibling!.ClassName.Should().Be("monitoring-table-wrap");
+        BrainRow(cut, "Test Template").QuerySelector(".consolidation-status-running").Should().NotBeNull();
         BrainButton(cut, "Test Template").HasAttribute("disabled").Should().BeTrue();
         cut.FindAll(".monitoring-empty").Should().BeEmpty();
         cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
@@ -1672,7 +1913,8 @@ public class ConsolidationPageComponentTests : BunitContext
         var cut = Render<Consolidation>();
 
         AssertErrorLine(cut, TemplatesErrorSelector, TemplatesError);
-        cut.FindAll(".consolidation-cards").Should().BeEmpty();
+        cut.FindAll("[data-testid='consolidation-brain-row']").Should().BeEmpty();
+        cut.FindAll("[data-testid='consolidation-scan-row']").Should().BeEmpty();
         // The run history loaded: that part is empty, not failed.
         cut.FindAll(".monitoring-empty").Select(e => e.TextContent).Should().Equal("No consolidation runs yet.");
         cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
@@ -1698,8 +1940,8 @@ public class ConsolidationPageComponentTests : BunitContext
 
         cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
         cut.FindAll(HistoryErrorSelector).Should().BeEmpty();
-        cut.FindAll(".consolidation-card").Should().ContainSingle();
-        cut.FindAll(".monitoring-table tbody tr").Should().ContainSingle();
+        cut.FindAll("[data-testid='consolidation-brain-row']").Should().ContainSingle();
+        cut.FindAll(".consolidation-history-table tbody tr").Should().ContainSingle();
     }
 
     [Fact]
@@ -1748,7 +1990,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         // The run history request succeeded both times; it must not hide the failed queue request.
         AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
-        cut.FindAll(".monitoring-table tbody .consolidation-status-queued").Should().ContainSingle();
+        cut.FindAll(".consolidation-history-table tbody .consolidation-status-queued").Should().ContainSingle();
         BrainButton(cut, "Test Template").HasAttribute("disabled").Should().BeTrue();
         cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
     }
@@ -1762,7 +2004,7 @@ public class ConsolidationPageComponentTests : BunitContext
         var cut = Render<Consolidation>();
 
         AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
-        cut.FindAll(".monitoring-table").Should().BeEmpty();
+        cut.FindAll(".consolidation-history-table").Should().BeEmpty();
         // The overview loaded: that part is empty, not failed.
         cut.FindAll(".monitoring-empty").Select(e => e.TextContent).Should().Equal("No enabled templates configured.");
         cut.FindAll(TemplatesErrorSelector).Should().BeEmpty();
@@ -1841,7 +2083,7 @@ public class ConsolidationPageComponentTests : BunitContext
             .ThrowsAsync(new HttpRequestException("unreachable"));
         Services.AddSingleton(workItems.Object);
         var cut = Render<Consolidation>();
-        cut.FindAll(".monitoring-table tbody .consolidation-status-queued").Should().HaveCount(2);
+        cut.FindAll(".consolidation-history-table tbody .consolidation-status-queued").Should().HaveCount(2);
         var run = CreateConsolidationRun(summary: "dispatched run", workItemId: dispatched);
         _mockRunHistoryClient
             .SetupSequence(s => s.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
@@ -1860,8 +2102,8 @@ public class ConsolidationPageComponentTests : BunitContext
 
         void AssertOneQueuedRowAndTheDispatchedRun()
         {
-            cut.FindAll(".monitoring-table tbody tr").Should().HaveCount(2);
-            cut.FindAll(".monitoring-table tbody .consolidation-status-queued").Should().ContainSingle();
+            cut.FindAll(".consolidation-history-table tbody tr").Should().HaveCount(2);
+            cut.FindAll(".consolidation-history-table tbody .consolidation-status-queued").Should().ContainSingle();
             cut.FindAll(".consolidation-summary-cell").Select(c => c.TextContent).Should().Contain("dispatched run");
             AssertErrorLine(cut, HistoryErrorSelector, HistoryError);
         }

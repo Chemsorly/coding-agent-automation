@@ -12,6 +12,12 @@ public sealed record UiProject(string Id, string Name, bool Enabled);
 public sealed record UiTemplate(string Id, string Name, bool Enabled);
 
 /// <summary>
+/// A pipeline's name and the connections that only it uses, so that a page can name the pipeline of a run
+/// (<c>GET /api/ui/pipeline-names</c>). <paramref name="ProjectName"/> is null for a pipeline without a project.
+/// </summary>
+public sealed record UiPipelineName(string Id, string Name, bool Enabled, string? ProjectName, string IssueProviderId, string RepoProviderId);
+
+/// <summary>
 /// The pipeline settings that pages outside Settings read (<c>GET /api/ui/pipeline-settings</c>).
 /// Global values; project overrides are not applied.
 /// </summary>

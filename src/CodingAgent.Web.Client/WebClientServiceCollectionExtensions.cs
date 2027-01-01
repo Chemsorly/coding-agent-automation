@@ -31,6 +31,7 @@ public static class WebClientServiceCollectionExtensions
         services.AddScoped<RepositoryPageService>();
         services.AddScoped<NotificationService>();
         services.AddScoped<CockpitState>();
+        services.AddScoped<PipelineNames>();
         services.AddScoped<BlockedIssuesService>();
 
         // One UI hub connection per browser tab (spec 051 D7), with the user's session-long hub token.
