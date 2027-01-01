@@ -42,7 +42,7 @@ public class PostgresConfigurationStorePropertyTests : IDisposable
     private PostgresConfigurationStore CreateStore()
     {
         var factory = new InMemoryDbContextFactory(_dbOptions);
-        return new PostgresConfigurationStore(factory, cacheTtl: TimeSpan.FromMilliseconds(1));
+        return new PostgresConfigurationStore(factory);
     }
 
     // ── Property P1: PipelineConfiguration round-trip ────────────────────
