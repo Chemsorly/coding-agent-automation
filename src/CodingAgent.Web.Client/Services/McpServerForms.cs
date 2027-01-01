@@ -22,6 +22,20 @@ public sealed class McpServerFormModel
 }
 
 /// <summary>
+/// The server form of a McpServerEditor. The page holds it, so a half-typed server outlives the component, which the
+/// project page disposes on a tab switch.
+/// </summary>
+public sealed class McpServerEditorState
+{
+    public bool IsOpen { get; set; }
+
+    /// <summary>The position of the edited server, -1 for a new one.</summary>
+    public int EditingIndex { get; set; } = -1;
+
+    public McpServerFormModel Form { get; set; } = new();
+}
+
+/// <summary>
 /// The mapping between an MCP server and its form, for the agent profile and the project page. Only the server whose
 /// form was open is mapped; the pages save every other server as it was loaded.
 /// </summary>

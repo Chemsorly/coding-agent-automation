@@ -1535,6 +1535,230 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         }
     }
 
+    // ── Gate re-check, draft PR, label removal and brain sync callbacks ───
+
+    /// <summary>The callbacks of a built step context and the run they act on.</summary>
+    private sealed record CallbacksUnderTest(PipelineExecutionBuildResult Build, IPipelineCallbacks Callbacks) : IAsyncDisposable
+    {
+        public PipelineRun Run => Build.Run;
+        public ValueTask DisposeAsync() => Build.DisposeAsync();
+    }
+
+    private async Task<CallbacksUnderTest> BuildCallbacksAsync(
+        IRepositoryProvider repoProvider,
+        PipelineRunType runType = PipelineRunType.Implementation,
+        HubConnection? connection = null,
+        CancellationToken stepContextToken = default)
+    {
+        SetupReporterFactory();
+        var builder = CreateBuilder();
+        var hub = connection ?? _connection;
+
+        var build = await builder.Build(
+            CreateTestJob(runType), new PipelineConfiguration(), repoProvider, Mock.Of<IAgentProvider>(), null, null,
+            new OrchestratorProxy(() => hub, "job-123"), () => hub, _batcher, null, CancellationToken.None);
+        var stepCtx = builder.CreateStepContext(build.ExecutionContext, build.Reporter, stepContextToken);
+
+        return new CallbacksUnderTest(build, stepCtx.Callbacks);
+    }
+
+    private static Mock<IRepositoryProvider> CreateRepositoryMock()
+    {
+        var repo = new Mock<IRepositoryProvider>();
+        repo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        return repo;
+    }
+
+    /// <summary>PR #42 changes <paramref name="files"/>. The read honours its token, as a real provider does.</summary>
+    private static Mock<IRepositoryProvider> CreateRepositoryWithChangedFiles(params string[] files)
+    {
+        var repo = CreateRepositoryMock();
+        repo.Setup(r => r.GetPullRequestChangedFilesAsync(42, It.IsAny<CancellationToken>()))
+            .Returns((int _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult<PullRequestChangedFiles?>(new PullRequestChangedFiles(files, true, ""));
+            });
+        return repo;
+    }
+
+    private static void GivePullRequest(PipelineRun run)
+    {
+        run.WorkspacePath = "/tmp/workspace";
+        run.PullRequestNumber = "42";
+        run.PullRequestBody = "Body";
+    }
+
+    [Fact]
+    public async Task RecheckGateConfig_GateFileChanged_ConvertsThePrToADraftAndWarns()
+    {
+        var repo = CreateRepositoryWithChangedFiles("SonarQube.Analysis.xml");
+        repo.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PullRequestSummary
+            {
+                Number = 42,
+                Identifier = "42",
+                Title = "test PR",
+                Description = "",
+                Labels = [],
+                BranchName = "agent/test-1",
+                TargetBranch = "main",
+                Url = "https://github.com/org/repo/pull/42",
+                IsDraft = true
+            });
+        await using var sut = await BuildCallbacksAsync(repo.Object);
+        GivePullRequest(sut.Run);
+        using var cts = new CancellationTokenSource();
+
+        await sut.Callbacks.RecheckGateConfig(sut.Run, cts.Token);
+
+        sut.Run.PullRequestBody.Should().Contain(GateConfigGuard.WarningHeading).And.Contain("SonarQube.Analysis.xml");
+        repo.Verify(r => r.UpdatePullRequestAsync(42, null, false, cts.Token), Times.Once);
+        repo.Verify(r => r.UpdatePullRequestAsync(42, sut.Run.PullRequestBody, false, cts.Token), Times.Once);
+        repo.Verify(r => r.UpdatePullRequestAsync(
+            It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        sut.Run.OutputLines.Should().Equal(
+            "⚠️ PR #42 changes quality-gate configuration (SonarQube.Analysis.xml) — left as draft for review");
+    }
+
+    [Fact]
+    public async Task RecheckGateConfig_OnlyOtherFilesChanged_LeavesThePrAlone()
+    {
+        var repo = CreateRepositoryWithChangedFiles("src/Foo.cs");
+        await using var sut = await BuildCallbacksAsync(repo.Object);
+        GivePullRequest(sut.Run);
+        using var cts = new CancellationTokenSource();
+
+        await sut.Callbacks.RecheckGateConfig(sut.Run, cts.Token);
+
+        // The files were read, so "no update" is the verdict on them and not a skipped check.
+        repo.Verify(r => r.GetPullRequestChangedFilesAsync(42, cts.Token), Times.Once);
+        repo.Verify(r => r.UpdatePullRequestAsync(
+            It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()), Times.Never);
+        sut.Run.PullRequestBody.Should().Be("Body");
+        sut.Run.OutputLines.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RecheckGateConfig_CancelledToken_PropagatesTheCancellation()
+    {
+        var repo = CreateRepositoryWithChangedFiles("SonarQube.Analysis.xml");
+        await using var sut = await BuildCallbacksAsync(repo.Object);
+        GivePullRequest(sut.Run);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var act = () => sut.Callbacks.RecheckGateConfig(sut.Run, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        repo.Verify(r => r.UpdatePullRequestAsync(
+            It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>The agent branch is ahead of <c>develop</c>, so a draft PR can be opened for it.</summary>
+    private static Mock<IRepositoryProvider> CreateRepositoryWithCommitsAhead()
+    {
+        var repo = CreateRepositoryMock();
+        repo.Setup(r => r.BaseBranch).Returns("develop");
+        repo.Setup(r => r.HasCommitsAheadAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        return repo;
+    }
+
+    private static void GiveAgentBranch(PipelineRun run)
+    {
+        run.WorkspacePath = "/tmp/workspace";
+        run.BranchName = "agent/test-1";
+    }
+
+    [Fact]
+    public async Task CreateDraftPrIfNotExists_CreatesOneDraftPr()
+    {
+        var repo = CreateRepositoryWithCommitsAhead();
+        PullRequestInfo? createdPr = null;
+        repo.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
+            .Callback<PullRequestInfo, CancellationToken>((info, _) => createdPr = info)
+            .ReturnsAsync("https://github.com/org/repo/pull/99");
+        await using var sut = await BuildCallbacksAsync(repo.Object);
+        GiveAgentBranch(sut.Run);
+        using var cts = new CancellationTokenSource();
+
+        await sut.Callbacks.CreateDraftPrIfNotExists(sut.Run, cts.Token);
+
+        repo.Verify(r => r.HasCommitsAheadAsync(new WorkspacePath("/tmp/workspace"), cts.Token), Times.Once);
+        repo.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()), Times.Once);
+        repo.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), cts.Token), Times.Once);
+        createdPr!.IsDraft.Should().BeTrue();
+        createdPr.BranchName.Should().Be("agent/test-1");
+        createdPr.BaseBranch.Should().Be("develop");
+        sut.Run.PullRequestUrl.Should().Be("https://github.com/org/repo/pull/99");
+        sut.Run.PullRequestNumber.Should().Be("99");
+        sut.Run.IsDraftPr.Should().BeTrue();
+        sut.Run.OutputLines.Should().Equal("📋 Draft PR #99 created");
+    }
+
+    [Fact]
+    public async Task CreateDraftPrIfNotExists_ProviderFails_DoesNotThrow()
+    {
+        var repo = CreateRepositoryWithCommitsAhead();
+        repo.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("provider unavailable"));
+        await using var sut = await BuildCallbacksAsync(repo.Object);
+        GiveAgentBranch(sut.Run);
+
+        var act = () => sut.Callbacks.CreateDraftPrIfNotExists(sut.Run, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        repo.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()), Times.Once);
+        sut.Run.PullRequestUrl.Should().BeNull();
+        sut.Run.OutputLines.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RemoveAllAgentLabels_OnAReviewRun_SendsAnEmptyLabelForThePullRequest()
+    {
+        await using var hub = new RecordingHubConnection();
+        await using var sut = await BuildCallbacksAsync(CreateRepositoryMock().Object, PipelineRunType.Review, hub);
+
+        await sut.Callbacks.RemoveAllAgentLabels(sut.Run.IssueIdentifier, CancellationToken.None);
+
+        hub.Invocations.Where(i => i.MethodName == HubMethodNames.RequestLabelChange)
+            .Should().ContainSingle()
+            .Which.Args.Should().Equal("job-123", string.Empty, (int)LabelTargetKind.PullRequest);
+    }
+
+    [Fact]
+    public async Task RemoveAllAgentLabels_CancelledToken_SendsNothing()
+    {
+        await using var hub = new RecordingHubConnection();
+        await using var sut = await BuildCallbacksAsync(CreateRepositoryMock().Object, PipelineRunType.Review, hub);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var act = () => sut.Callbacks.RemoveAllAgentLabels(sut.Run.IssueIdentifier, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        hub.Invocations.Should().NotContain(i => i.MethodName == HubMethodNames.RequestLabelChange);
+    }
+
+    [Theory]
+    [InlineData(true, 7)]
+    [InlineData(false, 3)]
+    public async Task ReportBrainSyncResult_SendsBothValuesToTheHub(bool contextLoaded, int knowledgeFileCount)
+    {
+        await using var hub = new RecordingHubConnection();
+        using var stepContextCts = new CancellationTokenSource();
+        await using var sut = await BuildCallbacksAsync(
+            CreateRepositoryMock().Object, connection: hub, stepContextToken: stepContextCts.Token);
+
+        await sut.Callbacks.ReportBrainSyncResult(contextLoaded, knowledgeFileCount);
+
+        var report = hub.Invocations.Where(i => i.MethodName == HubMethodNames.ReportBrainSyncResult)
+            .Should().ContainSingle().Which;
+        report.Args.Should().Equal("job-123", contextLoaded, knowledgeFileCount);
+        report.CancellationToken.Should().Be(stepContextCts.Token);
+    }
+
     private sealed class NoOpHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

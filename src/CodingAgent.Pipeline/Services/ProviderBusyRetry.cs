@@ -39,20 +39,16 @@ public static class ProviderBusyRetry
     /// <see cref="RetryNote"/> in front of the original prompt; a fresh one is sent as it was.
     /// Always built from the original, so the note is never added twice.
     /// </summary>
-    public static AgentRequest BuildRetryRequest(AgentRequest original) => new()
+    public static AgentRequest BuildRetryRequest(AgentRequest original)
     {
-        Prompt = original.UseResume || original.ResumeSessionId is not null
-            ? RetryNote + original.Prompt
-            : original.Prompt,
-        WorkspacePath = original.WorkspacePath,
-        Timeout = original.Timeout,
-        UseResume = original.UseResume,
-        ResumeSessionId = original.ResumeSessionId,
-        ImagePaths = original.ImagePaths,
-        EnvironmentVariables = original.EnvironmentVariables,
-        EffortOverride = original.EffortOverride,
-        UseLightTier = original.UseLightTier
-    };
+        ArgumentNullException.ThrowIfNull(original);
+        return original with
+        {
+            Prompt = original.UseResume || original.ResumeSessionId is not null
+                ? RetryNote + original.Prompt
+                : original.Prompt
+        };
+    }
 
     /// <summary>
     /// Runs <paramref name="attempt"/> and, while its result is a provider rate limit or overload, waits

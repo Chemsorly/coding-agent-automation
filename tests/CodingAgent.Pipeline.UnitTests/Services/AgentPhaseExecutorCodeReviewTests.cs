@@ -311,10 +311,6 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
 
         // Review agent + fix agent + summary agent = 3 calls
-        // TODO: Add a test that sets up the mock to return valid "## Change Summary\n...\n## Review Verdict\n..."
-        // output for the summary agent call, and assert _run.CodeReviewChangeSummary/VerdictSummary are populated.
-        // Currently, all mocks return empty OutputLines so the summary parser always returns (null, null) —
-        // the happy path (agent → parse → field assignment) is never tested as an integrated flow.
         _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(3));
     }
 
@@ -650,7 +646,9 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         // The iteration returns without using the check's report, but the check ran, so its tokens are counted.
         _run.AcceptanceCriteriaReport.Should().BeNull();
         _run.CodeReviewCriticalCount.Should().Be(0);
-        _run.Metrics.PhaseBreakdown.Should().ContainKey("acceptance_criteria");
+        // The crashed calls book nothing, so the check's entry is the only one.
+        _run.Metrics.PhaseBreakdown.Keys.Should().Equal("acceptance_criteria");
+        AssertPhase("acceptance_criteria", sessions: 1, tokens: 15);
     }
 
     [Fact]
@@ -1647,6 +1645,11 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         // Assert: the re-check's call is charged to the run. 5 calls × 150 tokens = 750; without the
         // re-check's AccumulateTokenUsage the total would be the 4 pre-existing calls' 600.
         _run.TotalTokens.Should().Be(750);
+
+        // The check and the re-check share one entry for sessions and tokens.
+        AssertPhase("acceptance_criteria", sessions: 2, tokens: 300);
+        AssertPhase("review_Correctness", sessions: 1, tokens: 150);
+        _run.Metrics.PhaseBreakdown.Should().NotContainKey("code_review");
     }
 
     [Fact]
@@ -2192,6 +2195,85 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
             "SendFixAndBreak (warnings-only findings) must record the fix_warnings phase key in PhaseBreakdown");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CodeReview_BooksSessionAndTokensOfEachCallUnderOnePhaseKey(bool parallel)
+    {
+        _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(parallel);
+        _mockAgent.SetupGet(a => a.Model).Returns("reviewer-model");
+        SetupAgentReportingUsagePerCall();
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null }
+        };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("AgentA", "AgentB"));
+
+        _run.Metrics.PhaseBreakdown.Keys.Should().BeEquivalentTo("acceptance_criteria", "review_AgentA", "review_AgentB", "review_summary");
+        AssertPhase("acceptance_criteria", sessions: 1, tokens: 100);
+        AssertPhase("review_AgentA", sessions: 1, tokens: 200);
+        AssertPhase("review_AgentB", sessions: 1, tokens: 300);
+        // The tokens are booked with the model of their session, not left to the run's route.
+        _run.Metrics.PhaseBreakdown["review_AgentA"].Model.Should().Be("reviewer-model");
+        _mockCallbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("review agents in parallel"))),
+            parallel ? Times.Once() : Times.Never());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CodeReview_FailedReviewer_BooksSessionAndTokensUnderOnePhaseKey(bool parallel)
+    {
+        _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(parallel);
+        // A non-zero exit without a findings file. A thrown call would book neither a session nor usage.
+        SetupAgentReportingUsagePerCall(agentAExitCode: 4);
+        var config = _config with { CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null } };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("AgentA", "AgentB"));
+
+        _run.ChatHistory.Should().Contain(e => e.Content.StartsWith("Review agent 'AgentA' failed:"));
+        _run.Metrics.PhaseBreakdown.Keys.Should().BeEquivalentTo("review_AgentA", "review_AgentB", "review_summary");
+        AssertPhase("review_AgentA", sessions: 1, tokens: 200);
+        AssertPhase("review_AgentB", sessions: 1, tokens: 300);
+    }
+
+    /// <summary>
+    /// Answers each agent call by its prompt, not by call order, so that parallel mode is deterministic. Each
+    /// call reports its own token count: summary 1, acceptance criteria 100, AgentA 200, AgentB 300.
+    /// </summary>
+    private void SetupAgentReportingUsagePerCall(int agentAExitCode = 0)
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((req, _, _) =>
+            {
+                var (tokens, exitCode) = req.Prompt switch
+                {
+                    var p when p.StartsWith(ReviewSummaryPromptStart) => (1, 0),
+                    var p when p.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath) => (100, 0),
+                    var p when p.Contains("Review as AgentA") => (200, agentAExitCode),
+                    var p when p.Contains("Review as AgentB") => (300, 0),
+                    var p => throw new InvalidOperationException($"unexpected prompt: {p}")
+                };
+                return Task.FromResult(new AgentResult
+                {
+                    ExitCode = exitCode,
+                    OutputLines = Array.Empty<string>(),
+                    Usage = new TokenUsage { InputTokens = tokens }
+                });
+            });
+    }
+
+    private void AssertPhase(string key, int sessions, long tokens)
+    {
+        _run.Metrics.PhaseBreakdown.Should().ContainKey(key);
+        var phase = _run.Metrics.PhaseBreakdown[key];
+        phase.SessionCount.Should().Be(sessions, "sessions of {0}", key);
+        phase.Tokens.Should().Be(tokens, "tokens of {0}", key);
+    }
+
     #endregion
 
     #region Fix Session Tests
@@ -2397,6 +2479,107 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
 
         await _executor.ExecuteCodeReviewAsync(context, CancellationToken.None, CreateReviewers(agentNames));
         return requests;
+    }
+
+    #endregion
+
+    #region Review Summary Tests
+
+    private const string ChangeSummaryHeading = "## Change Summary";
+    private const string ReviewVerdictHeading = "## Review Verdict";
+
+    [Theory]
+    [InlineData("Adds a backoff to the retry policy.", "One warning about an untested timeout.")]
+    [InlineData("Adds a backoff to the retry policy.", null)]
+    [InlineData(null, "One warning about an untested timeout.")]
+    [InlineData(null, null)]
+    public async Task CodeReview_SummaryOutput_SetsEachFieldFromItsOwnHeading(string? changeSummary, string? verdictSummary)
+    {
+        // The first line is there so that the case without headings still has output to parse.
+        var output = new List<string> { "Here is the summary." };
+        if (changeSummary is not null)
+            output.AddRange([ChangeSummaryHeading, changeSummary]);
+        if (verdictSummary is not null)
+            output.AddRange([ReviewVerdictHeading, verdictSummary]);
+        var summaryRequests = SetupAgentForReviewSummary([.. output]);
+        var config = _config with { CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null } };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
+
+        summaryRequests.Should().ContainSingle();
+        _run.CodeReviewChangeSummary.Should().Be(changeSummary);
+        _run.CodeReviewVerdictSummary.Should().Be(verdictSummary);
+        _mockCallbacks.Verify(c => c.EmitOutputLine("[ReviewSummary] Here is the summary."), Times.Once);
+        var hasHeading = changeSummary is not null || verdictSummary is not null;
+        _mockCallbacks.Verify(c => c.EmitOutputLine("✅ Review summary generated"), Times.Exactly(hasHeading ? 1 : 0));
+        // Without a heading, the fields must be empty because the output was rejected, not because the step threw.
+        _mockLogger.Verify(
+            l => l.Warning(
+                "Pipeline {RunId} review summary agent produced malformed output (missing headings), skipping summary",
+                _run.RunId),
+            Times.Exactly(hasHeading ? 0 : 1));
+    }
+
+    [Fact]
+    public async Task CodeReview_SummaryPrompt_HoldsFindingsDiffStatAndBothHeadings()
+    {
+        const string diffStat = " src/RetryPolicy.cs | 12 ++++++++----\n 1 file changed, 8 insertions(+), 4 deletions(-)";
+        Directory.CreateDirectory(Path.Combine(_workspacePath, AgentWorkspacePaths.MetadataDirectory));
+        File.WriteAllText(Path.Combine(_workspacePath, AgentWorkspacePaths.DiffStatFilePath), diffStat);
+        var findings = new Dictionary<string, string>
+        {
+            ["Correctness"] = "[WARNING] The retry loop never backs off",
+            ["Security"] = "[SUGGESTION] Redact the token in the log line"
+        };
+        var summaryRequests = SetupAgentForReviewSummary([], findings);
+        // A review stores no entry for a reviewer without findings, so an empty one is added here.
+        _run.CodeReviewAgentFindings["EmptyEntryReviewer"] = "";
+        var config = _config with { CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null } };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None,
+            CreateReviewers("Correctness", "Security", "QuietReviewer"));
+
+        var prompt = summaryRequests.Should().ContainSingle().Subject.Prompt;
+        foreach (var (reviewer, text) in findings)
+            prompt.Should().Contain($"--- Agent: {reviewer} ---{Environment.NewLine}{text}");
+        prompt.Should().Contain(diffStat);
+        // Each heading on a line of its own: "### Review Verdict" holds the text too, but does not end the section before it.
+        prompt.Should().Contain($"{Environment.NewLine}{ChangeSummaryHeading}{Environment.NewLine}")
+            .And.Contain($"{Environment.NewLine}{ReviewVerdictHeading}{Environment.NewLine}");
+        _run.CodeReviewAgentsRun.Should().Contain("QuietReviewer");
+        prompt.Should().NotContain("QuietReviewer").And.NotContain("EmptyEntryReviewer");
+    }
+
+    /// <summary>
+    /// Sets up the agent so that only the review summary call returns output: <paramref name="summaryOutput"/>.
+    /// A reviewer in <paramref name="findingsByReviewer"/> writes its findings file; any other writes none.
+    /// Returns the summary requests.
+    /// </summary>
+    private List<AgentRequest> SetupAgentForReviewSummary(
+        string[] summaryOutput, Dictionary<string, string>? findingsByReviewer = null)
+    {
+        var summaryRequests = new List<AgentRequest>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns((AgentRequest req, CancellationToken _, Action<string>? onOutputLine) =>
+            {
+                // AgentRequest has no phase, so the summary call is recognized by its prompt.
+                if (!req.Prompt.StartsWith(ReviewSummaryPromptStart))
+                {
+                    foreach (var (reviewer, findings) in findingsByReviewer ?? [])
+                    {
+                        if (req.Prompt.Contains($"Review as {reviewer}"))
+                            WriteFindingsFile(reviewer, findings);
+                    }
+
+                    return Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+                }
+
+                summaryRequests.Add(req);
+                foreach (var line in summaryOutput)
+                    onOutputLine?.Invoke(line);
+                return Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = summaryOutput });
+            });
+        return summaryRequests;
     }
 
     #endregion

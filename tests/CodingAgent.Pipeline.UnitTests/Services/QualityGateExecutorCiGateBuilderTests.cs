@@ -3,6 +3,7 @@ using Moq;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.UnitTests.Helpers;
 
 namespace CodingAgent.Pipeline.UnitTests;
 
@@ -93,6 +94,29 @@ public class QualityGateExecutorCiGateBuilderTests
         // the production call only when ciLogPaths is null. Add a variant that supplies a
         // non-null ciLogPaths dictionary and asserts the Details reflect the log paths, to
         // verify BuildCiGateResult correctly forwards ciLogPaths to BuildCiFailureDetails.
+    }
+
+    // ── AppendExternalCiIfNeededAsync — configured gates (issue #5209) ─────────
+
+    [Theory]
+    [InlineData(PipelineRunState.Passed, true)]
+    [InlineData(PipelineRunState.Failed, false)]
+    public async Task AppendExternalCiIfNeeded_WithTwoConfiguredGates_KeepsTheirResults(
+        PipelineRunState ciState, bool ciPassed)
+    {
+        var (executor, context, mockPipelineProvider, _) = BuildPollingFixture();
+        mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus { State = ciState, Jobs = [new() { Name = "build", State = ciState }] });
+        var input = TwoGateReports.Passing();
+
+        var result = await executor.AppendExternalCiIfNeededAsync(context, input, allowEmptyCommit: false);
+
+        result.ShouldKeepLocalResultsOf(input);
+        result.ExternalCi!.GateName.Should().Be("External CI");
+        result.ExternalCi.Passed.Should().Be(ciPassed);
+        result.AllPassed.Should().Be(ciPassed);
     }
 
     // ── CiPollingCoordinator gate-builder flags (issue #4676) ──────────────────
@@ -699,6 +723,30 @@ public class QualityGateExecutorTerminalReportTests
             "Compilation must be the same object reference passed through from the input report");
         result.Tests.Should().BeSameAs(InputReport.Tests,
             "Tests must be the same object reference passed through from the input report");
+    }
+
+    // ── All three outcomes: configured gates (issue #5209) ───────────────────────────────────
+
+    [Theory]
+    [InlineData(PipelineRunState.ConflictRestart, false, "Conflict restart — PR conflicted with main; re-dispatched as agent:next")]
+    [InlineData(PipelineRunState.PrMerged, true, "PR was merged — run ended Succeeded")]
+    [InlineData(PipelineRunState.PrClosed, false, "PR was closed without merging — run ended Cancelled")]
+    public async Task AppendExternalCiIfNeeded_WhenCiPollingEndsTheRun_KeepsTheConfiguredGateResults(
+        PipelineRunState outcome, bool ciPassed, string details)
+    {
+        var (executor, context) = outcome switch
+        {
+            PipelineRunState.ConflictRestart => BuildConflictRestartFixture("42"),
+            PipelineRunState.PrMerged => BuildPrMergedFixture("42"),
+            _ => BuildPrClosedFixture("42")
+        };
+        var input = TwoGateReports.Passing(TwoGateReports.StaleCiGate());
+
+        var result = await executor.AppendExternalCiIfNeededAsync(context, input, allowEmptyCommit: false);
+
+        result.ShouldKeepLocalResultsOf(input);
+        result.ExternalCi.Should().BeEquivalentTo(
+            new GateResult { GateName = "External CI", Passed = ciPassed, Details = details });
     }
 
     // ── Fixtures ──────────────────────────────────────────────────────────────────────────────

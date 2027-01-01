@@ -655,7 +655,7 @@ public sealed class DistributedAgentRegistryServiceTests
         // TODO (WARNING): Same limitation as GetIdleAgentsAsync_ThrowsOperationCanceled_WhenTokenCanceledBeforeHGetAll —
         // the pre-cancelled token is observed at SetMembersAsync (the first awaited call), so the test
         // does not distinguish between ct forwarded to SetMembersAsync and ct forwarded to the pipelined
-        // HashGetAllAsync batch. A regression dropping ct from the HashGetAllAsync calls would not be caught.
+        // HashGetAllAsync batch; GetAgentsAsync_ReadsItsSetAndEveryMemberHashWithTheCallersToken checks that.
         _sut.Register(Msg("agent-1"), "conn-1");
         _sut.Register(Msg("agent-2"), "conn-2");
 
@@ -667,15 +667,44 @@ public sealed class DistributedAgentRegistryServiceTests
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    [Theory]
+    [InlineData("agents:idle")]
+    [InlineData("agents:all")]
+    public async Task GetAgentsAsync_ReadsItsSetAndEveryMemberHashWithTheCallersToken(string setKey)
+    {
+        using var cts = new CancellationTokenSource();
+        HashEntry[] liveHash =
+        [
+            new("agentId", "agent-1"),
+            new("connectionId", "conn-1"),
+            new("registeredAt", DateTimeOffset.UtcNow.ToString("O")),
+        ];
+        var store = new Mock<IRedisStore>(MockBehavior.Strict);
+        store.Setup(s => s.SetMembersAsync(setKey, cts.Token)).ReturnsAsync(["agent-1", "agent-expired"]);
+        store.Setup(s => s.HashGetAllAsync("agent:agent-1", cts.Token)).ReturnsAsync(liveHash);
+        store.Setup(s => s.HashGetAllAsync("agent:agent-expired", cts.Token)).ReturnsAsync([]);
+        var sut = new DistributedAgentRegistryService(store.Object, Log.Logger);
+
+        var agents = setKey == "agents:idle"
+            ? await sut.GetIdleAgentsAsync(cts.Token)
+            : await sut.GetAllAgentsAsync(cts.Token);
+
+        agents.Select(a => a.AgentId.Value).Should().Equal(["agent-1"], "a member whose hash expired is skipped");
+        store.Verify(s => s.SetMembersAsync(setKey, cts.Token), Times.Once);
+        store.Verify(s => s.HashGetAllAsync("agent:agent-1", cts.Token), Times.Once);
+        store.Verify(s => s.HashGetAllAsync("agent:agent-expired", cts.Token), Times.Once);
+        store.VerifyNoOtherCalls();
+    }
+
     // ── GetIdleAgents / GetIdleAgentsAsync ────────────────────────────────────
 
     [Fact]
-    public void GetIdleAgents_ReturnsFromCache_AfterRegister()
+    public void GetIdleAgents_ReturnsRegisteredAgents_AfterRegister()
     {
         _sut.Register(Msg("agent-1"), "conn-1");
         _sut.Register(Msg("agent-2"), "conn-2");
 
-        // Sync overload reads from the in-process cache populated by Register.
+        // Sync overload reads the idle set and the agent hashes that Register wrote to Redis.
         var idle = _sut.GetIdleAgents();
         idle.Should().HaveCount(2);
     }
@@ -735,15 +764,15 @@ public sealed class DistributedAgentRegistryServiceTests
     }
 
     [Fact]
-    public async Task GetAllAgentsAsync_UpdatesCache_ForSubsequentSyncReads()
+    public async Task GetAllAgents_ReturnsSameAgents_AfterGetAllAgentsAsync()
     {
         _sut.Register(Msg("agent-1"), "conn-1");
         _sut.Register(Msg("agent-2"), "conn-2");
 
-        // Call async to populate / refresh cache
+        // Read through the async overload first
         await _sut.GetAllAgentsAsync();
 
-        // Sync read should now return same data from cache without hitting Redis
+        // The sync overload reads Redis again and returns the same agents
         var all = _sut.GetAllAgents();
         all.Should().HaveCount(2);
     }
@@ -800,7 +829,7 @@ public sealed class DistributedAgentRegistryServiceTests
         result!.Status.Should().Be(AgentStatus.Busy);
     }
 
-    // ── GetIdleAgents sync — cache reflects write paths ────────────────────────
+    // ── GetIdleAgents sync — reads reflect write paths ─────────────────────────
 
     [Fact]
     public void GetIdleAgents_ExcludesBusyAgents_AfterTransitionStatus()
@@ -809,7 +838,7 @@ public sealed class DistributedAgentRegistryServiceTests
         _sut.Register(Msg("agent-2"), "conn-2");
         _sut.TransitionStatus(new AgentId("agent-1"), AgentStatus.Busy);
 
-        // Sync overload reads from cache; TransitionStatusAsync updates the cache.
+        // TransitionStatusAsync writes the new status to Redis; the sync overload reads it back.
         var idle = _sut.GetIdleAgents();
         idle.Should().HaveCount(1);
         idle[0].AgentId.Value.Should().Be("agent-2");
@@ -833,8 +862,8 @@ public sealed class DistributedAgentRegistryServiceTests
         _sut.Register(Msg("agent-2"), "conn-2");
         _sut.Deregister(new AgentId("agent-1"));
 
-        // DeregisterAsync updates the cache synchronously before the Redis await.
-        // The sync read sees the agent removed immediately.
+        // FakeRedisStore completes synchronously, so DeregisterAsync has finished its Redis removals
+        // by the time Deregister returns.
         var all = _sut.GetAllAgents();
         all.Should().HaveCount(1);
         all[0].AgentId.Value.Should().Be("agent-2");
@@ -1148,14 +1177,6 @@ public sealed class DistributedAgentRegistryServiceTests
             "the new TTL must be in the future");
     }
 
-    // ── _allAgentsCache race condition regression tests ────────────────────────
-    // Note: FakeRedisStore uses synchronous (already-completed) Tasks, which means the true
-    // concurrent TOCTOU window (Redis idle-set fetch racing with Deregister) cannot be
-    // triggered deterministically in unit tests. The tests below instead verify the
-    // sequential post-condition invariants: that after a deregister + idle/all-agents refresh,
-    // the cache correctly reflects the deregistered state. These are valid regression tests for
-    // the overall behavior even though they cannot exercise the exact race window.
-
     // ── GetByAgentId — _localSnapshot fallback during the registration write (issue #2144) ──
     // Register() writes the Redis hash fire-and-forget. While that write is in flight, GetAgentRaw
     // falls back to the node-local snapshot so a just-registered agent is visible. The store below
@@ -1209,42 +1230,31 @@ public sealed class DistributedAgentRegistryServiceTests
             "once the write has landed, a TTL-expired hash means the agent is gone; the snapshot is not a fallback");
     }
 
+    // ── Deregistered agents stay out of the Redis-backed reads ─────────────────
+
     [Fact]
-    public async Task GetIdleAgentsAsync_CacheExcludesDeregisteredAgent_AfterDeregisterAndRefresh()
+    public async Task GetAllAgents_ExcludesDeregisteredAgent_AfterDeregisterAndIdleRead()
     {
-        // Arrange: register two agents — both end up in agents:idle and _allAgentsCache.
+        // Arrange: register two agents — both end up in agents:idle and agents:all.
         _sut.Register(Msg("agent-1"), "conn-1");
         _sut.Register(Msg("agent-2"), "conn-2");
 
-        // Prime the cache: GetIdleAgentsAsync sees [agent-1, agent-2] in Redis idle set
-        // and populates _allAgentsCache = [agent-1, agent-2].
+        // Read once while both agents are registered.
         await _sut.GetIdleAgentsAsync();
 
-        // Deregister agent-1: RemoveFromAllAgentsCache (under lock) removes it from the cache,
-        // and DeregisterAsync removes it from agents:idle and agents:all in Redis.
+        // Deregister agent-1: DeregisterAsync removes it from agents:idle and agents:all in Redis.
         _sut.Deregister(new AgentId("agent-1"));
         await _sut.LastDeregisterTask;
 
-        // Act: call GetIdleAgentsAsync again. The Redis idle set now contains only agent-2,
-        // so the lock-protected merge produces _allAgentsCache = [agent-2].
+        // Act: read the idle agents again; the result is not checked. The assertions below read agents:all.
         await _sut.GetIdleAgentsAsync();
 
-        // TODO (WARNING): This test verifies the sequential post-condition (deregister before
-        // the second GetIdleAgentsAsync call) but does not exercise the lock-protection fix.
-        // The correct result arises because agent-1 is absent from the Redis idle set at the
-        // time of the call, not because of the lock. The actual race the lock prevents — a
-        // concurrent DeregisterAsync running between SetMembersAsync and the lock entry — cannot
-        // be triggered deterministically with a synchronous FakeRedisStore. A more targeted test
-        // would prime the cache via the write path (RemoveFromAllAgentsCache) to reflect the
-        // deregistered state, then call GetIdleAgentsAsync and confirm the write-path update was
-        // not silently overwritten by the lock-protected merge.
-
-        // Assert: the deregistered agent is not in the cache after the refresh.
+        // Assert: GetAllAgents() does not return the deregistered agent.
         var all = _sut.GetAllAgents();
         all.Should().NotContain(a => a.AgentId.Value == "agent-1",
-            "deregistered agent must not appear in _allAgentsCache after GetIdleAgentsAsync refresh");
+            "deregistered agent must not be returned by GetAllAgents() after deregistration");
         all.Should().ContainSingle(a => a.AgentId.Value == "agent-2",
-            "the still-registered agent must remain in the cache");
+            "the still-registered agent must still be returned");
     }
 
     [Fact]
@@ -1269,8 +1279,7 @@ public sealed class DistributedAgentRegistryServiceTests
         countBefore.Should().Be(1,
             "agent-1 must be counted as Busy before deregistration (pre-condition)");
 
-        // Deregister agent-1: DeregisterAsync removes it from agents:all in Redis and
-        // RemoveFromAllAgentsCache removes it from _allAgentsCache under lock.
+        // Deregister agent-1: DeregisterAsync removes it from agents:all in Redis.
         _sut.Deregister(new AgentId("agent-1"));
         await _sut.LastDeregisterTask;
 
@@ -1279,9 +1288,7 @@ public sealed class DistributedAgentRegistryServiceTests
         // returns an empty list and the count must drop to 0.
         // Note: GetBusyAgentCount always reads through GetAllAgentsAsync (a full Redis read),
         // so this test verifies that the Redis deregistration path is complete and that the
-        // count correctly reflects the post-deregister state. The lock-protected cache fix
-        // ensures that a concurrent write-path update (e.g. Register) is not overwritten by
-        // a subsequent GetAllAgentsAsync full-replacement, which is the complementary invariant.
+        // count correctly reflects the post-deregister state.
         var count = _sut.GetBusyAgentCount();
 
         // Assert
@@ -1873,7 +1880,7 @@ public sealed class DistributedAgentRegistryServiceTests
         // Then manipulate the Redis hash so it returns activeJobId="" (empty) on the next GetAgentRaw.
         // Register(conn-2) will: existing != null, activeJobId="" → Fix B1 fallback reads snapshot →
         // activeJobId="run-orphan". Fixed guard: !string.IsNullOrEmpty → status = Busy → entry.Status=Busy.
-        // UpdateAllAgentsCache(committedEntry) → GetIdleAgents() must NOT include agent-1.
+        // WriteRegistrationAsync writes that status to Redis → GetIdleAgents() must NOT include agent-1.
         _sut.Register(Msg("agent-1"), "conn-1");
         // Simulate orphan restore setting the ActiveJobId in _localSnapshot.
         _sut.SetLocalSnapshotField(new AgentId("agent-1"), "activeJobId", "run-orphan");
@@ -1904,7 +1911,7 @@ public sealed class DistributedAgentRegistryServiceTests
             "missed the `existing != null + empty activeJobId` branch (CRITICAL issue #2873 review #1)");
 
         // Additionally verify GetIdleAgents() does NOT include this agent — double-booking guard.
-        // If Status were incorrectly Idle, UpdateAllAgentsCache would add it to the idle set and
+        // If Status were incorrectly Idle, WriteRegistrationAsync would add it to agents:idle and
         // GetIdleAgents() would return it, making it eligible for a new dispatch while carrying a run.
         var idleAgents = await _sut.GetIdleAgentsAsync(CancellationToken.None);
         idleAgents.Should().NotContain(a => a.AgentId.Value == "agent-1",

@@ -220,7 +220,7 @@ public sealed class DecompositionAnalysisStep : IPipelineStep
     /// Writes the epic issue body and all comments to .agent/issue-context.md.
     /// Uses IAgentIssueOperations to fetch the issue detail and comments.
     /// </summary>
-    private static async Task<bool> WriteEpicContextAsync(PipelineStepContext context, CancellationToken ct)
+    internal static async Task<bool> WriteEpicContextAsync(PipelineStepContext context, CancellationToken ct)
     {
         var run = context.Run;
         var workspacePath = run.WorkspacePath!;

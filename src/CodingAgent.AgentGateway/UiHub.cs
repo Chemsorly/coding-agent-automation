@@ -55,14 +55,13 @@ public sealed class UiHub(IUiHubAuthorizer authorizer, IAgentHubFacade facade, I
         if (lines.Count > 0)
             await Clients.Caller.SendAsync(HubMethodNames.OnOutputLines, runId, lines);
 
-        // GetRun returns null once the run has ended. In Redis mode it returns a copy without the chat and
-        // quality-gate histories, so those come from their own lists.
+        // GetRun returns null once the run has ended. In Redis mode it returns a copy without the
+        // quality-gate history, so that comes from its own list.
         var activeRun = facade.GetRun(jobId);
         if (activeRun is not null)
         {
-            var chatHistory = await facade.GetChatHistoryAsync(jobId);
             var qgHistory = await facade.GetQualityGateHistoryAsync(jobId);
-            await Clients.Caller.SendAsync(HubMethodNames.OnRunStateSnapshot, runId, BuildRunStateSnapshot(activeRun, chatHistory, qgHistory));
+            await Clients.Caller.SendAsync(HubMethodNames.OnRunStateSnapshot, runId, BuildRunStateSnapshot(activeRun, qgHistory));
         }
     }
 
@@ -93,7 +92,7 @@ public sealed class UiHub(IUiHubAuthorizer authorizer, IAgentHubFacade facade, I
     }
 
     /// <summary>Builds a <see cref="RunStateSnapshot"/> from the current state of an active <see cref="PipelineRun"/>.</summary>
-    internal static RunStateSnapshot BuildRunStateSnapshot(PipelineRun run, IReadOnlyList<ChatEntry> chatHistory, IReadOnlyList<QualityGateReport> qgHistory) => new()
+    internal static RunStateSnapshot BuildRunStateSnapshot(PipelineRun run, IReadOnlyList<QualityGateReport> qgHistory) => new()
     {
         CurrentStep = run.CurrentStep,
         HighWaterMark = run.HighWaterMark,
@@ -135,7 +134,6 @@ public sealed class UiHub(IUiHubAuthorizer authorizer, IAgentHubFacade facade, I
         IssueTitle = run.IssueTitle,
         StartedAtOffset = run.StartedAtOffset,
         BrainProviderConfigId = run.BrainProviderConfigId,
-        ChatHistory = chatHistory,
         BrainInboxFileUrl = run.BrainInboxFileUrl,
         BrainSkillsResult = run.BrainSkillsResult,
     };

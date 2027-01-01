@@ -36,7 +36,7 @@ public class PostgresConfigurationStoreTests : IDisposable
         }
 
         var factory = new InMemoryDbContextFactory(_dbOptions);
-        _store = new PostgresConfigurationStore(factory, cacheTtl: TimeSpan.FromMilliseconds(1));
+        _store = new PostgresConfigurationStore(factory);
     }
 
     public void Dispose()
@@ -800,7 +800,7 @@ public class PostgresConfigurationStoreTests : IDisposable
 
         // Act: fresh store (cache TTL=0 → no cache)
         var freshStore = new PostgresConfigurationStore(
-            new InMemoryDbContextFactory(_dbOptions), cacheTtl: TimeSpan.Zero);
+            new InMemoryDbContextFactory(_dbOptions));
         var all = await freshStore.LoadAllTemplatesAsync(CancellationToken.None);
 
         // Assert
@@ -846,7 +846,7 @@ public class PostgresConfigurationStoreTests : IDisposable
 
         // Act: fresh store (cache TTL=0 → no cache)
         var freshStore = new PostgresConfigurationStore(
-            new InMemoryDbContextFactory(_dbOptions), cacheTtl: TimeSpan.Zero);
+            new InMemoryDbContextFactory(_dbOptions));
         var all = await freshStore.LoadAllTemplatesAsync(CancellationToken.None);
 
         // Assert
@@ -890,7 +890,7 @@ public class PostgresConfigurationStoreTests : IDisposable
 
         // Act: fresh store
         var freshStore = new PostgresConfigurationStore(
-            new InMemoryDbContextFactory(_dbOptions), cacheTtl: TimeSpan.Zero);
+            new InMemoryDbContextFactory(_dbOptions));
         var templates = await freshStore.LoadTemplatesForProjectAsync(projectId, CancellationToken.None);
 
         // Assert
@@ -1359,7 +1359,7 @@ public class PostgresConfigurationStoreTests : IDisposable
     private PostgresConfigurationStore CreateFreshStore()
     {
         var factory = new InMemoryDbContextFactory(_dbOptions);
-        return new PostgresConfigurationStore(factory, cacheTtl: TimeSpan.FromMilliseconds(1));
+        return new PostgresConfigurationStore(factory);
     }
 
     /// <summary>

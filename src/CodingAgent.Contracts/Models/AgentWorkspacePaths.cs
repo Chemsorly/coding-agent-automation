@@ -201,6 +201,18 @@ public static class AgentWorkspacePaths
     /// </summary>
     public const string DecompositionReviewFilePath = ".agent/decomposition-review.md";
 
+    /// <summary>The directory (relative to workspace) with the sub-issues of the epic that is reviewed, one file each.</summary>
+    public const string EpicPartsDirectory = ".agent/epic-parts";
+
+    /// <summary>The file path (relative to workspace) of the index of <see cref="EpicPartsDirectory"/>, one line per sub-issue.</summary>
+    public const string EpicPartsIndexFilePath = ".agent/epic-parts.md";
+
+    /// <summary>The file path (relative to workspace) where the agent writes the result of an epic review (JSON).</summary>
+    public const string EpicReviewResultFilePath = ".agent/epic-review.json";
+
+    /// <summary>The file path (relative to workspace) where the second agent writes what is wrong with the epic review.</summary>
+    public const string EpicReviewFindingsFilePath = ".agent/epic-review-findings.md";
+
     /// <summary>
     /// The file path (relative to workspace) of the project's repository list, written for project-scoped runs.
     /// </summary>

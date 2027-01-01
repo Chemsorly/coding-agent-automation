@@ -17,13 +17,6 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// Unit tests for <see cref="LeaderElectedPollingService"/> base class.
 /// Validates: leader-wait pattern, linked CTS, poll loop, leadership loss re-entry.
 /// </summary>
-/// <remarks>
-/// TODO: No test coverage for ReconciliationService's RunLeadershipTermAsync override behavior.
-/// The refactoring removed the explicit `await linked.CancelAsync()` when one of watch/poll tasks
-/// completes without the CT being cancelled. A scenario where watchTask faults while pollTask is
-/// in a long Task.Delay would now wait until the delay completes rather than being cancelled
-/// immediately. This behavioral change is untested.
-/// </remarks>
 [Trait("Feature", "LeaderElectedPollingService")]
 public class LeaderElectedPollingServiceTests
 {
