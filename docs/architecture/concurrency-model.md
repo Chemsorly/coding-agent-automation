@@ -147,9 +147,8 @@ holds two locks simultaneously.
 ## Lock Ordering
 
 `entry.SyncRoot` is the only lock that several services share. Other in-process locks exist
-(for example `_cacheUpdateLock` in `DistributedAgentRegistryService` and `_pvcSelectLock` in
-`DispatchLifecycleService`), but each is private to its class. All authorized consumers
-acquire `SyncRoot` in isolation, with no nesting.
+(for example `_pvcSelectLock` in `DispatchLifecycleService`), but each is private to its class.
+All authorized consumers acquire `SyncRoot` in isolation, with no nesting.
 
 ### Why this is deadlock-free
 

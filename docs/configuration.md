@@ -350,7 +350,7 @@ These environment variables are used by the Kubernetes deployment.
 Pipeline configuration is managed via **Settings → System → Import / Export**:
 
 - **Export** — Downloads the full configuration as a single JSON bundle (providers, profiles, quality gates, reviewers, projects, templates, the agent routing table, the agent capacity limits, the usage thresholds and the notification templates)
-- **Import** — Uploads a JSON bundle, clears existing config, and inserts from the bundle. Cache is invalidated immediately; UI refreshes automatically.
+- **Import** — Uploads a JSON bundle, clears existing config, and inserts from the bundle. The API reads the imported values on its next load, except that notifications can use the old templates for up to 30 s. The Scheduler picks the values up when its config cache expires (60 s by default). UI refreshes automatically.
 
 The bundle format is a flat JSON object with arrays for each entity type. Provider configurations include their inner `configuration` JSON (serialized `ProviderConfig` with full settings including credentials).
 

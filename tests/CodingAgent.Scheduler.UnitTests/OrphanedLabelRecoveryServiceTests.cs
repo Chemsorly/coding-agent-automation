@@ -2829,6 +2829,62 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             "latest-outcome API failure must not cause any label swap");
     }
 
+    /// <summary>
+    /// When the re-read of an issue's labels fails in the orphan pass, the sweep does not act on the list
+    /// data: it logs a warning, leaves that issue and goes on with the next one.
+    /// </summary>
+    [Fact]
+    public async Task Sweep_IssueReReadThrows_SkipsItWithAWarningAndRecoversTheNext()
+    {
+        var failing = new IssueSummary
+        {
+            Identifier = "7005",
+            Title = "Issue whose re-read throws",
+            Labels = [AgentLabels.InProgress]
+        };
+        var next = new IssueSummary
+        {
+            Identifier = "7006",
+            Title = "Next orphaned issue",
+            Labels = [AgentLabels.InProgress]
+        };
+
+        var provider = BuildProvider(next);
+        provider
+            .Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePageOf(failing, next));
+        provider
+            .Setup(p => p.GetIssueAsync(failing.Identifier, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("tracker unavailable"));
+        WireProviders(provider.Object, EmptyProvider().Object);
+
+        var (service, sink) = CreateServiceWithCapture();
+        await service.SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.Is<IssueIdentifier>(i => i.Value == "7005"),
+                It.IsAny<string>(),
+                It.IsAny<LabelTargetKind>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "an issue whose labels cannot be read again must not be swapped");
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.Is<IssueIdentifier>(i => i.Value == "7006"),
+                AgentLabels.Error,
+                LabelTargetKind.Issue,
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the sweep must go on with the next issue");
+        var warning = sink.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Warning).Subject;
+        ((ScalarValue)warning.Properties["Identifier"]).Value.Should().Be("7005");
+        warning.Exception.Should().BeOfType<HttpRequestException>();
+    }
+
     // ── Leader gate tests ────────────────────────────────────────────────
 
     [Fact]
@@ -3081,16 +3137,24 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Sweep_PullRequestWithTerminalLabel_IsLeftAlone()
+    public async Task Sweep_PullRequestWithInProgressAndDone_KeepsDone()
     {
         WireProviders(EmptyProvider().Object, EmptyProvider().Object);
         var repoProvider = SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false,
             BuildPullRequest("77", [AgentLabels.InProgress, AgentLabels.Done])));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Succeeded, AgentLabels.Next);
 
-        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+        var (service, sink) = CreateServiceWithCapture();
+        await service.SweepOnceForTestAsync(CancellationToken.None);
 
         VerifyPullRequestListing(repoProvider);
-        VerifyNoPullRequestSwap("a PR that already carries a terminal label must be left alone");
+        VerifyOnlySwapIsOnPullRequest("repo-1", "77", AgentLabels.Done);
+        var kept = sink.Events.Should().ContainSingle(e => e.Properties.ContainsKey("Keep")).Subject;
+        kept.Level.Should().Be(LogEventLevel.Information);
+        ((ScalarValue)kept.Properties["Identifier"]).Value.Should().Be("77");
+        ((ScalarValue)kept.Properties["ProviderId"]).Value.Should().Be("repo-1");
+        ((ScalarValue)kept.Properties["Labels"]).Value.Should().Be($"{AgentLabels.InProgress}, {AgentLabels.Done}");
+        ((ScalarValue)kept.Properties["Keep"]).Value.Should().Be(AgentLabels.Done);
     }
 
     [Fact]
@@ -3386,6 +3450,202 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         completionEvent.Should().NotBeNull("the completion log must always be emitted");
         completionEvent!.Properties["Count"].ToString().Should().Be("1",
             "only the successful PR swap must increment recoveredCount");
+    }
+
+    // ── Sweep: pull requests with two status labels ──────────────────────
+
+    /// <summary>
+    /// agent:rework wins over every other label, else the final label that comes first by precedence. The
+    /// latest work item gives agent:next here, so a swap to the outcome label would show.
+    /// </summary>
+    [Theory]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Done, AgentLabels.Rework }, AgentLabels.Rework)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Rework }, AgentLabels.Rework)]
+    [InlineData(new[] { "Agent:State:In-Progress", "Agent:Rework" }, AgentLabels.Rework)]
+    [InlineData(new[] { AgentLabels.InProgress, "Agent:State:Done" }, AgentLabels.Done)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Error }, AgentLabels.Error)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.NeedsRefinement }, AgentLabels.NeedsRefinement)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.WontDo }, AgentLabels.WontDo)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Cancelled }, AgentLabels.Cancelled)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Review }, AgentLabels.Review)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Cancelled, AgentLabels.Error }, AgentLabels.Error)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Next, AgentLabels.Done }, AgentLabels.Done)]
+    public async Task Sweep_PullRequestWithTwoStatusLabels_KeepsReworkOrElseTheFinalLabel(
+        string[] labels, string expected)
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77", labels)));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Succeeded, AgentLabels.Next);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyOnlySwapIsOnPullRequest("repo-1", "77", expected);
+        VerifyLatestOutcomeReads("77", Times.Never());
+    }
+
+    /// <summary>A second label that is neither agent:rework nor final leaves the decision to the latest work item.</summary>
+    [Theory]
+    [InlineData(AgentLabels.Next)]
+    [InlineData(AgentLabels.EpicApproved)]
+    public async Task Sweep_PullRequestWithASecondLabelThatIsNotFinal_GetsTheOutcomeLabel(string secondLabel)
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false,
+            BuildPullRequest("77", [AgentLabels.InProgress, secondLabel])));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Succeeded);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyOnlySwapIsOnPullRequest("repo-1", "77", AgentLabels.Done);
+        VerifyLatestOutcomeReads("77", Times.Once());
+    }
+
+    /// <summary>
+    /// A run that starts on a finished pull request shows two status labels for a moment. The check for
+    /// active work comes first, so the sweep does not take agent:state:in-progress from a live run.
+    /// </summary>
+    [Theory]
+    [InlineData(AgentLabels.Done)]
+    [InlineData(AgentLabels.Rework)]
+    public async Task Sweep_PullRequestWithTwoStatusLabelsAndAnActiveRun_IsLeftAlone(string secondLabel)
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false,
+            BuildPullRequest("77", [AgentLabels.InProgress, secondLabel])));
+        _mockWorkItemClient
+            .Setup(w => w.IsIssueDistributedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockWorkItemClient.Verify(
+            w => w.IsIssueDistributedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        VerifyNoPullRequestSwap("a PR with an active run must keep both labels");
+    }
+
+    // ── Sweep: fresh read of a pull request's labels ─────────────────────
+
+    /// <summary>
+    /// The list may be stale: the label is chosen from the labels of the fresh read. The latest work item
+    /// gives agent:next here.
+    /// </summary>
+    [Theory]
+    [InlineData(new[] { AgentLabels.InProgress }, new[] { AgentLabels.InProgress, AgentLabels.Done }, AgentLabels.Done)]
+    [InlineData(new[] { AgentLabels.InProgress, AgentLabels.Done }, new[] { AgentLabels.InProgress }, AgentLabels.Next)]
+    public async Task Sweep_PullRequestLabelsChangedSinceTheListing_UsesTheCurrentLabels(
+        string[] listed, string[] current, string expected)
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupRepositoryProvider(
+            "repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77", listed)));
+        repoProvider
+            .Setup(p => p.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BuildPullRequest("77", current));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Succeeded, AgentLabels.Next);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyOnlySwapIsOnPullRequest("repo-1", "77", expected);
+    }
+
+    /// <summary>A timeout of the provider, with the sweep not cancelled, is a failed read like any other.</summary>
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task Sweep_PullRequestWhoseFreshReadThrows_IsSkippedWithAWarning(Type exceptionType)
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupTwoPullRequests();
+        repoProvider
+            .Setup(p => p.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()))
+            .ThrowsAsync((Exception)Activator.CreateInstance(exceptionType)!);
+
+        var (service, sink) = CreateServiceWithCapture();
+        await service.SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyOnlyTheSecondPullRequestIsSwapped(repoProvider);
+        var warning = sink.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Warning).Subject;
+        ((ScalarValue)warning.Properties["Identifier"]).Value.Should().Be("77");
+        warning.Exception.Should().BeOfType(exceptionType);
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestThatIsNoLongerOpen_IsSkipped()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupTwoPullRequests();
+        repoProvider
+            .Setup(p => p.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PullRequestSummary?)null);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyOnlyTheSecondPullRequestIsSwapped(repoProvider);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(AgentLabels.Done)]
+    [InlineData(AgentLabels.Rework)]
+    public async Task Sweep_PullRequestThatNoLongerHasInProgress_IsSkipped(string? remainingLabel)
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupTwoPullRequests();
+        repoProvider
+            .Setup(p => p.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BuildPullRequest("77", remainingLabel is null ? [] : [remainingLabel]));
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyOnlyTheSecondPullRequestIsSwapped(repoProvider);
+    }
+
+    [Fact]
+    public async Task Sweep_CancelledDuringTheFreshRead_PropagatesCancellation()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupRepositoryProvider(
+            "repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        var readToken = CancellationToken.None;
+        repoProvider
+            .Setup(p => p.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()))
+            .Returns((int _, CancellationToken ct) =>
+            {
+                // Cancelled here, not before the sweep, so that the read is reached.
+                readToken = ct;
+                _cts.Cancel();
+                return Task.FromException<PullRequestSummary?>(new OperationCanceledException(ct));
+            });
+
+        var act = () => CreateService().SweepOnceForTestAsync(_cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        repoProvider.Verify(p => p.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()), Times.Once);
+        readToken.IsCancellationRequested.Should().BeTrue("the read must receive the sweep's token");
+        VerifyNoPullRequestSwap("a cancelled sweep must not swap");
+    }
+
+    /// <summary>The warning for a lost completion is for issues only.</summary>
+    [Fact]
+    public async Task Sweep_PullRequestWhoseCompletionWasLost_LogsTheSwapAsInformation()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Succeeded);
+
+        var (service, sink) = CreateServiceWithCapture();
+        await service.SweepOnceForTestAsync(CancellationToken.None);
+
+        var recovery = sink.Events.Should().ContainSingle(e => e.Properties.ContainsKey("Label")).Subject;
+        recovery.Level.Should().Be(LogEventLevel.Information);
+        ((ScalarValue)recovery.Properties["Label"]).Value.Should().Be(AgentLabels.Done);
     }
 
     // ── Sweep loop ───────────────────────────────────────────────────────
@@ -3708,6 +3968,45 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             because);
     }
 
+    /// <summary>The pull request gets <paramref name="label"/> in the one label swap of the whole sweep.</summary>
+    private void VerifyOnlySwapIsOnPullRequest(string repoProviderId, string identifier, string label)
+    {
+        VerifyPullRequestSwap(repoProviderId, identifier, label);
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<string>(),
+                It.IsAny<LabelTargetKind>(),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    private void VerifyLatestOutcomeReads(string identifier, Times times)
+    {
+        _mockWorkItemClient.Verify(
+            w => w.GetLatestOutcomeAsync(
+                It.Is<IssueIdentifier>(i => i.Value == identifier),
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<CancellationToken>()),
+            times);
+    }
+
+    /// <summary>Pull requests 77 and 78 of repo-1, both with agent:state:in-progress and a Succeeded latest run.</summary>
+    private Mock<IRepositoryProvider> SetupTwoPullRequests()
+    {
+        SetupLatestOutcomeAnyIdentifier("repo-1", WorkItemStatus.Succeeded);
+        return SetupRepositoryProvider(
+            "repo-1",
+            PullRequestPage(1, hasMore: false, BuildPullRequest("77"), BuildPullRequest("78")));
+    }
+
+    private void VerifyOnlyTheSecondPullRequestIsSwapped(Mock<IRepositoryProvider> repoProvider)
+    {
+        repoProvider.Verify(p => p.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()), Times.Once);
+        VerifyOnlySwapIsOnPullRequest("repo-1", "78", AgentLabels.Done);
+    }
+
     private void VerifyRepositoryConfigLookup()
     {
         _mockConfigClient.Verify(
@@ -3759,6 +4058,10 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
             .Returns((int page, int pageSize, IReadOnlyList<string>? labels, CancellationToken ct) =>
                 Task.FromResult(page == 1 || nextPage is null ? firstPage : nextPage!));
+        // The fresh read answers with the listed pull request; tests of the read itself set it up per number.
+        mock.Setup(p => p.GetOpenPullRequestAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((int number, CancellationToken _) => Task.FromResult(
+                firstPage.Items.Concat(nextPage?.Items ?? []).FirstOrDefault(pr => pr.Number == number)));
         mock.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
         return mock;
     }

@@ -153,10 +153,6 @@ public sealed class AgentHubFacade : IAgentHubFacade
         => _runService.AppendChatEntry(jobId.Value, entry);
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<ChatEntry>> GetChatHistoryAsync(JobId jobId)
-        => _runService.GetChatHistoryAsync(jobId.Value);
-
-    /// <inheritdoc />
     public void AppendQualityGateReport(JobId jobId, QualityGateReport report)
         => _runService.AppendQualityGateReport(jobId.Value, report);
 

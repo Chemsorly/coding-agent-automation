@@ -390,7 +390,7 @@ public class PostgresConfigurationStoreContractTests : ConfigurationStoreContrac
     protected override IConfigurationStore CreateStore()
     {
         var factory = new ContractTestDbContextFactory(_dbOptions);
-        return new PostgresConfigurationStore(factory, cacheTtl: TimeSpan.FromMilliseconds(1));
+        return new PostgresConfigurationStore(factory);
     }
 
     public override void Dispose()

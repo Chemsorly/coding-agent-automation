@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using CodingAgent.Orchestration.Dispatch;
 using CodingAgent.Pipeline.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -9,8 +8,7 @@ namespace CodingAgent.Orchestration.UnitTests;
 
 /// <summary>
 /// Verifies that <see cref="TokenVendingServiceCollectionExtensions.AddTokenVendingCore"/>
-/// registers exactly the four services it is documented to register, and does not
-/// register <see cref="ILabelSwapService"/> (which is an API-only service).
+/// registers exactly the four services it is documented to register.
 /// </summary>
 public sealed class TokenVendingCoreRegistrationTests
 {
@@ -92,20 +90,6 @@ public sealed class TokenVendingCoreRegistrationTests
 
         provider.GetService<ILabelService>()
             .Should().NotBeNull("ILabelService must be registered by AddTokenVendingCore");
-    }
-
-    [Fact]
-    public async Task AddTokenVendingCore_DoesNotRegisterILabelSwapService()
-    {
-        // Regression guard: ILabelSwapService is an API-only service (asymmetry invariant).
-        // AddTokenVendingCore must not register it — only the API's AddLabelServices does.
-        var services = BuildMinimalPrerequisites();
-        services.AddTokenVendingCore();
-
-        await using var provider = services.BuildServiceProvider();
-
-        provider.GetService<ILabelSwapService>()
-            .Should().BeNull("ILabelSwapService is API-only and must never be registered by AddTokenVendingCore");
     }
 
     [Fact]

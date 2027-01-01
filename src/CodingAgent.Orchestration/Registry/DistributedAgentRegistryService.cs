@@ -77,17 +77,6 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     // on service shutdown. See .NET Specialist review WARNING @ DistributedAgentRegistryService.cs:71.
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _heartbeatLocks = new();
 
-    // Cached snapshot of all agents, refreshed by GetAllAgentsAsync and write paths.
-    // Used by GetByAgentId (cross-replica fallback) and async callers that want fresh Redis data
-    // without waiting for a full cross-replica read. Write paths (Register, TransitionStatusAsync)
-    // keep this cache current so the OTel gauges (GetBusyAgentCount) see timely data between
-    // the Redis-backed sync reads that fully refresh it.
-    private volatile IReadOnlyList<AgentEntry> _allAgentsCache = [];
-
-    // Serialises mutations to _allAgentsCache from write paths. Read-side uses the volatile field
-    // directly (lock-free read, lock-protected write).
-    private readonly object _cacheUpdateLock = new();
-
     // Internal hooks for test determinism: fire-and-forget tasks are stored here so tests can
     // await them instead of using Thread.Sleep. Not used in production code paths.
     internal Task LastHeartbeatTask { get; private set; } = Task.CompletedTask;
@@ -288,9 +277,10 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // All other fields must come from the freshly-built `entry` to reflect the new registration.
         // When preserving a non-null ActiveJobId we also force Status=Busy and carry BusySince
         // forward: an agent carrying an active run must never be committed to the snapshot as Idle
-        // (that would expose it to GetIdleAgents() and create a double-booking vector). This fixes
-        // the CRITICAL gap identified in issue #2873 review where the old updateValueFactory
-        // preserved ActiveJobId but left Status=Idle from `entry`.
+        // (a heartbeat that re-registers from the snapshot would then put it into agents:idle and
+        // create a double-booking vector). This fixes the CRITICAL gap identified in issue #2873
+        // review where the old updateValueFactory preserved ActiveJobId but left Status=Idle from
+        // `entry`.
         // NOTE (WARNING issue #2873 review): B2 updateValueFactory preserves current.ActiveJobId
         // whenever it is non-null, but does NOT distinguish between a legitimately orphan-restored
         // ActiveJobId and a stale value from a prior run where UpdateAgentFieldAsync("activeJobId",null)
@@ -320,11 +310,6 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
                         Status = AgentStatus.Busy,
                         BusySince = entry.BusySince ?? now
                     });
-
-        // Update the all-agents cache so GetAllAgents()/GetIdleAgents() sync overloads see the new entry.
-        // Use committedEntry (the value actually stored) rather than entry, so the cache reflects any
-        // ActiveJobId that was preserved by the B2 updateValueFactory.
-        UpdateAllAgentsCache(committedEntry);
 
         return committedEntry;
     }
@@ -410,9 +395,6 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         {
             _connectionIndex.TryRemove(fallbackConnectionId, out _);
         }
-
-        // Remove from the all-agents cache so sync read overloads don't return the deregistered agent.
-        RemoveFromAllAgentsCache(agentId.Value);
 
         // The Redis removals run BEFORE _localSnapshot is cleared (issue #4250). Clearing the snapshot
         // first left a window in which a concurrent Register repopulated it and then had its freshly
@@ -694,11 +676,12 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // Sentinel is detected by RegisteredAt == DateTimeOffset.MinValue (never valid for a
         // real registration) so we avoid a captured-nullable pattern that Sonar flags as S2583.
         // NOTE: the sentinel is momentarily visible in _localSnapshot between AddOrUpdate return
-        // and TryRemove. A concurrent GetByConnectionId or GetAllAgents reader in that window
-        // would see a sentinel AgentEntry (RegisteredAt=MinValue, Status=default, ActiveJobId=null,
-        // ConnectionId=""). GetByConnectionId would not match it (ConnectionId is empty), so the
-        // practical risk is low, but the window is real. Full atomicity would require a dedicated
-        // per-agent lock around AddOrUpdate+TryRemove, which is out of scope for this fix. (.NET specialist WARNING, issue #2873)
+        // and TryRemove. A concurrent GetByConnectionId reader in that window would see a sentinel
+        // AgentEntry (RegisteredAt=MinValue, Status=default, ActiveJobId=null, ConnectionId="").
+        // The practical risk is low, because DeregisterAsync removes the _connectionIndex entry
+        // before it clears the snapshot, but the window is real. Full atomicity would require a
+        // dedicated per-agent lock around AddOrUpdate+TryRemove, which is out of scope for this fix.
+        // (.NET specialist WARNING, issue #2873)
         var committed = _localSnapshot.AddOrUpdate(
             agentId,
             addValueFactory: CreateDeregistrationRaceSentinel,
@@ -708,13 +691,8 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
                 var da = newStatus == AgentStatus.Disconnected ? now : (DateTimeOffset?)null;
                 return current with { Status = newStatus, BusySince = bs, DisconnectedAt = da };
             });
-        if (!RemoveSentinelIfDeregistrationRace(_localSnapshot, agentId, committed,
-                "TransitionStatusAsync", _logger))
-        {
-            // Keep all-agents cache in sync so GetIdleAgents()/GetAllAgents() sync overloads
-            // return up-to-date status without hitting Redis.
-            UpdateAllAgentsCache(committed);
-        }
+        RemoveSentinelIfDeregistrationRace(_localSnapshot, agentId, committed,
+            "TransitionStatusAsync", _logger);
     }
 
     // ── Lookups ───────────────────────────────────────────────────────
@@ -725,8 +703,8 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         ArgumentNullException.ThrowIfNull(agentId.Value);
         // Always read from Redis to guarantee cross-replica visibility and reflect
         // deregistrations / TTL expirations that have occurred since the last snapshot write.
-        // The snapshot/cache shortcut was removed because it broke cross-replica tests:
-        //   - Agents registered on another replica are absent from _localSnapshot/_allAgentsCache.
+        // The snapshot shortcut was removed because it broke cross-replica tests:
+        //   - Agents registered on another replica are absent from _localSnapshot.
         //   - Deregister on a non-owning replica cannot clear the owning replica's _localSnapshot.
         //   - Status transitions on another replica are not reflected in the local snapshot.
         // Use GetByAgentIdAsync for async callers that can avoid the sync-over-async pattern.
@@ -775,121 +753,24 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     /// <inheritdoc />
     public IReadOnlyList<AgentEntry> GetIdleAgents()
     {
-        // Read from Redis — ensures cross-replica visibility (agents registered on other replicas
-        // are not in this replica's _allAgentsCache until a write path populates it).
-        // GetIdleAgentsAsync also refreshes the cache as a side-effect.
+        // Read from Redis, so agents registered on other replicas are visible.
         return GetIdleAgentsAsync().GetAwaiter().GetResult(); // Safe: ThreadPool context only
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<AgentEntry>> GetIdleAgentsAsync(CancellationToken ct = default)
-    {
-        var members = await _store.SetMembersAsync(AgentsIdleKey, ct);
-        if (members.Length == 0) return Array.Empty<AgentEntry>();
-
-        // Fire all HGETALL before awaiting any — StackExchange.Redis queues them into a single
-        // pipeline flush, reducing N sequential round-trips to approximately 1.
-        var tasks = members.Select(id => _store.HashGetAllAsync(AgentKey(id), ct)).ToArray();
-        var results = await Task.WhenAll(tasks);
-
-        var list = new List<AgentEntry>(results.Length);
-        foreach (var hash in results)
-        {
-            if (hash.Length == 0) continue; // TTL expired, set not yet cleaned
-            var entry = HashToEntry(hash);
-            if (entry is not null) list.Add(entry);
-        }
-
-        var idleList = list.AsReadOnly();
-
-        // Merge idle results into the all-agents cache so GetAllAgents() stays reasonably fresh.
-        // This is a best-effort update; GetAllAgentsAsync provides a complete refresh.
-        // The merge-and-assign is wrapped in lock(_cacheUpdateLock) to serialise this assignment
-        // with concurrent Register/DeregisterAsync write paths (which also hold the lock), so that
-        // their cache updates cannot be silently overwritten by this assignment.
-        // KNOWN-STALENESS: The lock narrows but does not eliminate the resurrection race. The Redis
-        // reads (SetMembersAsync + Task.WhenAll HGETALL) happen *before* the lock is acquired, so
-        // `list` may still contain a deregistered agent if DeregisterAsync runs after the idle-set
-        // fetch but before this lock entry. Concretely: (1) SetMembersAsync returns [A, B];
-        // (2) DeregisterAsync acquires lock, RemoveFromAllAgentsCache → cache=[B], releases lock,
-        // then removes A from Redis; (3) this lock is acquired, existing=[B], merged=[A,B] —
-        // agent-A is resurrected until the next write-path update. This residual staleness is
-        // acceptable: dispatch reads Redis directly (not this cache) so dispatch correctness is
-        // unaffected; the OTel gauge may transiently over-count but self-corrects on the next
-        // write-path update (Register, Deregister, or heartbeat). The lock prevents the
-        // write-overwrite race (a concurrent lock-protected Register/Deregister update being
-        // silently clobbered), which was the primary bug. No await inside the lock — only
-        // in-memory list operations after all Redis I/O is done.
-        lock (_cacheUpdateLock)
-        {
-            var idleIds = new HashSet<string>(list.Select(e => e.AgentId.Value));
-            var existing = _allAgentsCache;
-            var merged = existing
-                .Where(e => !idleIds.Contains(e.AgentId.Value))
-                .Concat(list)
-                .ToList()
-                .AsReadOnly();
-            _allAgentsCache = merged;
-        }
-
-        return idleList;
-    }
+    public Task<IReadOnlyList<AgentEntry>> GetIdleAgentsAsync(CancellationToken ct = default)
+        => ReadAgentsFromSetAsync(AgentsIdleKey, ct);
 
     /// <inheritdoc />
     public IReadOnlyList<AgentEntry> GetAllAgents()
     {
-        // Read from Redis — ensures cross-replica visibility (agents registered on other replicas
-        // are not in this replica's _allAgentsCache until a write path populates it).
-        // GetAllAgentsAsync also refreshes the cache as a side-effect.
+        // Read from Redis, so agents registered on other replicas are visible.
         return GetAllAgentsAsync().GetAwaiter().GetResult(); // Safe: ThreadPool context only
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<AgentEntry>> GetAllAgentsAsync(CancellationToken ct = default)
-    {
-        var members = await _store.SetMembersAsync(AgentsAllKey, ct);
-        if (members.Length == 0)
-        {
-            // Wrap under lock for the same reason as the main path: a concurrent Register
-            // that runs between SetMembersAsync returning empty and this assignment would have
-            // its cache update silently overwritten with an empty list.
-            // KNOWN-STALENESS: The lock does not prevent a Register that completed between
-            // SetMembersAsync returning [] and this lock acquisition from being wiped: (1)
-            // SetMembersAsync → []; (2) Register → lock → _allAgentsCache=[A] → release; (3) this
-            // lock → _allAgentsCache=[]. The agent disappears from sync reads until the next
-            // write-path update. Acceptable: dispatch reads Redis directly; OTel gauge self-corrects.
-            // NOTE (WARNING): A transient empty SetMembersAsync result (e.g. agents:all temporarily
-            // inconsistent, or a Redis blip) will also wipe the cache here — distinct from the
-            // concurrent-Register scenario above. If agents:all returns [] spuriously while live
-            // agents exist, _allAgentsCache is cleared and the OTel gauge will under-count until the
-            // next Register/Deregister/heartbeat write-path update. The "OTel gauge self-corrects"
-            // guarantee depends on a write-path update following promptly. Consider skipping the
-            // cache clear when the current cache is non-empty and the Redis result is unexpectedly
-            // empty (e.g. keep existing cache on empty-result rather than overwriting with []).
-            lock (_cacheUpdateLock) { _allAgentsCache = []; }
-            return Array.Empty<AgentEntry>();
-        }
-
-        // Fire all HGETALL before awaiting any — single pipeline flush.
-        var tasks = members.Select(id => _store.HashGetAllAsync(AgentKey(id), ct)).ToArray();
-        var results = await Task.WhenAll(tasks);
-
-        var list = new List<AgentEntry>(results.Length);
-        foreach (var hash in results)
-        {
-            if (hash.Length == 0) continue;
-            var entry = HashToEntry(hash);
-            if (entry is not null) list.Add(entry);
-        }
-
-        var readOnly = list.AsReadOnly();
-        // Wrap under lock so a concurrent Register/DeregisterAsync (which also acquires
-        // _cacheUpdateLock) cannot be silently overwritten by this full-replacement assignment.
-        // A Register that races between Task.WhenAll and this line would otherwise disappear
-        // from sync reads until the next write-path update.
-        lock (_cacheUpdateLock) { _allAgentsCache = readOnly; }
-        return readOnly;
-    }
+    public Task<IReadOnlyList<AgentEntry>> GetAllAgentsAsync(CancellationToken ct = default)
+        => ReadAgentsFromSetAsync(AgentsAllKey, ct);
 
     /// <inheritdoc />
     public int GetBusyAgentCount()
@@ -984,12 +865,6 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
                         $"DistributedAgentRegistryService.UpdateAgentFieldAsync: unexpected add path for agent {agentId.Value} — key was present at ContainsKey check"),
                     updateValueFactory: (_, current) => WithAgentField(current, field, value));
             }
-            // TODO: _allAgentsCache is NOT updated here. Fields written via this method (e.g. disabled,
-            // activeJobId) will not be reflected in GetAllAgents() / GetBusyAgentCount() sync reads until
-            // the next Register or TransitionStatusAsync call refreshes the entry via UpdateAllAgentsCache.
-            // For example, setting disabled=true will not be visible to GetAgentsByLabel or GetIdleAgents
-            // (sync overloads) until a write-path update occurs. Consider calling UpdateAllAgentsCache with
-            // the updated snapshot entry, consistent with TransitionStatusAsync which does both.
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1061,31 +936,28 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     // ── Helpers ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Atomically replaces or adds <paramref name="updated"/> in <see cref="_allAgentsCache"/>.
-    /// Called from write paths (Register, TransitionStatusAsync, UpdateAgentFieldAsync) so the
-    /// sync read overloads stay current without hitting Redis.
+    /// Reads the agents listed in the Redis set <paramref name="setKey"/>. A member whose hash has
+    /// expired is skipped.
     /// </summary>
-    private void UpdateAllAgentsCache(AgentEntry updated)
+    private async Task<IReadOnlyList<AgentEntry>> ReadAgentsFromSetAsync(string setKey, CancellationToken ct)
     {
-        var id = updated.AgentId.Value;
-        lock (_cacheUpdateLock)
-        {
-            var list = _allAgentsCache.Where(e => e.AgentId.Value != id).Append(updated).ToList().AsReadOnly();
-            _allAgentsCache = list;
-        }
-    }
+        var members = await _store.SetMembersAsync(setKey, ct);
+        if (members.Length == 0) return Array.Empty<AgentEntry>();
 
-    /// <summary>
-    /// Removes <paramref name="agentId"/> from <see cref="_allAgentsCache"/>.
-    /// Called from <see cref="DeregisterAsync"/>.
-    /// </summary>
-    private void RemoveFromAllAgentsCache(string agentId)
-    {
-        lock (_cacheUpdateLock)
+        // Fire all HGETALL before awaiting any — StackExchange.Redis queues them into a single
+        // pipeline flush, reducing N sequential round-trips to approximately 1.
+        var tasks = members.Select(id => _store.HashGetAllAsync(AgentKey(id), ct)).ToArray();
+        var results = await Task.WhenAll(tasks);
+
+        var list = new List<AgentEntry>(results.Length);
+        foreach (var hash in results)
         {
-            var list = _allAgentsCache.Where(e => e.AgentId.Value != agentId).ToList().AsReadOnly();
-            _allAgentsCache = list;
+            if (hash.Length == 0) continue; // TTL expired, set not yet cleaned
+            var entry = HashToEntry(hash);
+            if (entry is not null) list.Add(entry);
         }
+
+        return list.AsReadOnly();
     }
 
     private AgentEntry? GetAgentRaw(string agentId)
@@ -1140,8 +1012,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     /// Removes a deregistration-race sentinel from <paramref name="snapshot"/> and logs a debug
     /// message if the committed entry is a sentinel (i.e. <c>addValueFactory</c> fired because
     /// a concurrent <c>DeregisterAsync</c> removed the key between <c>ContainsKey</c> and
-    /// <c>AddOrUpdate</c>). Returns <c>true</c> if the sentinel was removed, <c>false</c> if the
-    /// normal <c>updateValueFactory</c> path ran.
+    /// <c>AddOrUpdate</c>). Does nothing if the normal <c>updateValueFactory</c> path ran.
     /// <para>
     /// The sentinel path cannot be exercised in unit tests without an internal race hook.
     /// Excluded from code coverage — see <see cref="CreateDeregistrationRaceSentinel"/>.
@@ -1149,7 +1020,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     /// </summary>
     [ExcludeFromCodeCoverage(Justification =
         "Sentinel removal for the concurrent-deregistration race — see CreateDeregistrationRaceSentinel.")]
-    private static bool RemoveSentinelIfDeregistrationRace(
+    private static void RemoveSentinelIfDeregistrationRace(
         ConcurrentDictionary<string, AgentEntry> snapshot,
         string agentId,
         AgentEntry committed,
@@ -1157,13 +1028,12 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         ILogger logger)
     {
         if (committed.RegisteredAt != DateTimeOffset.MinValue)
-            return false;
+            return;
 
         snapshot.TryRemove(new KeyValuePair<string, AgentEntry>(agentId, committed));
         logger.Debug(
             "{CallerName}: agent {AgentId} removed from snapshot concurrently; snapshot update skipped",
             callerName, agentId);
-        return true;
     }
 
     private static AgentEntry? HashToEntry(HashEntry[] hash)

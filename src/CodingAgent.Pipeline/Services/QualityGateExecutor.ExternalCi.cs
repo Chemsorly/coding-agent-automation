@@ -194,12 +194,7 @@ public partial class QualityGateExecutor
             ciGate = CiPollingCoordinator.BuildCiErrorGateResult(ExternalCiName, ex.Message);
         }
 
-        return new QualityGateReport
-        {
-            Compilation = report.Compilation,
-            Tests = report.Tests!, // null when Tests is null (build-only QGC / legacy deserialization path)
-            ExternalCi = ciGate
-        };
+        return report with { ExternalCi = ciGate, Timestamp = DateTime.UtcNow };
     }
 
     private static bool IsWorkflowFileRefusal(Exception ex) =>
@@ -471,26 +466,22 @@ public partial class QualityGateExecutor
     }
 
     /// <summary>
-    /// Constructs a <see cref="QualityGateReport"/> that preserves the <c>Compilation</c> and
-    /// <c>Tests</c> pass-through from <paramref name="report"/> and sets the <c>ExternalCi</c>
-    /// gate to the given <paramref name="passed"/> flag and <paramref name="details"/> string.
+    /// Returns a copy of <paramref name="report"/> with the <c>ExternalCi</c> gate set to the given
+    /// <paramref name="passed"/> flag and <paramref name="details"/> string.
     /// Used by the three terminal Build* methods to eliminate duplicate
     /// <c>new GateResult { GateName = ExternalCiName, ... }</c> initializers.
-    /// NOTE: <c>Tests = report.Tests</c> (no null-forgiving operator) is intentional — Tests may
-    /// be null from legacy deserialization of build-only QGC payloads; the null is preserved as-is.
     /// </summary>
     private static QualityGateReport WithExternalCiOutcome(
         QualityGateReport report, bool passed, string details) =>
-        new()
+        report with
         {
-            Compilation = report.Compilation,
-            Tests = report.Tests, // null when Tests is null (build-only QGC / legacy deserialization path)
             ExternalCi = new GateResult
             {
                 GateName = ExternalCiName,
                 Passed = passed,
                 Details = details
-            }
+            },
+            Timestamp = DateTime.UtcNow
         };
 
     /// <summary>
