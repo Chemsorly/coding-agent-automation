@@ -5,7 +5,6 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using Serilog;
 
 namespace CodingAgent.Infrastructure.Persistence.Stores;
@@ -13,8 +12,7 @@ namespace CodingAgent.Infrastructure.Persistence.Stores;
 /// <summary>
 /// EF Core-backed implementation of <see cref="IConfigurationStore"/>.
 /// Uses IDbContextFactory for singleton-safe context creation.
-/// PipelineConfiguration is cached permanently (invalidated on write).
-/// Other configs use short-lived cache with configurable TTL (default 30s).
+/// Every load reads the database: with two API replicas, a value cached in one would miss the other's writes.
 /// </summary>
 public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProfileStore
 {
@@ -22,60 +20,18 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     private static readonly JsonSerializerOptions JsonOptions = PipelineJsonOptions.Default;
 
     private readonly IDbContextFactory<PipelineDbContext> _dbFactory;
-    private MemoryCache _cache;
-    private readonly TimeSpan _cacheTtl;
     private readonly SemaphoreSlim _pipelineConfigLock = new(1, 1);
     private readonly SemaphoreSlim _projectLock = new(1, 1);
 
-    // Pipeline config cache. When CacheEnabled=true, populated on every load/save/update and cleared
-    // by InvalidateCaches(). When CacheEnabled=false, this field is never set and every read goes
-    // directly to the database; InvalidateCaches() assigns null, which is a no-op in that mode.
-    // TODO: The comment "cached permanently until write invalidates" that appeared here was accurate
-    // only for the CacheEnabled=true path. With CacheEnabled=false (as used by the API to prevent
-    // stale config across replicas) this field is intentionally unused. If the two-mode behaviour
-    // becomes confusing, consider splitting into CachingConfigurationStore / PassThroughConfigurationStore
-    // (see docs/internals/decisions.md for guidance on introducing new store abstractions).
-    private PipelineConfiguration? _pipelineConfigCache;
-
-    /// <inheritdoc />
-    public void InvalidateCaches()
-    {
-        _pipelineConfigCache = null;
-        // Swap to a fresh cache instance. Don't dispose the old one — concurrent readers
-        // may still hold a reference. GC will collect it after all references drain.
-        Interlocked.Exchange(ref _cache, new MemoryCache(new MemoryCacheOptions()));
-    }
-
-    // Cache keys
-    private const string ProviderCachePrefix = "providers_";
-    private const string ProfilesCacheKey = "agent_profiles";
-    private const string QualityGatesCacheKey = "quality_gates";
-    private const string ReviewersCacheKey = "reviewers";
-    private const string ProjectsCacheKey = "projects";
-    private const string AllTemplatesCacheKey = "all_templates";
-
-    public PostgresConfigurationStore(
-        IDbContextFactory<PipelineDbContext> dbFactory,
-        TimeSpan? cacheTtl = null)
+    public PostgresConfigurationStore(IDbContextFactory<PipelineDbContext> dbFactory)
     {
         _dbFactory = dbFactory;
-        // A null or non-positive TTL means "no caching" — skip _cache.Set entirely.
-        // TimeSpan.Zero is not valid for MemoryCache AbsoluteExpirationRelativeToNow
-        // (it throws ArgumentOutOfRangeException), so we treat <= 0 as a disabled signal
-        // rather than passing it to the cache.
-        _cacheTtl = cacheTtl ?? TimeSpan.FromSeconds(30);
-        _cache = new MemoryCache(new MemoryCacheOptions());
     }
-
-    private bool CacheEnabled => _cacheTtl > TimeSpan.Zero;
 
     // ── IPipelineConfigStore ─────────────────────────────────────────────
 
     public async Task<PipelineConfiguration> LoadPipelineConfigAsync(CancellationToken ct)
     {
-        if (CacheEnabled && _pipelineConfigCache is not null)
-            return _pipelineConfigCache;
-
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entity = await db.PipelineConfig.AsNoTracking().FirstOrDefaultAsync(ct);
 
@@ -97,7 +53,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             result = new PipelineConfiguration();
         }
 
-        if (CacheEnabled) _pipelineConfigCache = result;
         return result;
     }
 
@@ -128,7 +83,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             }
 
             await db.SaveChangesAsync(ct);
-            if (CacheEnabled) _pipelineConfigCache = config;
         }
         finally
         {
@@ -183,7 +137,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             }
 
             await db.SaveChangesAsync(ct);
-            if (CacheEnabled) _pipelineConfigCache = updated;
         }
         finally
         {
@@ -196,25 +149,18 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     public async Task<IReadOnlyList<ProviderConfig>> LoadProviderConfigsAsync(
         ProviderKind kind, CancellationToken ct)
     {
-        var cacheKey = ProviderCachePrefix + (int)kind;
-        if (_cache.TryGetValue(cacheKey, out IReadOnlyList<ProviderConfig>? cached) && cached is not null)
-            return cached;
-
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.ProviderConfigs
             .AsNoTracking()
             .Where(e => e.Kind == kind)
             .ToListAsync(ct);
 
-        var result = entities
+        return entities
             .Select(DeserializeProviderConfig)
             .Where(c => c is not null)
             .Cast<ProviderConfig>()
             .ToList()
             .AsReadOnly();
-
-        if (CacheEnabled) _cache.Set(cacheKey, result, _cacheTtl);
-        return result;
     }
 
     public async Task<ProviderConfig?> GetProviderConfigByIdAsync(
@@ -257,7 +203,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         }
 
         await db.SaveChangesAsync(ct);
-        InvalidateProviderCache(config.Kind);
     }
 
     public async Task DeleteProviderConfigAsync(string id, ProviderKind kind, CancellationToken ct)
@@ -275,29 +220,21 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             db.ProviderConfigs.Remove(entity);
             await db.SaveChangesAsync(ct);
         }
-
-        InvalidateProviderCache(kind);
     }
 
     // ── IAgentProfileStore ───────────────────────────────────────────────
 
     public async Task<IReadOnlyList<AgentProfile>> LoadAgentProfilesAsync(CancellationToken ct)
     {
-        if (_cache.TryGetValue(ProfilesCacheKey, out IReadOnlyList<AgentProfile>? cached) && cached is not null)
-            return cached;
-
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.AgentProfiles.AsNoTracking().ToListAsync(ct);
 
-        var result = entities
+        return entities
             .Select(e => DeserializeFromEntity<AgentProfile>(e.Configuration))
             .Where(p => p is not null)
             .Cast<AgentProfile>()
             .ToList()
             .AsReadOnly();
-
-        if (CacheEnabled) _cache.Set(ProfilesCacheKey, result, _cacheTtl);
-        return result;
     }
 
     public async Task SaveAgentProfileAsync(AgentProfile profile, CancellationToken ct)
@@ -328,7 +265,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         }
 
         await db.SaveChangesAsync(ct);
-        _cache.Remove(ProfilesCacheKey);
     }
 
     public async Task DeleteAgentProfileAsync(string id, CancellationToken ct)
@@ -345,8 +281,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             db.AgentProfiles.Remove(entity);
             await db.SaveChangesAsync(ct);
         }
-
-        _cache.Remove(ProfilesCacheKey);
     }
 
     // ── IQualityGateConfigStore ──────────────────────────────────────────
@@ -354,22 +288,15 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     public async Task<IReadOnlyList<QualityGateConfiguration>> LoadQualityGateConfigsAsync(
         CancellationToken ct)
     {
-        if (_cache.TryGetValue(QualityGatesCacheKey, out IReadOnlyList<QualityGateConfiguration>? cached)
-            && cached is not null)
-            return cached;
-
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.QualityGateConfigs.AsNoTracking().ToListAsync(ct);
 
-        var result = entities
+        return entities
             .Select(e => DeserializeFromEntity<QualityGateConfiguration>(e.Configuration))
             .Where(c => c is not null)
             .Cast<QualityGateConfiguration>()
             .ToList()
             .AsReadOnly();
-
-        if (CacheEnabled) _cache.Set(QualityGatesCacheKey, result, _cacheTtl);
-        return result;
     }
 
     public async Task SaveQualityGateConfigAsync(QualityGateConfiguration config, CancellationToken ct)
@@ -400,7 +327,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         }
 
         await db.SaveChangesAsync(ct);
-        _cache.Remove(QualityGatesCacheKey);
     }
 
     public async Task DeleteQualityGateConfigAsync(string id, CancellationToken ct)
@@ -417,8 +343,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             db.QualityGateConfigs.Remove(entity);
             await db.SaveChangesAsync(ct);
         }
-
-        _cache.Remove(QualityGatesCacheKey);
     }
 
     // ── IReviewerConfigStore ─────────────────────────────────────────────
@@ -426,17 +350,13 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     public async Task<IReadOnlyList<ReviewerConfiguration>> LoadReviewerConfigsAsync(
         CancellationToken ct)
     {
-        if (_cache.TryGetValue(ReviewersCacheKey, out IReadOnlyList<ReviewerConfiguration>? cached)
-            && cached is not null)
-            return cached;
-
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.ReviewerConfigs.AsNoTracking().ToListAsync(ct);
 
         // The row's key is the ID. Rows seeded before the defaults had GUID IDs carry
         // "default-reviewers" in their JSON under a random key; reading that ID made them impossible
         // to save or delete.
-        var result = entities
+        return entities
             .Select(e => DeserializeFromEntity<ReviewerConfiguration>(e.Configuration) is { } config
                 ? config with { Id = e.Id.ToString() }
                 : null)
@@ -444,9 +364,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             .Cast<ReviewerConfiguration>()
             .ToList()
             .AsReadOnly();
-
-        if (CacheEnabled) _cache.Set(ReviewersCacheKey, result, _cacheTtl);
-        return result;
     }
 
     public async Task SaveReviewerConfigAsync(ReviewerConfiguration config, CancellationToken ct)
@@ -477,7 +394,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         }
 
         await db.SaveChangesAsync(ct);
-        _cache.Remove(ReviewersCacheKey);
     }
 
     public async Task DeleteReviewerConfigAsync(string id, CancellationToken ct)
@@ -494,8 +410,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             db.ReviewerConfigs.Remove(entity);
             await db.SaveChangesAsync(ct);
         }
-
-        _cache.Remove(ReviewersCacheKey);
     }
 
     public async Task ResetReviewerConfigsToDefaultAsync(CancellationToken ct)
@@ -521,7 +435,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         }
 
         await db.SaveChangesAsync(ct);
-        _cache.Remove(ReviewersCacheKey);
     }
 
     // ── IProjectStore ────────────────────────────────────────────────────
@@ -531,23 +444,16 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
 
     public async Task<IReadOnlyList<PipelineProject>> LoadProjectsAsync(CancellationToken ct)
     {
-        if (_cache.TryGetValue(ProjectsCacheKey, out IReadOnlyList<PipelineProject>? cached)
-            && cached is not null)
-            return cached;
-
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.Projects.AsNoTracking().ToListAsync(ct);
         var membership = await LoadMembershipAsync(db, projectId: null, ct);
 
-        var result = entities
+        return entities
             .Select(e => DeserializeProject(e, membership))
             .Where(p => p is not null)
             .Cast<PipelineProject>()
             .ToList()
             .AsReadOnly();
-
-        if (CacheEnabled) _cache.Set(ProjectsCacheKey, result, _cacheTtl);
-        return result;
     }
 
     public async Task<PipelineProject?> GetProjectByIdAsync(ProjectId id, CancellationToken ct)
@@ -603,7 +509,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             }
 
             await db.SaveChangesAsync(ct);
-            InvalidateProjectCaches();
         }
         finally
         {
@@ -654,8 +559,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
 
             db.Projects.Remove(entity);
             await db.SaveChangesAsync(ct);
-            InvalidateProjectCaches();
-            InvalidateProviderCaches(connections);
         }
         finally
         {
@@ -687,28 +590,20 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
 
     public async Task<IReadOnlyList<PipelineJobTemplate>> LoadAllTemplatesAsync(CancellationToken ct)
     {
-        if (_cache.TryGetValue(AllTemplatesCacheKey, out IReadOnlyList<PipelineJobTemplate>? cached)
-            && cached is not null)
-            return cached;
-
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.PipelineJobTemplates.AsNoTracking().ToListAsync(ct);
 
-        var result = entities
+        return entities
             .Select(e => DeserializeFromEntity<PipelineJobTemplate>(e.Configuration))
             .Where(t => t is not null)
             .Cast<PipelineJobTemplate>()
             .ToList()
             .AsReadOnly();
-
-        if (CacheEnabled) _cache.Set(AllTemplatesCacheKey, result, _cacheTtl);
-        return result;
     }
 
     public async Task<bool> HasEnabledTemplatesAsync(CancellationToken ct)
     {
-        // Delegate to LoadAllTemplatesAsync so we benefit from the existing cache.
-        // The template list is already loaded in most request paths; this avoids a second DB round-trip.
+        // The template row has no Enabled column, so the templates' JSON has to be loaded.
         var all = await LoadAllTemplatesAsync(ct);
         return all.Any(t => t.Enabled);
     }
@@ -746,7 +641,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             }
 
             await db.SaveChangesAsync(ct);
-            InvalidateProjectCaches();
         }
         finally
         {
@@ -774,7 +668,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
 
             db.PipelineJobTemplates.Remove(entity);
             await db.SaveChangesAsync(ct);
-            InvalidateProjectCaches();
         }
         finally
         {
@@ -817,8 +710,6 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
 
             entity.ProjectId = targetGuid;
             await db.SaveChangesAsync(ct);
-            InvalidateProjectCaches();
-            InvalidateProviderCaches(moving);
         }
         finally
         {
@@ -940,22 +831,5 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         var rows = await query.Select(t => new { t.Id, t.ProjectId, t.Name }).ToListAsync(ct);
         return TemplateOrder.ByName(rows, r => r.Name, r => r.Id.ToString())
             .ToLookup(r => r.ProjectId, r => r.Id.ToString());
-    }
-
-    private void InvalidateProviderCache(ProviderKind kind)
-    {
-        _cache.Remove(ProviderCachePrefix + (int)kind);
-    }
-
-    private void InvalidateProviderCaches(IEnumerable<ProviderConfigEntity> changed)
-    {
-        foreach (var kind in changed.Select(c => c.Kind).Distinct())
-            InvalidateProviderCache(kind);
-    }
-
-    private void InvalidateProjectCaches()
-    {
-        _cache.Remove(ProjectsCacheKey);
-        _cache.Remove(AllTemplatesCacheKey);
     }
 }
