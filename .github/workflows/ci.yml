@@ -25,12 +25,15 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-      pull-requests: write
     container:
       image: mcr.microsoft.com/dotnet/sdk:11.0
+    outputs:
+      coverage: ${{ steps.coverage.outputs.summary }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Restore dependencies
         run: dotnet restore --verbosity quiet
@@ -53,16 +56,12 @@ jobs:
           title: Unit tests
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
-      - name: Post coverage to PR
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
-        with:
-          header: coverage-ci
-          path: CoverageReport/Summary.md
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/Summary.md') != '' }}
-
       - name: Write coverage to job summary
-        run: cat CoverageReport/Summary.md >> $GITHUB_STEP_SUMMARY
+        id: coverage
+        run: |
+          cat CoverageReport/Summary.md >> "$GITHUB_STEP_SUMMARY"
+          END="end-$(cat /proc/sys/kernel/random/uuid)"
+          { echo "summary<<$END"; cat CoverageReport/Summary.md; echo; echo "$END"; } >> "$GITHUB_OUTPUT"
         if: ${{ always() && hashFiles('CoverageReport/Summary.md') != '' }}
 
       # TODO: Reactivate on next billing cycle (storage budget exhausted)
@@ -72,6 +71,21 @@ jobs:
       #     name: test-results
       #     path: TestResults
       #   if: ${{ always() }}
+
+  # Its own job: the only one of this workflow that writes to the pull request.
+  coverage-comment:
+    needs: [build-and-test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.build-and-test.outputs.coverage != '' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post coverage to PR
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: coverage-ci
+          message: ${{ needs.build-and-test.outputs.coverage }}
 
   # Migration integrity — applies all EF migrations from scratch against a real Postgres
   # container (via Testcontainers) and asserts that the compiled model matches the migration
