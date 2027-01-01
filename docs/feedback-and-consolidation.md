@@ -121,7 +121,7 @@ Automatic runs record `InitiatedBy = "consolidation:auto"`, visible in the Initi
 
 ### Consolidation Page
 
-The page is reached through the "Consolidation" item in the sidebar navigation. It displays:
+The page is reached through the "Consolidation" item in the sidebar navigation. The page follows the project switcher: with a project selected it shows that project's pipelines and runs, and a shared brain shows up for every project that uses it. It displays:
 
 - A Brains table (one row per brain: who uses it, last review, automatic start, button)
 - A Refactoring scans table (one row per pipeline with its project)
