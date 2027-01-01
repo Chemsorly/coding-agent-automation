@@ -99,7 +99,7 @@ public class OnboardingChecklistComponentTests : BunitContext
             .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         // After OnAfterRenderAsync runs, component should be hidden
-        cut.WaitForState(() => !cut.Markup.Contains("Getting Started"), TimeSpan.FromSeconds(1));
+        cut.WaitForState(() => !cut.Markup.Contains("Getting Started"));
         Assert.DoesNotContain("Getting Started", cut.Markup);
     }
 

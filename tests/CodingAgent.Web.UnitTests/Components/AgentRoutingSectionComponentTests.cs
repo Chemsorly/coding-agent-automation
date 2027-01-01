@@ -191,7 +191,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='model-list-update-kiro']").Click();
 
-        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-count-kiro']").TextContent.Should().Be("3 models"), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-count-kiro']").TextContent.Should().Be("3 models"));
         _statuses.Should().Contain(("3 models for Kiro.", false));
     }
 
@@ -223,7 +223,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='model-list-update-claude-subscription']").Click();
 
-        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)));
     }
 
     // PR review: a failure the API did not store (409, 400, auth) is not shown on the row as "Last update failed".
@@ -237,8 +237,8 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='model-list-update-claude-subscription']").Click();
 
-        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)), TimeSpan.FromSeconds(5));
-        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-claude-subscription']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)));
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-claude-subscription']").Should().ContainSingle());
         cut.FindAll("[data-testid='model-list-error-claude-subscription']").Should().BeEmpty();
         _settings.Verify(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>()), Times.Exactly(2), "the row reloads what the API stored");
     }
@@ -266,7 +266,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         tokens["kiro"].IsCancellationRequested.Should().BeTrue();
         tokens["claude-subscription"].IsCancellationRequested.Should().BeFalse();
-        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-kiro']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-kiro']").Should().ContainSingle());
         cut.FindAll("[data-testid='model-list-cancel-claude-subscription']").Should().ContainSingle("Claude's update goes on");
 
         cut.Find("[data-testid='route-model-default']").Change("auto");
