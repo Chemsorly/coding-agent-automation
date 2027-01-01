@@ -414,19 +414,18 @@ public class ProviderBusyRetryTests
             ResumeSessionId = "session-9",
             ImagePaths = ["/images/a.png", "/images/b.png"],
             EnvironmentVariables = new Dictionary<string, string> { ["TOKEN_NAME"] = "value" },
-            EffortOverride = AgentEffortLevel.High
+            EffortOverride = AgentEffortLevel.High,
+            UseLightTier = true
         };
 
         var retried = ProviderBusyRetry.BuildRetryRequest(original);
 
+        // A property the original leaves at its default would be equal on both sides even if the copy lost it.
+        var unset = new AgentRequest { Prompt = "", WorkspacePath = "" };
+        foreach (var property in typeof(AgentRequest).GetProperties().Where(p => p.CanWrite))
+            property.GetValue(original).Should().NotBe(property.GetValue(unset), "the fixture sets {0}", property.Name);
         retried.Should().NotBeSameAs(original);
-        retried.WorkspacePath.Should().Be("/ws-copy");
-        retried.Timeout.Should().Be(TimeSpan.FromMinutes(7));
-        retried.UseResume.Should().BeTrue();
-        retried.ResumeSessionId.Should().Be("session-9");
-        retried.ImagePaths!.Should().Equal("/images/a.png", "/images/b.png");
-        retried.EnvironmentVariables!.Should().BeEquivalentTo(new Dictionary<string, string> { ["TOKEN_NAME"] = "value" });
-        retried.EffortOverride.Should().Be(AgentEffortLevel.High);
+        retried.Should().Be(original with { Prompt = ProviderBusyRetry.RetryNote + OriginalPrompt });
     }
 
     [Theory]
@@ -517,6 +516,14 @@ public class ProviderBusyRetryTests
             null!, FreshRequest(), TimeSpan.Zero, beforeRetry: null, CancellationToken.None);
 
         (await act.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be("attempt");
+    }
+
+    [Fact]
+    public void BuildRetryRequest_Null_Throws()
+    {
+        Action act = () => ProviderBusyRetry.BuildRetryRequest(null!);
+
+        act.Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("original");
     }
 
     // ── IsProviderBusy ─────────────────────────────────────────────────────────
