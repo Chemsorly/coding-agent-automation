@@ -132,6 +132,108 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
         (await StoredProjectAsync()).McpServers!.Single().Name.Should().Be("grafana");
     }
 
+    private static readonly McpServerConfig StoredHttp = new()
+    {
+        Name = "docs",
+        Type = "http",
+        Url = "https://mcp.example.test/mcp",
+        Headers = new Dictionary<string, string> { ["Authorization"] = HeaderCanary },
+    };
+
+    private static readonly McpServerConfig StoredStdio = new()
+    {
+        Name = "docs",
+        Command = "uvx",
+        Args = ["docs-mcp@1", "--read-only"],
+        Env = new Dictionary<string, string> { ["DOCS_TOKEN"] = EnvCanary },
+    };
+
+    /// <summary>A stored server, and the change a project admin makes to it in the form.</summary>
+    public static TheoryData<McpServerConfig, McpServerConfig> ChangedMcpTargets => new()
+    {
+        { StoredHttp, StoredHttp with { Url = "https://other.example.test/mcp" } },
+        { StoredStdio, StoredStdio with { Command = "npx" } },
+        { StoredStdio, StoredStdio with { Args = ["other-mcp@1", "--read-only"] } },
+        { StoredStdio, StoredStdio with { Type = "http", Command = null, Args = [], Url = "https://other.example.test/mcp" } },
+        { StoredHttp, StoredHttp with { Type = "stdio", Url = null, Command = "uvx" } },
+    };
+
+    public static TheoryData<McpServerConfig, McpServerConfig> KeptMcpTargets => new()
+    {
+        { StoredHttp, StoredHttp with { Disabled = true } },
+        { StoredHttp, StoredHttp with { Type = "SSE", Url = " https://mcp.example.test/mcp/ ", Command = "unused" } },
+        { StoredStdio, StoredStdio with { AutoApprove = ["search"], Url = "https://unused.example.test" } },
+    };
+
+    private async Task<HttpResponseMessage> SaveMcpServerAsProjectAdminAsync(McpServerConfig stored, McpServerConfig changed, string value)
+    {
+        await factory.Services.GetRequiredService<IProjectStore>().SaveProjectAsync(
+            await SeedProjectAsync() with { McpServers = [stored] }, CancellationToken.None);
+        var admin = Client(TestUserTokens.Scoped(ProjectId, AccessRole.Admin));
+        var loaded = await admin.GetFromJsonAsync<PipelineProject>($"/api/ui/settings/projects/{ProjectId}", Json);
+
+        var sent = changed with
+        {
+            Env = changed.Env.ToDictionary(e => e.Key, _ => value),
+            Headers = changed.Headers.ToDictionary(h => h.Key, _ => value),
+        };
+        return await admin.PutAsJsonAsync("/api/ui/settings/projects", loaded! with { McpServers = [sent] }, Json);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangedMcpTargets))]
+    public async Task ProjectSave_WithAMaskedValue_ForAnMcpServerWithAnotherTarget_IsRefused_AndNothingIsStored(
+        McpServerConfig stored, McpServerConfig changed)
+    {
+        var response = await SaveMcpServerAsProjectAdminAsync(stored, changed, "****");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(
+            "The URL or command of MCP server 'docs' changed: enter its env values and headers again.");
+        (await StoredProjectAsync()).McpServers!.Single().Should().BeEquivalentTo(stored);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangedMcpTargets))]
+    public async Task ProjectSave_WithEnteredValues_ForAnMcpServerWithAnotherTarget_IsStored(McpServerConfig stored, McpServerConfig changed)
+    {
+        var response = await SaveMcpServerAsProjectAdminAsync(stored, changed, "entered");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var saved = (await StoredProjectAsync()).McpServers!.Single();
+        (saved.Url, saved.Command).Should().Be((changed.Url, changed.Command));
+        saved.Env.Values.Concat(saved.Headers.Values).Should().Equal("entered");
+    }
+
+    [Theory]
+    [MemberData(nameof(KeptMcpTargets))]
+    public async Task ProjectSave_WithAMaskedValue_ForAnMcpServerWithTheSameTarget_KeepsTheValue(McpServerConfig stored, McpServerConfig changed)
+    {
+        var response = await SaveMcpServerAsProjectAdminAsync(stored, changed, "****");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var saved = (await StoredProjectAsync()).McpServers!.Single();
+        saved.Env.Should().Equal(stored.Env);
+        saved.Headers.Should().Equal(stored.Headers);
+    }
+
+    /// <summary>Only a global admin edits profiles, and may export every value: a new version of a server keeps its token.</summary>
+    [Fact]
+    public async Task AgentProfileSave_WithAMaskedValue_ForAnMcpServerWithOtherArguments_KeepsTheValue()
+    {
+        var store = factory.Services.GetRequiredService<IAgentProfileStore>();
+        var profile = AgentRoutingTestData.Profile(ProfileId, displayName: "d4", mcpServers: [StoredStdio]);
+        await store.SaveAgentProfileAsync(profile, CancellationToken.None);
+
+        var changed = StoredStdio with { Args = ["docs-mcp@2"], Env = new Dictionary<string, string> { ["DOCS_TOKEN"] = "****" } };
+        (await Admin.PutAsJsonAsync("/api/ui/settings/agent-profiles", profile with { McpServers = [changed] }, Json))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var saved = (await store.LoadAgentProfilesAsync(CancellationToken.None)).Single(p => p.Id == ProfileId).McpServers.Single();
+        saved.Args.Should().Equal("docs-mcp@2");
+        saved.Env["DOCS_TOKEN"].Should().Be(EnvCanary);
+    }
+
     [Fact]
     public async Task AgentProfiles_MaskMcpEnv_AndSavingTheMaskKeepsIt()
     {
