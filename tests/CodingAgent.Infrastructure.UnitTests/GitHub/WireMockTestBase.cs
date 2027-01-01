@@ -103,6 +103,25 @@ public abstract class WireMockTestBase : IAsyncDisposable
             .RespondWith(response);
     }
 
+    /// <summary>Answers the first matching request with a 502 and every later one with <paramref name="statusCode"/>.</summary>
+    protected void StubBadGatewayOnce(IRequestBuilder request, int statusCode, object responseBody)
+    {
+        const string scenario = "bad-gateway-once";
+        const string failed = "failed";
+
+        Server.Given(request)
+            .InScenario(scenario)
+            .WillSetStateTo(failed)
+            .RespondWith(Response.Create().WithStatusCode(502));
+        Server.Given(request)
+            .InScenario(scenario)
+            .WhenStateIs(failed)
+            .RespondWith(Response.Create()
+                .WithStatusCode(statusCode)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody(JsonSerializer.Serialize(responseBody, JsonOptions)));
+    }
+
     /// <summary>Stubs a DELETE endpoint.</summary>
     protected void StubDelete(string path, int statusCode = 200)
     {

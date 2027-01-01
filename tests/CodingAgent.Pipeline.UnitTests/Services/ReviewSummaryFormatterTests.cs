@@ -182,6 +182,55 @@ public class ReviewSummaryFormatterTests
         result.Should().NotContain("Model:");
     }
 
+    // ─── ReviewFindingsFormatter: inline comment notice ────────────────────────
+
+    [Fact]
+    public void ReviewFindingsFormatter_ShouldNotDeriveAnInlineCommentNoticeFromTheRun()
+    {
+        // The step passes the notice for each submit; the run only records what happened.
+        var run = CreateRunWithSummaries("Change.", "Verdict.");
+        run.InlineCommentsPosted = 3;
+        run.InlineCommentsDegraded = true;
+        run.InlineCommentsDegradedReason = "Inline submission failed: 422 Validation Failed";
+
+        var result = ReviewFindingsFormatter.Format(run);
+
+        result.Should().NotContainEquivalentOf("inline comment").And.NotContain("422 Validation Failed");
+    }
+
+    [Fact]
+    public void ReviewFindingsFormatter_WithInlineCommentNotice_WritesItBetweenTheFindingsAndTheFooter()
+    {
+        var run = CreateRunWithSummaries("Change.", "Verdict.");
+        run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        {
+            Criteria = [new CriterionResult { Criterion = "Paginates", Status = CriterionStatus.Compliant }],
+            Summary = "1 of 1 criteria addressed."
+        };
+
+        var result = ReviewFindingsFormatter.Format(run, "The notice.");
+
+        // Without the blank line after it, Markdown reads the footer's --- as the underline of a heading.
+        var newLine = Environment.NewLine;
+        result.Should().EndWith(
+            $"*1 of 1 criteria addressed.*{newLine}{newLine}The notice.{newLine}{newLine}" +
+            $"---{newLine}*Automated code review via pipeline*{newLine}");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void ReviewFindingsFormatter_WithoutInlineCommentNotice_AddsNothing(string? notice)
+    {
+        var run = CreateRunWithSummaries("Change.", "Verdict.");
+
+        var result = ReviewFindingsFormatter.Format(run, notice);
+
+        result.Should().EndWith(
+            $"</details>{Environment.NewLine}{Environment.NewLine}" +
+            $"---{Environment.NewLine}*Automated code review via pipeline*{Environment.NewLine}");
+    }
+
     // ─── Helpers ───────────────────────────────────────────────────────────────
 
     private static PipelineRun CreateRunWithSummaries(string? changeSummary, string? verdictSummary)
