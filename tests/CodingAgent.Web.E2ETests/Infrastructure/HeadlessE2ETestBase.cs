@@ -227,7 +227,8 @@ public abstract class HeadlessE2ETestBase : IAsyncLifetime
         string agentSelector = "kiro,dotnet",
         int timeoutSeconds = 3600,
         Guid? projectId = null,
-        bool routeByRepository = false)
+        bool routeByRepository = false,
+        WorkItemTaskType taskType = WorkItemTaskType.Implementation)
     {
         var workItemId = Guid.NewGuid();
         // Spec 056: dispatch routes the row, so its request is readable and its job template is routed: by the global
@@ -241,11 +242,11 @@ public abstract class HeadlessE2ETestBase : IAsyncLifetime
         db.WorkItems.Add(new WorkItemEntity
         {
             Id = workItemId,
-            TaskType = WorkItemTaskType.Implementation,
+            TaskType = taskType,
             IssueIdentifier = issueIdentifier,
             IssueProviderConfigId = "issue-e2e",
             Status = WorkItemStatus.Pending,
-            Payload = WorkItemTestData.RoutablePayload(WorkItemTaskType.Implementation, issueIdentifier, "issue-e2e", repo),
+            Payload = WorkItemTestData.RoutablePayload(taskType, issueIdentifier, "issue-e2e", repo),
             AgentSelector = agentSelector,
             CreatedAt = DateTimeOffset.UtcNow,
             TimeoutSeconds = timeoutSeconds,
