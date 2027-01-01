@@ -397,6 +397,43 @@ public class PostDecompositionPlanStepTests : IDisposable
         result!.Id.Should().Be("3");
     }
 
+    private static IssueComment MakeReviewComment(string id, int hoursAgo, bool withPlanMarker) => new()
+    {
+        Id = id,
+        Author = "bot",
+        Body = withPlanMarker
+            ? $"{CommentMarkers.EpicReview}\n{CommentMarkers.DecompositionPlan}\n\n### Missing sub-issues\n\n| # | Title |\n|---|---|\n| 1 | Missing |"
+            : $"{CommentMarkers.EpicReview}\n\nNo missing sub-issues",
+        CreatedAt = DateTime.UtcNow.AddHours(-hoursAgo),
+        IsVerified = true
+    };
+
+    private async Task AssertOlderPlanAndNewerReviewPostsNewPlanAsync(IssueComment review)
+    {
+        var olderPlan = MakePlanComment("5", hoursAgo: 2, isVerified: true);
+
+        var result = await ExecuteWithCommentsAsync(olderPlan, review);
+
+        result.Should().Be(StepResult.Continue);
+        _issueOps.Verify(x => x.PostCommentAsync("42",
+            It.Is<string>(body => body.Contains(CommentMarkers.DecompositionPlan)),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(x => x.UpdateCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never,
+            "neither the review nor the superseded plan may be overwritten");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NewestPlanIsAnEpicReview_PostsANewComment_AndLeavesTheReview()
+    {
+        await AssertOlderPlanAndNewerReviewPostsNewPlanAsync(MakeReviewComment("9", hoursAgo: 1, withPlanMarker: true));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NewestReviewHasNoPlan_PostsANewComment_AndLeavesTheOlderPlan()
+    {
+        await AssertOlderPlanAndNewerReviewPostsNewPlanAsync(MakeReviewComment("9", hoursAgo: 1, withPlanMarker: false));
+    }
+
     // ── Cap warning in plan comment ──────────────────────────────────────
 
     private static string BuildPlanWithSubIssueTable(int rowCount)

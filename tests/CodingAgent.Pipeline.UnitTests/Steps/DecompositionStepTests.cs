@@ -988,6 +988,62 @@ public sealed class DecompositionStepExecuteAsyncTests : IDisposable
         logEvent.Properties["AuthorVerified"].ToString().Should().Be("True");
     }
 
+    // ── Only the current plan reaches the agent ──────────────────────────
+
+    [Fact]
+    public async Task ExecuteAsync_FirstPlanAndReviewWithPlan_WritesOnlyTheReviewPlan()
+    {
+        var firstPlan = new IssueComment
+        {
+            Id = "plan-1",
+            Author = "bot",
+            Body = $"{CommentMarkers.DecompositionPlan}\n\n### First plan\n\n| # | Title |\n|---|---|\n| 1 | First-Plan-Sub-Issue |",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+            IsVerified = true
+        };
+        var review = new IssueComment
+        {
+            Id = "review-1",
+            Author = "bot",
+            Body = $"{CommentMarkers.EpicReview}\n{CommentMarkers.DecompositionPlan}\n\n### Missing sub-issues\n\n| # | Title | Scope |\n|---|---|---|\n| 1 | Review-Sub-Issue | Review scope |",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-1),
+            IsVerified = true
+        };
+        var context = BuildContext(comments: new List<IssueComment> { firstPlan, review });
+        SetupAgentSuccess();
+
+        var result = await new DecompositionStep().ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        var content = await File.ReadAllTextAsync(Path.Combine(_workspacePath, AgentWorkspacePaths.IssueContextFilePath));
+        content.Should().Contain("Review-Sub-Issue", "the review's plan table is the current plan");
+        content.Should().NotContain("First-Plan-Sub-Issue", "the first plan's table is superseded");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NewestReviewHasNoPlan_FailsBeforeAgent()
+    {
+        var firstPlan = MakePlanComment();
+        var review = new IssueComment
+        {
+            Id = "review-1",
+            Author = "bot",
+            Body = $"{CommentMarkers.EpicReview}\n\nNo missing sub-issues",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-1),
+            IsVerified = true
+        };
+        var context = BuildContext(comments: new List<IssueComment> { firstPlan, review });
+        SetupAgentSuccess();
+
+        var result = await new DecompositionStep().ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Stop);
+        context.Run.FailureReason.Should().Be(
+            "No approved decomposition plan found — the epic has no plan comment by a verified author, or a later epic review proposed no sub-issues.");
+        _agentProvider.Verify(
+            a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+    }
+
     private sealed class CollectingSink : Serilog.Core.ILogEventSink
     {
         public List<Serilog.Events.LogEvent> Events { get; } = [];
