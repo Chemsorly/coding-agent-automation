@@ -618,6 +618,7 @@ These return slim views of the configuration for pages outside Settings. They ne
 | `GET /api/ui/projects` | The projects the user can read, as `{ id, name, enabled }`, by name. A global reader gets all of them; a project-scoped user gets only its own. |
 | `GET /api/ui/projects/{projectId}/templates` | The project's job templates as `{ id, name, enabled }`. `404` when the user cannot read the project or it does not exist. |
 | `GET /api/ui/pipeline-settings` | `{ maxRetries, triageRetentionDays }`: global values, without project overrides. |
+| `GET /api/ui/pipeline-names` | The pipelines the user can read, disabled ones included, by name, as `{ id, name, enabled, projectName, issueProviderId, repoProviderId }`. A global reader gets all of them; a project-scoped user gets only the pipelines of readable projects. |
 | `GET /api/ui/pipelines` | The Pipelines page: `{ projects, templates, issueProviders, repoProviders, pipelineProviders, qualityGateConfigs, reviewerConfigs, agentProfiles, routes, maxRetries }`. Only the readable projects' templates (a template without a project only for global readers); projects carry only their id, name, enabled flag and template ids; templates, providers and agent profiles come with secrets masked. A template of a project the user does not administer also comes without its steering and with `****` as the command of each setup step. A project-scoped user gets only the providers their templates use, and empty quality gate and reviewer lists. `agentProfiles` is filled for a global `admin` only. `routes` maps each template ID to its resolved route per task type, as `{ taskType, profileName, tool, model, effort, source, jobTemplateKey, problem, credentialPausedText, fallbackText }`; `credentialPausedText` is the pause text when a credential of the route (of its model or its light model) is paused; `fallbackText` is set for a route with a fallback while Fallback routes is on, for example `Fallback: Claude key · claude-haiku-5-5 · low`; `source` is `Repository`, `GlobalTaskRow` or `GlobalDefault`. A route that does not resolve has only `problem`, the refusal text a work item would get. |
 
 ### Runs and work items (any role)
@@ -947,6 +948,7 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | GET | `/api/ui/projects` | User token | Projects the user can read |
 | GET | `/api/ui/projects/{projectId}/templates` | User token | Templates of a readable project |
 | GET | `/api/ui/pipeline-settings` | User token | Global settings pages outside Settings show |
+| GET | `/api/ui/pipeline-names` | User token | Pipelines the user can read, disabled ones included (by name) |
 | GET | `/api/ui/pipelines` | User token | The Pipelines page: readable projects' templates and the configuration the template table shows (secrets masked) |
 | GET | `/api/ui/runs`, `/api/ui/runs/{runId}` | User token | Run history and run detail (per project) |
 | POST | `/api/ui/runs/closed-issues` | User token | Which of the given runs have an issue that is closed or worked on again |
