@@ -28,7 +28,13 @@ public sealed class RepositoryPageBindingTests : BunitContext
     private readonly Mock<IUiProviderClient> _providers = new();
     private PipelineJobTemplate _template = new()
     {
-        Id = "t1", Name = "Api", RepoProviderId = "r1", IssueProviderId = "i1", PipelineProviderId = "c1", BrainProviderId = "g1", RequiredLabels = ["dotnet"]
+        Id = "t1",
+        Name = "Api",
+        RepoProviderId = "r1",
+        IssueProviderId = "i1",
+        PipelineProviderId = "c1",
+        BrainProviderId = "g1",
+        RequiredLabels = ["dotnet"]
     };
 
     private static ProviderConfig Connection(string id, ProviderKind kind, string? owner, RepositoryRole role = RepositoryRole.Work) =>
