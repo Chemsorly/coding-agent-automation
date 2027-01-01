@@ -2006,11 +2006,6 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             "Service should stop gracefully when cancelled while waiting for timer tick");
     }
 
-    // TODO: Inject TimeProvider (available in .NET 8+) into OrphanedLabelRecoveryService to enable
-    // testing actual periodic sweep execution without real wall-clock delays. With FakeTimeProvider,
-    // tests could advance time and verify that multiple sweeps occur at the configured interval.
-    // Currently, the 5-minute minimum interval makes it impractical to test multiple ticks in a unit test.
-
     [Fact]
     public async Task Sweep_SkipsRecentlyCompletedIssue_RaceConditionReproduction()
     {
@@ -3393,6 +3388,239 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             "only the successful PR swap must increment recoveredCount");
     }
 
+    // ── Sweep loop ───────────────────────────────────────────────────────
+
+    /// <summary>The reads of a sweep that no catch inside the sweep surrounds.</summary>
+    public enum SweepRead
+    {
+        Templates,
+        Projects,
+        RepositoryConfigs
+    }
+
+    [Theory]
+    [InlineData(SweepRead.Templates, SweepInterruption.LeaseLost, 1)]   // the initial sweep
+    [InlineData(SweepRead.Templates, SweepInterruption.CallTimeout, 1)]
+    [InlineData(SweepRead.Projects, SweepInterruption.LeaseLost, 1)]
+    [InlineData(SweepRead.Projects, SweepInterruption.CallTimeout, 1)]
+    [InlineData(SweepRead.RepositoryConfigs, SweepInterruption.LeaseLost, 1)]
+    [InlineData(SweepRead.RepositoryConfigs, SweepInterruption.CallTimeout, 1)]
+    [InlineData(SweepRead.Templates, SweepInterruption.LeaseLost, 2)]   // a sweep started by the timer
+    [InlineData(SweepRead.Templates, SweepInterruption.CallTimeout, 2)]
+    public async Task SweepCancelledWhileHostRuns_KeepsRunningAndSweepsAgain(
+        SweepRead read, SweepInterruption interruption, int interruptedSweep)
+    {
+        SetupIntervalConfig(30);
+        _mockProviderFactory
+            .Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()))
+            .Returns(() => EmptyProvider().Object);
+
+        var gate = new TermLeaderGate();
+        var sweeps = new SemaphoreSlim(0);
+        var reads = 0;
+        Task<T> Read<T>(T result, CancellationToken ct)
+        {
+            sweeps.Release();
+            return Interlocked.Increment(ref reads) == interruptedSweep
+                ? gate.Interrupt<T>(interruption, ct)
+                : Task.FromResult(result);
+        }
+
+        switch (read)
+        {
+            case SweepRead.Templates:
+                _mockConfigClient.Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+                    .Returns((CancellationToken ct) => Read<IReadOnlyList<PipelineJobTemplate>>(
+                        [new() { Id = "t1", Name = "T1", IssueProviderId = "provider-1", RepoProviderId = "repo-1" }], ct));
+                break;
+            case SweepRead.Projects:
+                _mockConfigClient.Setup(c => c.GetProjectsAsync(It.IsAny<CancellationToken>()))
+                    .Returns((CancellationToken ct) => Read<IReadOnlyList<PipelineProject>>([], ct));
+                break;
+            default:
+                _mockConfigClient
+                    .Setup(c => c.GetProviderConfigsWithSecretsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+                    .Returns((ProviderKind _, CancellationToken ct) => Read<IReadOnlyList<ProviderConfig>>([], ct));
+                break;
+        }
+
+        var time = new RecordingTimeProvider();
+        using var service = CreateLoopService(time, gate);
+        // One tick for each sweep up to the one after the interrupted sweep.
+        await time.StartAndTickAsync(service, sweeps, ticks: interruptedSweep);
+
+        service.ExecuteTask!.IsCompleted.Should().BeFalse("only stopping the host ends the service");
+        gate.LeaseLossCancelledCall.Should().Be(interruption == SweepInterruption.LeaseLost ? true : null,
+            "the call's token must be linked to the leader token");
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task SweepLoop_WithoutGracePeriod_WaitsSixtySeconds()
+    {
+        UseHostedServiceDefaults();
+        var time = new RecordingTimeProvider();
+
+        using var service = CreateLoopService(time, gracePeriod: TimeSpan.Zero);
+        await service.StartAsync(CancellationToken.None);
+
+        (await time.NextTimerAsync(service)).DueTime.Should().Be(TimeSpan.FromSeconds(60));
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(1, 5, 1)]
+    [InlineData(5, 5, 0)]
+    [InlineData(6, 6, 0)]
+    public async Task SweepInterval_IsReadFromTheConfig_WithAMinimumOfFiveMinutes(
+        int configuredMinutes, int expectedMinutes, int expectedWarnings)
+    {
+        UseHostedServiceDefaults();
+        SetupIntervalConfig(configuredMinutes);
+        var time = new RecordingTimeProvider();
+        var log = new CaptureSink();
+
+        using var service = CreateLoopService(time, logger: log.CreateLogger());
+        await service.StartAsync(CancellationToken.None);
+
+        (await time.PassGracePeriodAsync(service)).Should().Be(TimeSpan.FromMinutes(expectedMinutes));
+        log.Events.Count(e => e.Level == LogEventLevel.Warning).Should().Be(expectedWarnings);
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task SweepInterval_WhenTheConfigReadThrows_IsThirtyMinutes(Type exceptionType)
+    {
+        UseHostedServiceDefaults();
+        _mockConfigClient
+            .Setup(c => c.GetPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync((Exception)Activator.CreateInstance(exceptionType)!);
+        var time = new RecordingTimeProvider();
+        var log = new CaptureSink();
+
+        using var service = CreateLoopService(time, logger: log.CreateLogger());
+        await service.StartAsync(CancellationToken.None);
+
+        (await time.PassGracePeriodAsync(service)).Should().Be(TimeSpan.FromMinutes(30));
+        // The read's own fallback, not the base class's last resort, which would also give 30 minutes.
+        var warning = log.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Warning).Subject;
+        warning.MessageTemplate.Text.Should().Contain("failed to load config");
+        warning.Exception.Should().BeOfType(exceptionType);
+        var set = log.Events.Should().ContainSingle(e => e.MessageTemplate.Text.Contains("sweep interval set to")).Subject;
+        ((ScalarValue)set.Properties["Interval"]).Value.Should().Be(30);
+        service.ExecuteTask!.IsCompleted.Should().BeFalse();
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task StoppingTheHost_DuringASweep_EndsTheServiceWithoutAFault()
+    {
+        UseHostedServiceDefaults();
+        var sweepStarted = new CallSignal();
+        // Outside the tracker passes: their broad catches log a warning when the host stops.
+        _mockConfigClient
+            .Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .Returns(async (CancellationToken ct) =>
+            {
+                sweepStarted.Hit();
+                await Task.Delay(Timeout.Infinite, ct);
+                return [];
+            });
+        var log = new CaptureSink();
+
+        using var service = CreateLoopService(
+            TimeProvider.System, logger: log.CreateLogger(), gracePeriod: TimeSpan.FromMilliseconds(1));
+
+        var stopping = await BackgroundServiceRunner.StopHostAtAsync(service, sweepStarted.Reached, log);
+
+        ((ScalarValue)stopping.Properties["SweepName"]).Value.Should().Be("Orphaned label recovery");
+        ((ScalarValue)stopping.Properties["SourceContext"]).Value.Should().Be(typeof(OrphanedLabelRecoveryService).FullName);
+    }
+
+    [Fact]
+    public async Task StoppingTheHost_DuringTheIntervalRead_EndsTheServiceWithoutAFault()
+    {
+        UseHostedServiceDefaults();
+        var readStarted = new CallSignal();
+        _mockConfigClient
+            .Setup(c => c.GetPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .Returns(async (CancellationToken ct) =>
+            {
+                readStarted.Hit();
+                await Task.Delay(Timeout.Infinite, ct);
+                return new PipelineConfiguration();
+            });
+        var log = new CaptureSink();
+
+        using var service = CreateLoopService(
+            TimeProvider.System, logger: log.CreateLogger(), gracePeriod: TimeSpan.FromMilliseconds(1));
+
+        await BackgroundServiceRunner.StopHostAtAsync(service, readStarted.Reached, log);
+    }
+
+    /// <summary>A timeout in one tracker must not stop the scan of the others: the broad catches absorb it.</summary>
+    [Fact]
+    public async Task Sweep_TrackerListTimesOut_ScansTheNextTracker()
+    {
+        _mockConfigClient
+            .Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineJobTemplate>
+            {
+                new() { Id = "t1", Name = "T1", IssueProviderId = "provider-1", RepoProviderId = "repo-1" },
+                new() { Id = "t2", Name = "T2", IssueProviderId = "provider-2", RepoProviderId = "repo-1" }
+            });
+        _mockConfigClient
+            .Setup(c => c.GetProviderConfigsWithSecretsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { "provider-1", "provider-2" }
+                .Select(id => new ProviderConfig { Id = id, Kind = ProviderKind.Issue, DisplayName = id, ProviderType = "GitHub" })
+                .ToList());
+
+        var timingOut = EmptyProvider();
+        timingOut
+            .Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("The request timed out"));
+        var healthy = BuildProvider(new IssueSummary { Identifier = "42", Title = "Orphaned", Labels = InProgressLabels });
+        _mockProviderFactory
+            .Setup(f => f.CreateIssueProvider(It.Is<ProviderConfig>(c => c.Id == "provider-1")))
+            .Returns(timingOut.Object);
+        _mockProviderFactory
+            .Setup(f => f.CreateIssueProvider(It.Is<ProviderConfig>(c => c.Id == "provider-2")))
+            .Returns(healthy.Object);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        foreach (var provider in new[] { timingOut, healthy })
+        {
+            provider.Verify(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
+        }
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.Is<ProviderConfigId>(p => p.Value == "provider-2"), It.Is<IssueIdentifier>(i => i.Value == "42"),
+                AgentLabels.Error, LabelTargetKind.Issue, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    private void SetupIntervalConfig(int minutes) => _mockConfigClient
+        .Setup(c => c.GetPipelineConfigAsync(It.IsAny<CancellationToken>()))
+        .ReturnsAsync(new PipelineConfiguration { OrphanedLabelSweepIntervalMinutes = minutes });
+
+    /// <summary>A service for the sweep loop tests, with the clock, gate and logger the test chooses.</summary>
+    private OrphanedLabelRecoveryService CreateLoopService(
+        TimeProvider time, ILeaderGate? leaderGate = null, ILogger? logger = null, TimeSpan? gracePeriod = null) => new(
+        _mockRunService.Object,
+        CreateScopeFactory(),
+        _mockProviderFactory.Object,
+        _mockLabelService.Object,
+        leaderGate,
+        logger ?? _mockLogger.Object,
+        gracePeriod ?? TimeSpan.FromSeconds(1),
+        time);
+
     // ── Helpers (capture logger) ──────────────────────────────────────────
 
     /// <summary>
@@ -3402,10 +3630,6 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     private (OrphanedLabelRecoveryService Service, CaptureSink Sink) CreateServiceWithCapture()
     {
         var sink = new CaptureSink();
-        var captureLogger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
-            .WriteTo.Sink(sink)
-            .CreateLogger();
 
         var service = new OrphanedLabelRecoveryService(
             _mockRunService.Object,
@@ -3413,7 +3637,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             _mockProviderFactory.Object,
             _mockLabelService.Object,
             leaderGate: null,
-            captureLogger,
+            sink.CreateLogger(),
             gracePeriod: TimeSpan.Zero);
 
         return (service, sink);
@@ -3591,4 +3815,7 @@ internal sealed class CaptureSink : ILogEventSink
     public IReadOnlyCollection<LogEvent> Events => _events;
 
     public void Emit(LogEvent logEvent) => _events.Enqueue(logEvent);
+
+    public ILogger CreateLogger() =>
+        new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(this).CreateLogger();
 }

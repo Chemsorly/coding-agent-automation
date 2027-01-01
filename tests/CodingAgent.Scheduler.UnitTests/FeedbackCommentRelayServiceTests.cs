@@ -7,6 +7,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Scheduler.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using Serilog.Events;
 using Xunit;
 using ILeaderGate = CodingAgent.Pipeline.Interfaces.ILeaderGate;
 using ILogger = Serilog.ILogger;
@@ -15,8 +16,8 @@ namespace CodingAgent.Scheduler.UnitTests;
 
 /// <summary>
 /// Unit tests for <see cref="FeedbackCommentRelayService"/>.
-/// Tests call the internal <see cref="FeedbackCommentRelayService.SweepOnceForTestAsync"/> method directly
-/// rather than running through BackgroundService timing, to avoid thread-scheduling races.
+/// Tests of the delivery call the internal <see cref="FeedbackCommentRelayService.SweepOnceForTestAsync"/> method
+/// directly rather than running through BackgroundService timing, to avoid thread-scheduling races.
 /// Placed in the <see cref="TimingTestCollection"/> (SchedulerTiming) collection so it serializes
 /// with the other PeriodicTimer-based tests in this assembly and does not starve them on CI.
 /// </summary>
@@ -25,8 +26,15 @@ public sealed class FeedbackCommentRelayServiceTests
 {
     private static PullRequestSummary OpenPullRequest(int number, string description) => new()
     {
-        Number = number, Identifier = number.ToString(), Title = "T", Description = description, Labels = [],
-        BranchName = "feature/x", TargetBranch = "main", Url = "https://example.com/pull", IsDraft = false
+        Number = number,
+        Identifier = number.ToString(),
+        Title = "T",
+        Description = description,
+        Labels = [],
+        BranchName = "feature/x",
+        TargetBranch = "main",
+        Url = "https://example.com/pull",
+        IsDraft = false
     };
 
     private readonly Mock<IPipelineApiFeedbackCommentOutboxClient> _outboxClient = new();
@@ -41,7 +49,12 @@ public sealed class FeedbackCommentRelayServiceTests
         _logger.Setup(l => l.ForContext(It.IsAny<string>(), It.IsAny<object>(), It.IsAny<bool>())).Returns(_logger.Object);
     }
 
-    private FeedbackCommentRelayService CreateSut(ILeaderGate? leaderGate = null)
+    private FeedbackCommentRelayService CreateSut(
+        ILeaderGate? leaderGate = null,
+        TimeSpan? gracePeriod = null,
+        TimeSpan? sweepInterval = null,
+        TimeProvider? timeProvider = null,
+        ILogger? logger = null)
     {
         // Build a scope factory backed by the test mocks so SweepAsync resolves the
         // same mock objects when it creates a scope and calls GetRequiredService.
@@ -56,9 +69,10 @@ public sealed class FeedbackCommentRelayServiceTests
             scopeFactory,
             _providerFactory.Object,
             leaderGate,
-            _logger.Object,
-            gracePeriod: TimeSpan.Zero,
-            sweepInterval: TimeSpan.FromMilliseconds(10));
+            logger ?? _logger.Object,
+            gracePeriod: gracePeriod ?? TimeSpan.Zero, // Zero means the 60s default: only the sweep loop waits for it
+            sweepInterval: sweepInterval ?? TimeSpan.FromMilliseconds(10),
+            timeProvider);
     }
 
     // Old enough that the inline fast path has given up on the row and left it to the relay.
@@ -96,6 +110,81 @@ public sealed class FeedbackCommentRelayServiceTests
     {
         _configClient.Setup(c => c.GetProviderConfigsWithSecretsAsync(It.IsAny<ProviderKind>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
+    }
+
+    // ── Sweep loop: a cancellation while the host is running ───────────────
+
+    [Theory]
+    [InlineData(SweepInterruption.LeaseLost, 1)]   // the initial sweep
+    [InlineData(SweepInterruption.CallTimeout, 1)]
+    [InlineData(SweepInterruption.LeaseLost, 2)]   // a sweep started by the timer
+    [InlineData(SweepInterruption.CallTimeout, 2)]
+    public async Task SweepCancelledWhileHostRuns_KeepsRunningAndSweepsAgain(
+        SweepInterruption interruption, int interruptedSweep)
+    {
+        SetupConfig();
+        var gate = new TermLeaderGate();
+        var laterSweep = new CallSignal(count: interruptedSweep + 1);
+        var reads = 0;
+        _outboxClient.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((int _, int _, CancellationToken ct) =>
+            {
+                laterSweep.Hit();
+                return Interlocked.Increment(ref reads) == interruptedSweep
+                    ? gate.Interrupt<IReadOnlyList<FeedbackCommentOutboxEntry>>(interruption, ct)
+                    : Task.FromResult<IReadOnlyList<FeedbackCommentOutboxEntry>>([]);
+            });
+
+        using var sut = CreateSut(gate, gracePeriod: TimeSpan.FromMilliseconds(1));
+        await sut.StartAsync(CancellationToken.None);
+
+        await BackgroundServiceRunner.WaitForAsync(sut, laterSweep.Reached, "a later sweep must start");
+        sut.ExecuteTask!.IsCompleted.Should().BeFalse("only stopping the host ends the service");
+        gate.LeaseLossCancelledCall.Should().Be(interruption == SweepInterruption.LeaseLost ? true : null,
+            "the call's token must be linked to the leader token");
+
+        await sut.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task SweepLoop_WithoutGracePeriodAndInterval_UsesSixtySecondsForBoth()
+    {
+        SetupConfig();
+        _outboxClient.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        var time = new RecordingTimeProvider();
+
+        using var sut = CreateSut(gracePeriod: TimeSpan.Zero, sweepInterval: TimeSpan.Zero, timeProvider: time);
+        await sut.StartAsync(CancellationToken.None);
+
+        var grace = await time.NextTimerAsync(sut);
+        grace.DueTime.Should().Be(TimeSpan.FromSeconds(60));
+        time.Advance(grace.DueTime);
+        (await time.NextTimerAsync(sut)).Period.Should().Be(TimeSpan.FromSeconds(60));
+
+        await sut.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task StoppingTheHost_DuringASweep_EndsTheServiceWithoutAFault()
+    {
+        SetupConfig(); // without it, the config read logs a warning of its own
+        var sweepStarted = new CallSignal();
+        _outboxClient.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns(async (int _, int _, CancellationToken ct) =>
+            {
+                sweepStarted.Hit();
+                await Task.Delay(Timeout.Infinite, ct);
+                return [];
+            });
+        var log = new CaptureSink();
+
+        using var sut = CreateSut(gracePeriod: TimeSpan.FromMilliseconds(1), logger: log.CreateLogger());
+
+        var stopping = await BackgroundServiceRunner.StopHostAtAsync(sut, sweepStarted.Reached, log);
+
+        ((ScalarValue)stopping.Properties["SweepName"]).Value.Should().Be("Feedback comment relay");
+        ((ScalarValue)stopping.Properties["SourceContext"]).Value.Should().Be(typeof(FeedbackCommentRelayService).FullName);
     }
 
     // ── Test: pending → posts → marks completed ────────────────────────────

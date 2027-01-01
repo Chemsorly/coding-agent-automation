@@ -12,7 +12,7 @@ namespace CodingAgent.Infrastructure.IntegrationTests.Persistence;
 [Trait("Category", "Integration")]
 public sealed class ConnectionOwnerPostgresTests(WorkItemPostgresFixture fixture) : IClassFixture<WorkItemPostgresFixture>
 {
-    private PostgresConfigurationStore Store() => new(fixture.CreateReplica().Factory, TimeSpan.Zero);
+    private PostgresConfigurationStore Store() => new(fixture.CreateReplica().Factory);
 
     private static ProviderConfig Connection(Guid id, Guid? owner, string name = "Shop", ProviderKind kind = ProviderKind.Repository) => new()
     {

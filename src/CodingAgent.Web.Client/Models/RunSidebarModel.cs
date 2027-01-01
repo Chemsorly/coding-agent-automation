@@ -57,7 +57,6 @@ public sealed class RunSidebarModel
     public string? FailureReason { get; set; }
     public string? ModelName { get; set; }
     public string? RepositoryName { get; set; }
-    public List<ChatEntry> ChatHistory { get; } = [];
     public DateTimeOffset StartedAtOffset { get; set; }
     public DateTimeOffset? CompletedAtOffset { get; set; }
     public RunMode RunMode { get; set; }
@@ -85,10 +84,10 @@ public sealed class RunSidebarModel
         if (CodeReviewIterationsCompleted > 0) return PipelineStep.ReviewingCode;
         // A finished run has its file counts from the summary: they must not hide the later step it recorded.
         // Terminal-like marks (PrMerged, ConflictRestart) have no order (-1) and are handled below.
-        // Runs without a code generation step are never placed there.
+        // Runs without a code generation step are never placed there: its order is -1 for them.
         var generatingOrder = StepOrder.GetOrder(PipelineStep.GeneratingCode, RunType);
         var hasNoLaterStep = recordedOrder >= 0 && recordedOrder <= generatingOrder;
-        if (generatingOrder >= 0 && ((FilesChangedCount > 0 && hasNoLaterStep) || ChatHistory.Count > 0))
+        if (FilesChangedCount > 0 && hasNoLaterStep)
             return PipelineStep.GeneratingCode;
         if (HighWaterMark is not PipelineStep.Created
             and not PipelineStep.Failed
