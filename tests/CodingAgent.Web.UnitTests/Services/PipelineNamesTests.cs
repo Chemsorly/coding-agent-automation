@@ -20,16 +20,16 @@ public class PipelineNamesTests
         string? repoConnection = null,
         ConsolidationRunType? consolidation = null,
         string? consolidationTemplateId = null) => new()
-    {
-        RunId = "run-1",
-        IssueIdentifier = "1",
-        IssueTitle = "Test",
-        FinalStep = PipelineStep.Completed,
-        IssueProviderConfigId = issueConnection,
-        RepoProviderConfigId = repoConnection,
-        ConsolidationType = consolidation,
-        ConsolidationTemplateId = consolidationTemplateId,
-    };
+        {
+            RunId = "run-1",
+            IssueIdentifier = "1",
+            IssueTitle = "Test",
+            FinalStep = PipelineStep.Completed,
+            IssueProviderConfigId = issueConnection,
+            RepoProviderConfigId = repoConnection,
+            ConsolidationType = consolidation,
+            ConsolidationTemplateId = consolidationTemplateId,
+        };
 
     private static async Task<(PipelineNames Names, Mock<IUiConfigClient> Config, FakeLogger<PipelineNames> Logger)> CreateAsync(
         params UiPipelineName[] names)
