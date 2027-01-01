@@ -506,8 +506,7 @@ public class DrawerMultiPanelTests : BunitContext
         var drawerService = new Mock<IPrReviewDrawerService>();
         drawerService.Setup(s => s.DrawerState).Returns(new DrawerStateService<PullRequestSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null))));
+            _ => Task.FromResult<string?>(null)));
         drawerService.Setup(s => s.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()))
             .ThrowsAsync(new InvalidOperationException("boom"));
         drawerService.Setup(s => s.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()))

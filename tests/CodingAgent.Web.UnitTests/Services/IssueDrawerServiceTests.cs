@@ -259,12 +259,17 @@ public class IssueDrawerServiceTests
         SetupIssueProvider(items: new[] { MakeIssue() });
         await _service.OpenIssueDrawerAsync("t-1", new[] { template });
         Assert.True(_service.DrawerState.IsOpen);
-        _mockDispatch.Setup(d => d.DispatchIssueAsync("t-1", "42", It.IsAny<CancellationToken>())).ReturnsAsync("⏳ Queued #42");
+        var dispatching = SetupDrawerDispatch(Task.FromResult("⏳ Queued #42"));
 
-        var (success, _, _) = await _service.DispatchFromIssueDrawerAsync(MakeIssue());
+        var (success, error, message) = await _service.DispatchFromIssueDrawerAsync(MakeIssue());
 
         Assert.True(success);
+        Assert.Null(error);
+        Assert.Equal("⏳ Queued #42", message);
         Assert.False(_service.DrawerState.IsOpen);
+        Assert.Null(_service.DrawerState.Template);
+        Assert.Empty(_service.DrawerState.Items);
+        Assert.True(Assert.Single(dispatching));
         Assert.False(_service.DrawerState.IsDispatching);
     }
 
@@ -273,14 +278,47 @@ public class IssueDrawerServiceTests
     {
         SetupIssueProvider(items: new[] { MakeIssue() });
         await _service.OpenIssueDrawerAsync("t-1", new[] { MakeTemplate() });
-        _mockDispatch.Setup(d => d.DispatchIssueAsync("t-1", "42", It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Could not dispatch — distribution failed."));
+        var dispatching = SetupDrawerDispatch(Task.FromException<string>(new InvalidOperationException("Could not dispatch — distribution failed.")));
 
         var (success, error, _) = await _service.DispatchFromIssueDrawerAsync(MakeIssue());
 
         Assert.False(success);
         Assert.Equal("Could not dispatch — distribution failed.", error);
         Assert.True(_service.DrawerState.IsOpen);
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    [Fact]
+    public async Task DispatchFromIssueDrawerAsync_KeepsTheDrawerOpen_WhenTheDispatchThrows()
+    {
+        SetupIssueProvider(items: new[] { MakeIssue() });
+        await _service.OpenIssueDrawerAsync("t-1", new[] { MakeTemplate() });
+        var dispatching = SetupDrawerDispatch(Task.FromException<string>(new HttpRequestException("Connection refused.")));
+
+        var (success, error, _) = await _service.DispatchFromIssueDrawerAsync(MakeIssue());
+
+        Assert.False(success);
+        Assert.Equal("Could not dispatch — Connection refused.", error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    /// <summary>
+    /// Answers the dispatch of issue 42 for t-1 with <paramref name="answer"/>. The returned list records, per call,
+    /// whether the drawer showed that it was dispatching.
+    /// </summary>
+    private List<bool> SetupDrawerDispatch(Task<string> answer)
+    {
+        var dispatching = new List<bool>();
+        _mockDispatch.Setup(d => d.DispatchIssueAsync("t-1", "42", It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                dispatching.Add(_service.DrawerState.IsDispatching);
+                return answer;
+            });
+        return dispatching;
     }
 
     // ── RefreshActiveIssuesAsync / IsIssueActive / GetIssueWorkItemStatus ──
