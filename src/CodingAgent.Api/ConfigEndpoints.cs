@@ -676,6 +676,8 @@ public static class ConfigEndpoints
     internal static async Task<IResult> ImportConfigAsync(
         IFormFile file,
         IDbContextFactory<PipelineDbContext> dbFactory,
+        // TODO: configStore is unused since the store's cache was removed (#5210). Removing it also means
+        // updating the direct call in ConfigImportWorkItemTests.
         IConfigurationStore configStore,
         IDistributedLockProvider lockProvider,
         JobTemplateStore jobTemplates,

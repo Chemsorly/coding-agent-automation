@@ -190,15 +190,19 @@ public abstract class ConfigurationStoreContractTests : IDisposable
 
         await SeedProviderConfigAsync(store, new ProviderConfig
         {
-            Id = repoId, Kind = ProviderKind.Repository,
-            ProviderType = "GitHub", DisplayName = "Repo",
+            Id = repoId,
+            Kind = ProviderKind.Repository,
+            ProviderType = "GitHub",
+            DisplayName = "Repo",
             Settings = new Dictionary<string, string>()
         }, CancellationToken.None);
 
         await SeedProviderConfigAsync(store, new ProviderConfig
         {
-            Id = agentId, Kind = ProviderKind.Agent,
-            ProviderType = "KiroCli", DisplayName = "Agent",
+            Id = agentId,
+            Kind = ProviderKind.Agent,
+            ProviderType = "KiroCli",
+            DisplayName = "Agent",
             Settings = new Dictionary<string, string>()
         }, CancellationToken.None);
 
@@ -248,10 +252,14 @@ public abstract class ConfigurationStoreContractTests : IDisposable
 
     protected static ProviderConfig Connection(
         string id, string? owner = null, string name = "Shop repository", ProviderKind kind = ProviderKind.Repository) => new()
-    {
-        Id = id, Kind = kind, ProviderType = "GitHub", DisplayName = name, OwnerProjectId = owner,
-        Settings = new Dictionary<string, string> { ["owner"] = "acme" }
-    };
+        {
+            Id = id,
+            Kind = kind,
+            ProviderType = "GitHub",
+            DisplayName = name,
+            OwnerProjectId = owner,
+            Settings = new Dictionary<string, string> { ["owner"] = "acme" }
+        };
 
     [Fact]
     public virtual async Task ProviderConfig_New_IsStoredWithItsOwner()
@@ -329,7 +337,11 @@ public abstract class ConfigurationStoreContractTests : IDisposable
             await store.SaveProviderConfigAsync(connection, CancellationToken.None);
         var template = new PipelineJobTemplate
         {
-            Id = Guid.NewGuid().ToString(), Name = "Api", RepoProviderId = repo.Id, IssueProviderId = issues.Id, BrainProviderId = brain.Id
+            Id = Guid.NewGuid().ToString(),
+            Name = "Api",
+            RepoProviderId = repo.Id,
+            IssueProviderId = issues.Id,
+            BrainProviderId = brain.Id
         };
         await store.SaveTemplateAsync(OwnerId, template, CancellationToken.None);
         return (repo, issues, brain, unused, template.Id);
@@ -567,7 +579,7 @@ public sealed class ApiConfigurationStoreContractTests : ConfigurationStoreContr
         var providers = new CodingAgent.Api.Client.Stores.ApiProviderConfigStore(client.Object) { CacheTtlSeconds = 0 };
         var projects = new CodingAgent.Api.Client.Stores.ApiProjectStore(client.Object) { CacheTtlSeconds = 0 };
         return new CodingAgent.Api.Client.Stores.ApiConfigurationStore(client.Object, pipeline, providers, projects)
-            { CacheTtlSeconds = 0 };
+        { CacheTtlSeconds = 0 };
     }
 }
 
@@ -625,8 +637,10 @@ public sealed class InMemoryConfigurationStoreBehaviorTests
         var id = Guid.NewGuid().ToString();
         var config = new ProviderConfig
         {
-            Id = id, Kind = ProviderKind.Repository,
-            ProviderType = "GitHub", DisplayName = "Test Repo",
+            Id = id,
+            Kind = ProviderKind.Repository,
+            ProviderType = "GitHub",
+            DisplayName = "Test Repo",
             Settings = new Dictionary<string, string> { ["owner"] = "test-org" }
         };
 
@@ -646,8 +660,10 @@ public sealed class InMemoryConfigurationStoreBehaviorTests
 
         await store.SaveProviderConfigAsync(new ProviderConfig
         {
-            Id = id, Kind = ProviderKind.Repository,
-            ProviderType = "GitHub", DisplayName = "ToDelete",
+            Id = id,
+            Kind = ProviderKind.Repository,
+            ProviderType = "GitHub",
+            DisplayName = "ToDelete",
             Settings = new Dictionary<string, string>()
         }, CancellationToken.None);
 
@@ -666,15 +682,19 @@ public sealed class InMemoryConfigurationStoreBehaviorTests
 
         await store.SaveProviderConfigAsync(new ProviderConfig
         {
-            Id = repoId, Kind = ProviderKind.Repository,
-            ProviderType = "GitHub", DisplayName = "Repo",
+            Id = repoId,
+            Kind = ProviderKind.Repository,
+            ProviderType = "GitHub",
+            DisplayName = "Repo",
             Settings = new Dictionary<string, string>()
         }, CancellationToken.None);
 
         await store.SaveProviderConfigAsync(new ProviderConfig
         {
-            Id = agentId, Kind = ProviderKind.Agent,
-            ProviderType = "KiroCli", DisplayName = "Agent",
+            Id = agentId,
+            Kind = ProviderKind.Agent,
+            ProviderType = "KiroCli",
+            DisplayName = "Agent",
             Settings = new Dictionary<string, string>()
         }, CancellationToken.None);
 
@@ -790,16 +810,20 @@ public sealed class InMemoryConfigurationStorePropertyInvariantTests
         await store.SaveProviderConfigAsync(
             new ProviderConfig
             {
-                Id = id, Kind = ProviderKind.Repository,
-                ProviderType = "GitHub", DisplayName = "Original",
+                Id = id,
+                Kind = ProviderKind.Repository,
+                ProviderType = "GitHub",
+                DisplayName = "Original",
                 Settings = new Dictionary<string, string> { ["owner"] = "org1" }
             }, CancellationToken.None);
 
         await store.SaveProviderConfigAsync(
             new ProviderConfig
             {
-                Id = id, Kind = ProviderKind.Repository,
-                ProviderType = "GitHub", DisplayName = "Updated",
+                Id = id,
+                Kind = ProviderKind.Repository,
+                ProviderType = "GitHub",
+                DisplayName = "Updated",
                 Settings = new Dictionary<string, string> { ["owner"] = "org2" }
             }, CancellationToken.None);
 
