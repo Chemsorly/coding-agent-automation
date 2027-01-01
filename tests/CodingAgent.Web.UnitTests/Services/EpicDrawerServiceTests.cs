@@ -135,12 +135,66 @@ public class EpicDrawerServiceTests
         SetupIssueProviderForEpic(items: new[] { MakeEpic("e-1", "agent:epic") });
         await _service.OpenEpicDrawerAsync("t-1", new[] { template });
         Assert.True(_service.DrawerState.IsOpen);
-        _mockDispatch.Setup(d => d.DispatchEpicAsync("t-1", "e-1", It.IsAny<CancellationToken>())).ReturnsAsync("⏳ Queued epic #e-1 for analysis");
+        var dispatching = SetupDrawerDispatch(Task.FromResult("⏳ Queued epic #e-1 for analysis"));
 
-        var (success, _, _) = await _service.DispatchFromEpicDrawerAsync(MakeEpic("e-1"));
+        var (success, error, message) = await _service.DispatchFromEpicDrawerAsync(MakeEpic("e-1"));
 
         Assert.True(success);
+        Assert.Null(error);
+        Assert.Equal("⏳ Queued epic #e-1 for analysis", message);
         Assert.False(_service.DrawerState.IsOpen);
+        Assert.Null(_service.DrawerState.Template);
+        Assert.Empty(_service.DrawerState.Items);
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    [Fact]
+    public async Task DispatchFromEpicDrawerAsync_KeepsTheDrawerOpen_WhenTheApiRefuses()
+    {
+        SetupIssueProviderForEpic(items: new[] { MakeEpic("e-1", "agent:epic") });
+        await _service.OpenEpicDrawerAsync("t-1", new[] { MakeTemplate() });
+        var dispatching = SetupDrawerDispatch(Task.FromException<string>(new InvalidOperationException("Epic #e-1 is already queued.")));
+
+        var (success, error, _) = await _service.DispatchFromEpicDrawerAsync(MakeEpic("e-1"));
+
+        Assert.False(success);
+        Assert.Equal("Epic #e-1 is already queued.", error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    [Fact]
+    public async Task DispatchFromEpicDrawerAsync_KeepsTheDrawerOpen_WhenTheDispatchThrows()
+    {
+        SetupIssueProviderForEpic(items: new[] { MakeEpic("e-1", "agent:epic") });
+        await _service.OpenEpicDrawerAsync("t-1", new[] { MakeTemplate() });
+        var dispatching = SetupDrawerDispatch(Task.FromException<string>(new HttpRequestException("Connection refused.")));
+
+        var (success, error, _) = await _service.DispatchFromEpicDrawerAsync(MakeEpic("e-1"));
+
+        Assert.False(success);
+        Assert.Equal("Could not dispatch — Connection refused.", error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.True(Assert.Single(dispatching));
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
+    /// <summary>
+    /// Answers the dispatch of epic e-1 for t-1 with <paramref name="answer"/>. The returned list records, per call,
+    /// whether the drawer showed that it was dispatching.
+    /// </summary>
+    private List<bool> SetupDrawerDispatch(Task<string> answer)
+    {
+        var dispatching = new List<bool>();
+        _mockDispatch.Setup(d => d.DispatchEpicAsync("t-1", "e-1", It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                dispatching.Add(_service.DrawerState.IsDispatching);
+                return answer;
+            });
+        return dispatching;
     }
 
     [Fact]

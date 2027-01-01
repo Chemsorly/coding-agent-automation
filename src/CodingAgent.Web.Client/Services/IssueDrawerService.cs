@@ -25,12 +25,6 @@ public sealed class IssueDrawerService : IIssueDrawerService, IDisposable
         _issueDrawer = new DrawerStateService<IssueSummary>(
             LoadDrawerIssuesCallbackAsync,
             LoadDrawerLabelsCallbackAsync,
-            // NOTE: [WARNING] This callback throws InvalidOperationException rather than returning a
-            // graceful error tuple. Any code path that calls DrawerState.DispatchAsync() directly
-            // (e.g., a Blazor component bound to the DrawerState property) will receive an unhandled
-            // runtime exception with no indication of the correct call path. Consider returning
-            // (false, "Use DispatchFromIssueDrawerAsync", null) instead of throwing.
-            (issue, template) => throw new InvalidOperationException("Use DispatchFromIssueDrawerAsync on the coordinator"),
             closeOnDispatch: true,
             postLoadAsync: CheckDrawerDependenciesInBackgroundAsync,
             // Readiness is kept by issue number, which another template's tracker uses too.
@@ -191,21 +185,8 @@ public sealed class IssueDrawerService : IIssueDrawerService, IDisposable
             });
     }
 
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromIssueDrawerAsync(IssueSummary issue)
-    {
-        _issueDrawer.IsDispatching = true;
-        try
-        {
-            if (_issueDrawer.Template == null)
-                return (false, "No template selected. Please select a template first.", null);
-
-            var (success, error, successMessage) = await DispatchIssueAsync(issue, _issueDrawer.Template);
-            if (success)
-                _issueDrawer.Close();
-            return (success, error, successMessage);
-        }
-        finally { _issueDrawer.IsDispatching = false; }
-    }
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromIssueDrawerAsync(IssueSummary issue)
+        => _issueDrawer.DispatchAsync(template => DispatchIssueAsync(issue, template));
 
     // ── Active issues ──
 
