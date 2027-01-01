@@ -75,7 +75,7 @@ public sealed class RepositoryPageBindingTests : BunitContext
     }
 
     private static DrawerStateService<T> Drawer<T>() where T : class => new(
-        _ => Task.FromResult<string?>(null), _ => Task.FromResult<string?>(null), (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null)), false);
+        _ => Task.FromResult<string?>(null), _ => Task.FromResult<string?>(null), false);
 
     private static AccessGrant ProjectAdmin => TestAccess.Scoped((Shop, AccessRole.Admin));
 

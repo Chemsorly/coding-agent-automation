@@ -53,16 +53,13 @@ public class AgentCodingPageServiceTests
         // Wire up real DrawerStateService instances for property-forwarding tests
         _issueDrawerState = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)));
+            _ => Task.FromResult<string?>(null));
         _prDrawerState = new DrawerStateService<PullRequestSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)));
+            _ => Task.FromResult<string?>(null));
         _epicDrawerState = new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)));
+            _ => Task.FromResult<string?>(null));
 
         _mockIssueDrawerService.Setup(s => s.DrawerState).Returns(_issueDrawerState);
         _mockIssueDrawerService.Setup(s => s.DrawerReadiness).Returns(new Dictionary<string, DependencyCheckResult>());
