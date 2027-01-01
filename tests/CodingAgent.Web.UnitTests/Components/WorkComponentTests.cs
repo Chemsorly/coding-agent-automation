@@ -986,7 +986,7 @@ public class WorkComponentTests : BunitContext
         });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         cut.Markup.Should().NotContain(">Ready<", "agent:state:in-progress issues must never show Ready");
         cut.Markup.Should().Contain("In progress", "agent:state:in-progress issue must show 'In progress' badge");
@@ -1001,7 +1001,7 @@ public class WorkComponentTests : BunitContext
         });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         cut.Markup.Should().NotContain(">Ready<", "agent:state:done issues must never show Ready");
         cut.Markup.Should().Contain("Done", "agent:state:done issue must show 'Done' badge");
@@ -1020,7 +1020,7 @@ public class WorkComponentTests : BunitContext
         });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be(expected);
         FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
@@ -1038,7 +1038,7 @@ public class WorkComponentTests : BunitContext
                 [new BacklogIssue("42", "Rework issue", null, IsReady: false, [], [label], null, IssueProviderConfigId: "github")], false));
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be("Rework queued");
         FindBacklogChip(cut).GetAttribute("style").Should().Be("color: #fff; background: var(--accent-fill);");
@@ -1056,7 +1056,7 @@ public class WorkComponentTests : BunitContext
         });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be("Epic");
         FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
@@ -1073,7 +1073,7 @@ public class WorkComponentTests : BunitContext
         });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be(expected);
         FindBacklogChip(cut).GetAttribute("style").Should().Be(style);
@@ -1090,7 +1090,7 @@ public class WorkComponentTests : BunitContext
         });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         var headerSpan = cut.FindAll(".cockpit-card-header span")[^1];
         headerSpan.TextContent.Should().StartWith("1 ready",
@@ -1116,7 +1116,7 @@ public class WorkComponentTests : BunitContext
             .ReturnsAsync(new[] { MakeActiveItem(Guid.NewGuid(), issueIdentifier) });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         // The active work item overrides the backlog readiness for this issue
         cut.Markup.Should().NotContain(">Ready<", "issue with active work item must not show Ready");
@@ -1141,7 +1141,7 @@ public class WorkComponentTests : BunitContext
             .ReturnsAsync(new[] { MakeActiveItem(Guid.NewGuid(), activeIssueId) });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         var headerSpan = cut.FindAll(".cockpit-card-header span")[^1];
         headerSpan.TextContent.Should().StartWith("1 ready",
@@ -1184,7 +1184,7 @@ public class WorkComponentTests : BunitContext
             .ReturnsAsync(Array.Empty<ActiveWorkItemDto>());
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         var chip = FindBacklogChip(cut);
         // TODO: [WARNING] Only the chip text is asserted here. The acceptance criteria also require that
@@ -1213,7 +1213,7 @@ public class WorkComponentTests : BunitContext
             .ReturnsAsync(new[] { MakeActiveItem(Guid.NewGuid(), "42") with { Status = WorkItemStatus.Dispatched } });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         var chip = FindBacklogChip(cut);
         // TODO: [WARNING] Only the chip text is asserted; no style assertion verifies the accent colour.
@@ -1237,7 +1237,7 @@ public class WorkComponentTests : BunitContext
             .ReturnsAsync(new[] { MakeActiveItem(Guid.NewGuid(), "42") });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         var chip = FindBacklogChip(cut);
         chip.TextContent.Trim().Should().Be("Running",
@@ -1277,7 +1277,7 @@ public class WorkComponentTests : BunitContext
             .ReturnsAsync(new[] { MakePendingItem(Guid.NewGuid()) });
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         var headerSpan = cut.FindAll(".cockpit-card-header span")[^1];
         headerSpan.TextContent.Should().StartWith("1 ready",
@@ -1310,7 +1310,7 @@ public class WorkComponentTests : BunitContext
             .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueProviderConfigId = tracker, TaskType = taskType }]);
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be("Ready");
         cut.FindAll(".cockpit-card-header span")[^1].TextContent.Should().Be("1 ready · 1 open");
@@ -1338,7 +1338,7 @@ public class WorkComponentTests : BunitContext
                 : [MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Decomposition }]);
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"));
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be(expectedChip);
         cut.FindAll(".cockpit-card-header span")[^1].TextContent.Should().Be("0 ready · 1 open");
@@ -1578,7 +1578,7 @@ public class WorkComponentTests : BunitContext
         SetupBacklogProvider([new IssueSummary { Identifier = "10", Title = backlogTitle, Labels = Array.Empty<string>(), Description = "", Url = null }]);
 
         var cut = Render<Work>();
-        await cut.WaitForStateAsync(() => cut.FindAll("table.monitoring-table").Count == 3, TimeSpan.FromSeconds(5));
+        await cut.WaitForStateAsync(() => cut.FindAll("table.monitoring-table").Count == 3);
 
         const string titleSpan = "tbody tr td span[style='color: var(--text-muted);']";
         var tables = cut.FindAll("table.monitoring-table");

@@ -28,7 +28,13 @@ public sealed class RepositoryPageBindingTests : BunitContext
     private readonly Mock<IUiProviderClient> _providers = new();
     private PipelineJobTemplate _template = new()
     {
-        Id = "t1", Name = "Api", RepoProviderId = "r1", IssueProviderId = "i1", PipelineProviderId = "c1", BrainProviderId = "g1", RequiredLabels = ["dotnet"]
+        Id = "t1",
+        Name = "Api",
+        RepoProviderId = "r1",
+        IssueProviderId = "i1",
+        PipelineProviderId = "c1",
+        BrainProviderId = "g1",
+        RequiredLabels = ["dotnet"]
     };
 
     private static ProviderConfig Connection(string id, ProviderKind kind, string? owner, RepositoryRole role = RepositoryRole.Work) =>
@@ -75,7 +81,7 @@ public sealed class RepositoryPageBindingTests : BunitContext
     }
 
     private static DrawerStateService<T> Drawer<T>() where T : class => new(
-        _ => Task.FromResult<string?>(null), _ => Task.FromResult<string?>(null), (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null)), false);
+        _ => Task.FromResult<string?>(null), _ => Task.FromResult<string?>(null), false);
 
     private static AccessGrant ProjectAdmin => TestAccess.Scoped((Shop, AccessRole.Admin));
 

@@ -57,8 +57,8 @@ public sealed class ConnectionLockRouteTests(ApiWebApplicationFactory factory)
     public async Task ASaveWhileAnotherOneRuns_Answers409_AndSavesNothing()
     {
         await using var host = factory.WithWebHostBuilder(builder => Microsoft.AspNetCore.TestHost.WebHostBuilderExtensions.ConfigureTestServices(
-            builder, services => services.Replace(ServiceDescriptor.Singleton(sp => new ConnectionLock(
-                sp.GetRequiredService<IDistributedLockProvider>(), TimeProvider.System, TimeSpan.FromMilliseconds(50))))));
+            builder, services => services.Replace(ServiceDescriptor.Singleton(
+                sp => TestConnectionLock.Over(sp.GetRequiredService<IDistributedLockProvider>())))));
         var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", TestUserTokens.For(TestUserTokens.Global(AccessRole.Admin)));

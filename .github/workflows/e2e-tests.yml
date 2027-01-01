@@ -111,6 +111,8 @@ jobs:
           exit "$status"
         env:
           ASPNETCORE_ENVIRONMENT: Development
+          # A full-page screenshot per test, thrown away while the upload below is off. Remove both together.
+          E2E_SCREENSHOTS: 'off'
 
       # TODO: Reactivate on next billing cycle (storage budget exhausted)
       # - name: Upload screenshots
