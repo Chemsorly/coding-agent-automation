@@ -295,6 +295,7 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
                 Body = c.Body ?? string.Empty,
                 Author = c.User?.Login ?? string.Empty,
                 CreatedAt = c.CreatedAt.UtcDateTime,
+                UpdatedAt = c.UpdatedAt?.UtcDateTime,
                 IsVerified = await IsVerifiedAuthorAsync(
                     c.AuthorAssociation.StringValue, c.User?.Type == AccountType.Bot, c.User?.Login, ct)
             });
@@ -302,6 +303,102 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
 
         return result.AsReadOnly();
     }
+
+    /// <summary>
+    /// The label and title events are read newest first, and at most 100 of them: an author who renames the issue that
+    /// often pushes the approval out of the list, and the issue then counts as not accepted.
+    /// </summary>
+    private const string AcceptanceQuery = """
+        query($owner: String!, $repo: String!, $number: Int!) {
+          repository(owner: $owner, name: $repo) {
+            issue(number: $number) {
+              lastEditedAt
+              author { login }
+              timelineItems(last: 100, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
+                nodes {
+                  __typename
+                  ... on LabeledEvent { createdAt actor { __typename login } label { name } }
+                  ... on RenamedTitleEvent { createdAt }
+                }
+              }
+            }
+          }
+        }
+        """;
+
+    /// <inheritdoc />
+    public async Task<IssueAcceptance?> GetAcceptanceAsync(IssueIdentifier identifier, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(identifier.Value);
+        var query = JsonSerializer.Serialize(new
+        {
+            query = AcceptanceQuery,
+            variables = new { owner = Owner, repo = Repo, number = ParseIdentifier(identifier) }
+        });
+        var rawBody = await ExecuteWithResilienceAsync(
+            async client =>
+            {
+                var response = await client.Connection.Post<object>(
+                    DeriveGraphQlUri(), query, "application/json", "application/json", cancellationToken: ct);
+                return response.HttpResponse.Body;
+            },
+            "GetIssueAcceptance", ct, isGraphQL: true);
+
+        return ReadAcceptance(rawBody)
+            ?? throw new InvalidOperationException(
+                $"The approval of issue #{identifier.Value} in {Owner}/{Repo} could not be read.");
+    }
+
+    /// <summary>The acceptance in a GraphQL answer, or null when the answer does not hold the issue.</summary>
+    internal static IssueAcceptance? ReadAcceptance(object? rawBody)
+    {
+        if (rawBody is not string body || string.IsNullOrEmpty(body))
+            return null;
+
+        using var document = JsonDocument.Parse(body);
+        if (Child(Child(Child(document.RootElement, "data"), "repository"), "issue") is not { } issue)
+            return null;
+        if (Child(Child(issue, "timelineItems"), "nodes") is not { ValueKind: JsonValueKind.Array } events)
+            return null;
+
+        var author = Text(Child(issue, "author"), "login");
+        DateTimeOffset? acceptedAt = null;
+        var changedAt = Time(issue, "lastEditedAt");
+        foreach (var item in events.EnumerateArray())
+        {
+            if (Time(item, "createdAt") is not { } at)
+                continue;
+            if (Text(item, "__typename") == "RenamedTitleEvent")
+                changedAt = Later(changedAt, at);
+            else if (IsAcceptance(item, author))
+                acceptedAt = Later(acceptedAt, at);
+        }
+        return new IssueAcceptance(acceptedAt, changedAt);
+    }
+
+    /// <summary>A label that starts work, set by a person other than the issue's author.</summary>
+    private static bool IsAcceptance(JsonElement labeled, string? author)
+    {
+        var actor = Child(labeled, "actor");
+        return Text(actor, "__typename") == "User"
+            && !string.Equals(Text(actor, "login"), author, StringComparison.OrdinalIgnoreCase)
+            && Text(Child(labeled, "label"), "name") is { } label
+            && IssueAcceptance.StartLabels.Contains(label);
+    }
+
+    private static DateTimeOffset Later(DateTimeOffset? known, DateTimeOffset other) => known > other ? known.Value : other;
+
+    private static JsonElement? Child(JsonElement? parent, string name) =>
+        parent is { ValueKind: JsonValueKind.Object } element && element.TryGetProperty(name, out var child)
+            && child.ValueKind != JsonValueKind.Null
+                ? child
+                : null;
+
+    private static string? Text(JsonElement? parent, string name) =>
+        Child(parent, name) is { ValueKind: JsonValueKind.String } child ? child.GetString() : null;
+
+    private static DateTimeOffset? Time(JsonElement? parent, string name) =>
+        Child(parent, name) is { ValueKind: JsonValueKind.String } child && child.TryGetDateTimeOffset(out var at) ? at : null;
 
     /// <inheritdoc />
     public async Task AddLabelsAsync(IssueIdentifier identifier, IReadOnlyList<string> labels, CancellationToken ct)

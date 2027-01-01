@@ -38,6 +38,13 @@ public interface IIssueProvider : IAsyncDisposable
     Task<IReadOnlyList<IssueComment>> ListCommentsAsync(IssueIdentifier identifier, CancellationToken ct);
 
     /// <summary>
+    /// When a person last accepted the issue for work, and when its text last changed. Null when the platform cannot tell,
+    /// which is the default so that existing implementations don't break: the issue is then read as it is.
+    /// </summary>
+    Task<IssueAcceptance?> GetAcceptanceAsync(IssueIdentifier identifier, CancellationToken ct)
+        => Task.FromResult<IssueAcceptance?>(null);
+
+    /// <summary>
     /// Posts a comment on the issue and returns the comment's HTML URL (or null if unavailable).
     /// </summary>
     Task<string?> PostCommentAsync(IssueIdentifier identifier, string body, CancellationToken ct);
