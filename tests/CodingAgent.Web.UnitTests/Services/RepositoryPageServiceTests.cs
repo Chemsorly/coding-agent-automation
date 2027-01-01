@@ -56,19 +56,16 @@ public class RepositoryPageServiceTests
         _issueDrawer.Setup(d => d.DrawerState).Returns(
             new DrawerStateService<IssueSummary>(
                 _ => Task.FromResult<string?>(null),
-                _ => Task.FromResult<string?>(null),
-                (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null))));
+                _ => Task.FromResult<string?>(null)));
         _issueDrawer.Setup(d => d.DrawerReadiness).Returns(new Dictionary<string, DependencyCheckResult>());
         _prDrawer.Setup(d => d.DrawerState).Returns(
             new DrawerStateService<PullRequestSummary>(
                 _ => Task.FromResult<string?>(null),
-                _ => Task.FromResult<string?>(null),
-                (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null))));
+                _ => Task.FromResult<string?>(null)));
         _epicDrawer.Setup(d => d.DrawerState).Returns(
             new DrawerStateService<IssueSummary>(
                 _ => Task.FromResult<string?>(null),
-                _ => Task.FromResult<string?>(null),
-                (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null))));
+                _ => Task.FromResult<string?>(null)));
     }
 
     private RepositoryPageService CreateService(AccessGrant? grant = null)

@@ -62,7 +62,7 @@ public abstract class AgentChatTestBase : BunitContext
     protected async Task<IRenderedComponent<AgentChat>> LaunchAsync()
     {
         var cut = await RenderAndClickLaunchAsync();
-        cut.WaitForAssertion(() => Assert.Contains("chat-window", cut.Markup), timeout: TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => Assert.Contains("chat-window", cut.Markup));
         return cut;
     }
 
@@ -203,7 +203,7 @@ public class AgentChatComponentTests : AgentChatTestBase
     public async Task Launch_JoinsTheChatsHubGroupOnce_AndEachPromptGetsItsOwnSession()
     {
         var cut = await LaunchAsync();
-        cut.WaitForAssertion(() => SubscribeCount().Should().Be(1), timeout: TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => SubscribeCount().Should().Be(1));
 
         await SendPromptAsync(cut, "hello there");
 
@@ -380,7 +380,7 @@ public class AgentChatReconnectTests : AgentChatTestBase
     private async Task<IRenderedComponent<AgentChat>> LaunchAndWaitForSubscribeAsync()
     {
         var cut = await LaunchAsync();
-        cut.WaitForAssertion(() => SubscribeCount().Should().Be(1), timeout: TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => SubscribeCount().Should().Be(1));
         return cut;
     }
 
@@ -391,7 +391,7 @@ public class AgentChatReconnectTests : AgentChatTestBase
 
         Hub.Raise(m => m.Reconnected += null, "conn-2");
 
-        cut.WaitForAssertion(() => SubscribeCount().Should().Be(2), timeout: TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => SubscribeCount().Should().Be(2));
     }
 
     [Fact]
@@ -410,7 +410,7 @@ public class AgentChatReconnectTests : AgentChatTestBase
     {
         var cut = await LaunchAndWaitForSubscribeAsync();
         await cut.InvokeAsync(() => cut.FindAll("button").First(b => b.TextContent.Contains("End Chat")).Click());
-        cut.WaitForAssertion(() => Assert.DoesNotContain("chat-window", cut.Markup), timeout: TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("chat-window", cut.Markup));
 
         Hub.Raise(m => m.Reconnected += null, "conn-2");
         await Task.Delay(200);

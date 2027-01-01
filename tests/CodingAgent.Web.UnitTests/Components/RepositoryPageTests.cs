@@ -101,19 +101,16 @@ public partial class RepositoryPageTests : BunitContext
         var issueDrawer = new Mock<IIssueDrawerService>();
         issueDrawer.Setup(d => d.DrawerState).Returns(new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null)), false));
+            _ => Task.FromResult<string?>(null), false));
         issueDrawer.Setup(d => d.DrawerReadiness).Returns(new Dictionary<string, DependencyCheckResult>());
         var prDrawer = new Mock<IPrReviewDrawerService>();
         prDrawer.Setup(d => d.DrawerState).Returns(new DrawerStateService<PullRequestSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null)), false));
+            _ => Task.FromResult<string?>(null), false));
         var epicDrawer = new Mock<IEpicDrawerService>();
         epicDrawer.Setup(d => d.DrawerState).Returns(new DrawerStateService<IssueSummary>(
             _ => Task.FromResult<string?>(null),
-            _ => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, null)), false));
+            _ => Task.FromResult<string?>(null), false));
 
         Services.AddSingleton(issueDrawer.Object);
         Services.AddSingleton(prDrawer.Object);
