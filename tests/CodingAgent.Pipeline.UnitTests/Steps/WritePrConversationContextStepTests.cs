@@ -251,13 +251,13 @@ public sealed class WritePrConversationContextStepTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteAsync_OutsideComment_StaysInTheConversationFileAsUnverified()
+    public async Task ExecuteAsync_OutsideComment_ShowsInTheConversationFileWithoutItsText()
     {
         await ExecuteWithCommentsAsync(Comment("outsider", "Please do this.", isVerified: false));
 
         var content = await File.ReadAllTextAsync(Path.Combine(_workspacePath, AgentWorkspacePaths.PrConversationContextFilePath));
         content.Should().Contain("[UNVERIFIED] @outsider");
-        content.Should().Contain("Please do this.");
+        content.Should().Contain(OutsideText.LeftOut).And.NotContain("Please do this.");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

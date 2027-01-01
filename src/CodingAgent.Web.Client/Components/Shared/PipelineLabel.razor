@@ -1,0 +1,22 @@
+@using CodingAgent.Contracts.Ui
+
+@* The pipeline of a row, and its project below it while all projects are shown. Without a pipeline the project stands alone. *@
+@if (Pipeline is null)
+{
+    @(string.IsNullOrEmpty(ProjectName) ? "—" : ProjectName)
+}
+else
+{
+    @Pipeline.Name
+    @if (ShowProject && !string.IsNullOrEmpty(ProjectName ?? Pipeline.ProjectName))
+    {
+        <span class="pipeline-cell-project">@(ProjectName ?? Pipeline.ProjectName)</span>
+    }
+}
+
+@code {
+    [Parameter] public UiPipelineName? Pipeline { get; set; }
+    /// <summary>The project stored with the run or work item.</summary>
+    [Parameter] public string? ProjectName { get; set; }
+    [Parameter] public bool ShowProject { get; set; }
+}

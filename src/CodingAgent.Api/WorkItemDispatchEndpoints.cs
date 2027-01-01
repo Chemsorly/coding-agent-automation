@@ -140,14 +140,19 @@ public static class WorkItemDispatchEndpoints
     /// Returns true when a non-terminal WorkItem exists for this issue, OR when a WorkItem
     /// was recently terminated (within <see cref="PipelineConstants.DefaultRestartDedupCooldown"/>).
     /// Used by KubernetesWorkDistributor.IsIssueDistributedAsync for dispatch deduplication.
-    /// 200 with { isDistributed: bool }.
+    /// 200 with { isDistributed: bool }; false for an empty issueProviderConfigId.
     /// </summary>
     internal static async Task<IResult> GetIsDistributed(
         string issueIdentifier,
         string issueProviderConfigId,
         WorkItemStore store,
         CancellationToken ct) =>
-        TypedResults.Ok(new { isDistributed = await store.IsDistributedAsync(issueIdentifier, issueProviderConfigId, ct) });
+        TypedResults.Ok(new
+        {
+            // ProviderConfigId rejects an empty string, and nothing is distributed under an unnamed provider
+            isDistributed = !string.IsNullOrEmpty(issueProviderConfigId)
+                && await store.IsDistributedAsync(new IssueIdentifier(issueIdentifier), new ProviderConfigId(issueProviderConfigId), ct),
+        });
 
     // ── GET /active-identifiers ───────────────────────────────────────────
 
@@ -178,7 +183,8 @@ public static class WorkItemDispatchEndpoints
     /// Returns the status and final label of the most recently created work item for the given
     /// issue and provider. Used by the orphaned-label recovery sweep to distinguish a
     /// silently-succeeded run (hub completion report was lost) from a genuinely dead one.
-    /// 200 with <see cref="WorkItemLatestOutcome"/>, or 404 when no work item exists.
+    /// 200 with <see cref="WorkItemLatestOutcome"/>, or 404 when no work item exists or
+    /// issueProviderConfigId is empty.
     /// </summary>
     internal static async Task<IResult> GetLatestOutcome(
         string issueIdentifier,
@@ -186,7 +192,12 @@ public static class WorkItemDispatchEndpoints
         WorkItemStore store,
         CancellationToken ct)
     {
-        var outcome = await store.GetLatestOutcomeAsync(issueIdentifier, issueProviderConfigId, ct);
+        // ProviderConfigId rejects an empty string, and no work item belongs to an unnamed provider
+        if (string.IsNullOrEmpty(issueProviderConfigId))
+            return TypedResults.NotFound();
+
+        var outcome = await store.GetLatestOutcomeAsync(
+            new IssueIdentifier(issueIdentifier), new ProviderConfigId(issueProviderConfigId), ct);
         return outcome is null ? TypedResults.NotFound() : TypedResults.Ok(outcome);
     }
 

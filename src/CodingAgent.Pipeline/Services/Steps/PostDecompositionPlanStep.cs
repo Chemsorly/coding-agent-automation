@@ -8,8 +8,8 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// Posts (or updates) the decomposition plan comment on the epic issue, then swaps
 /// the label to <c>agent:state:review</c> for human approval.
 ///
-/// On re-run, identifies the existing plan comment by the
-/// <see cref="CommentMarkers.DecompositionPlan"/> marker (most recent match)
+/// On re-run, identifies the current plan comment by the
+/// <see cref="CommentMarkers.DecompositionPlan"/> marker (see <see cref="EpicPlanComments"/>)
 /// and updates it in place to avoid duplicate comments.
 ///
 /// On posting failure: sets error on context and returns <see cref="StepResult.Stop"/>.
@@ -51,13 +51,13 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
         var commentBody = FormatPlanComment(planContent, cap, context.Logger,
             AgentPostFooter.Format(context.Run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedDecompositionSuffix));
 
-        // 3. Check for existing plan comment (most recent with marker)
+        // 3. Check for the current plan comment
         var postResult = await context.TryCriticalAsync(async () =>
         {
             var comments = await context.IssueOps.ListCommentsAsync(context.Run.IssueIdentifier, ct);
             var existingComment = FindMostRecentPlanComment(comments);
 
-            if (existingComment is not null)
+            if (existingComment is not null && !EpicPlanComments.IsReview(existingComment))
             {
                 // Update existing comment to avoid duplicates
                 // TODO: long.Parse throws FormatException if a provider returns a non-numeric comment ID.
@@ -279,18 +279,8 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
     }
 
     /// <summary>
-    /// Finds the most recent comment containing the decomposition plan marker.
-    /// Returns null if no matching comment exists.
+    /// Returns the current plan; see <see cref="EpicPlanComments"/>.
     /// </summary>
     internal static IssueComment? FindMostRecentPlanComment(IReadOnlyList<IssueComment> comments)
-    {
-        // Search from most recent to oldest
-        for (var i = comments.Count - 1; i >= 0; i--)
-        {
-            if (comments[i].HasVerifiedMarker(CommentMarkers.DecompositionPlan))
-                return comments[i];
-        }
-
-        return null;
-    }
+        => EpicPlanComments.FindCurrent(comments);
 }

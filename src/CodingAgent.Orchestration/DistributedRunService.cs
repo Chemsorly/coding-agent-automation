@@ -456,7 +456,7 @@ return 1
     {
         ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value, nameof(issueIdentifier)); // NOSONAR S3236 — names the parameter, not the .Value expression
         _ = _store.SetAsync(
-            RecentlyCompletedKey(issueProviderConfigId.Value, issueIdentifier.Value),
+            RecentlyCompletedKey(issueIdentifier, issueProviderConfigId),
             DateTimeOffset.UtcNow.ToString("O"),
             expiry: RecentlyCompletedTtl,
             when: When.Always)
@@ -470,7 +470,7 @@ return 1
     {
         ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value, nameof(issueIdentifier)); // NOSONAR S3236 — names the parameter, not the .Value expression
         return _store.ExistsAsync(
-            RecentlyCompletedKey(issueProviderConfigId.Value, issueIdentifier.Value))
+            RecentlyCompletedKey(issueIdentifier, issueProviderConfigId))
             .GetAwaiter().GetResult(); // Safe: ThreadPool
     }
 
@@ -489,6 +489,6 @@ return 1
 
     // ── Private helpers ───────────────────────────────────────────────
 
-    private static string RecentlyCompletedKey(string configId, string issueIdentifier)
-        => $"recently-completed:{configId}:{issueIdentifier}";
+    private static string RecentlyCompletedKey(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId)
+        => $"recently-completed:{issueProviderConfigId.Value}:{issueIdentifier.Value}";
 }
