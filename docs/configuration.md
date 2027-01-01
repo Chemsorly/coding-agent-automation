@@ -431,7 +431,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 |----------|-------------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint (e.g., `https://otlp-gateway.grafana.net/otlp`) |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | OTLP protocol: `grpc` (default) or `http/protobuf` |
-| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`). In agent pods only the worker uses it: the processes the worker starts (agent CLIs, the OpenCode server, quality gates, setup commands, git) do not get the `OTEL_*` variables. On OpenCode routes the agent's tools can still read the headers: the log-tail processes that the image's entrypoint starts keep them. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`). In agent pods only the worker uses it: the processes the worker starts (agent CLIs, the OpenCode server, quality gates, setup commands, git) do not get the `OTEL_*` variables. The log-tail processes of the OpenCode image get only `PATH`. |
 | `OTEL_SERVICE_NAME` | Service name for telemetry (set per process — `coding-agent-web`, `coding-agent-api`, `coding-agent-jobcontroller`, `coding-agent-scheduler`, `coding-agent-worker`). For the web service, configure via `otel.webServiceName` in `values.yaml`. For agent pods, `JobSpecBuilder` sets this to `coding-agent-worker` unconditionally. For the Pipeline API, configure via `otel.apiServiceName` (default `coding-agent-api`). The Job Controller and the Scheduler use fixed names set in their deployment templates. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes (e.g., `deployment.environment=production`) |
 
