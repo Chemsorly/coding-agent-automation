@@ -3,6 +3,7 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Telemetry;
+using CodingAgent.Pipeline.UnitTests.Helpers;
 using Moq;
 
 namespace CodingAgent.Pipeline.UnitTests;
@@ -512,6 +513,34 @@ public class QualityGateExecutorPostPrCiTests
             p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
             Times.AtLeastOnce,
             "the CI run on the head SHA must be awaited");
+    }
+
+    // ── Issue #5209: configured gates in the run summary ──────────────────────
+
+    /// <summary>
+    /// Insights counts failures per gate name, so a run that went through external CI must name its configured gates,
+    /// not the aggregate "Compilation" and "Tests" results.
+    /// </summary>
+    [Fact]
+    public async Task WithTwoConfiguredGatesAndExternalCi_RunSummaryNamesTheConfiguredGates()
+    {
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>(), It.IsAny<Action<PipelineRunEventReport>?>()))
+            .ReturnsAsync(TwoGateReports.Passing());
+        _mockPipelineProvider
+            .Setup(p => p.GetRunStatusAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailed);
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailed);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(), CancellationToken.None);
+
+        _run.ToSummary().QualityGateOutcomes.Should().Equal(
+            new GateOutcome(TwoGateReports.ApiGate, true),
+            new GateOutcome(TwoGateReports.UiGate, true),
+            new GateOutcome("External CI", false));
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────
@@ -1725,6 +1754,30 @@ public class QualityGateExecutorEdgeCaseTests
                 It.Is<AgentRequest>(r => r.Prompt.Contains("Quality gates failed")),
                 It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task CiRerun_WithTwoConfiguredGates_KeepsTheirResults()
+    {
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiPassedStatus);
+        var input = TwoGateReports.Passing(CompletedCiGate());
+
+        var result = await _executor.TryRerunCiAsync(
+            BuildContext(maxRetries: 3), input, new QualityGateExecutor.CiRerunState(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.ShouldKeepLocalResultsOf(input);
+        result!.ExternalCi.Should().BeEquivalentTo(new GateResult
+        {
+            GateName = "External CI",
+            Passed = true,
+            Details = "CI passed. 1 job(s) completed."
+        });
+        _run.LatestQualityReport.Should().BeSameAs(result);
     }
 
     [Fact]
