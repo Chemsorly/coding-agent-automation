@@ -5,7 +5,7 @@ namespace CodingAgent.Web.E2ETests.PageObjects;
 
 /// <summary>
 /// Page object for the Consolidation page at /consolidation.
-/// Encapsulates navigation and interactions with consolidation template cards,
+/// Encapsulates navigation and interactions with the brains and refactoring scans tables,
 /// harness suggestions section, run history table, and trigger buttons.
 /// </summary>
 public sealed class ConsolidationPage
@@ -28,14 +28,14 @@ public sealed class ConsolidationPage
 
         // Wait for the Consolidation header, then for the content sections to attach.
         await _page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
-        // The prerendered HTML already holds the cards and the run table; the circuit then re-runs
+        // The prerendered HTML already holds the tables and the run table; the circuit then re-runs
         // OnInitializedAsync and shows "Loading..." until LoadDataAsync returns. Reads (and clicks,
         // which a prerendered button drops) must wait for no placeholder.
         // Note: Consolidation uses .monitoring-empty (not .cockpit-empty) for its content placeholder
         // — this page-specific wait is separate from the layout-level .auth-authorizing check that
         // GotoCockpitPageAsync already performs.
         await _page.WaitForFunctionAsync(
-            "() => !!document.querySelector('.consolidation-cards, .monitoring-empty') && " +
+            "() => !!document.querySelector('[data-testid=\"consolidation-brains\"] .monitoring-table, .monitoring-empty') && " +
             "![...document.querySelectorAll('.monitoring-empty')].some(e => e.textContent.trim() === 'Loading...')",
             null,
             new() { Timeout = 15_000 });
@@ -47,11 +47,11 @@ public sealed class ConsolidationPage
         return await _page.TextContentAsync("h1");
     }
 
-    /// <summary>Gets the number of template cards displayed on the page.</summary>
-    public async Task<int> GetTemplateCardCountAsync()
+    /// <summary>Gets the number of refactoring scan rows displayed on the page.</summary>
+    public async Task<int> GetScanRowCountAsync()
     {
-        var cards = await _page.QuerySelectorAllAsync(".consolidation-card");
-        return cards.Count;
+        var rows = await _page.QuerySelectorAllAsync("[data-testid='consolidation-scan-row']");
+        return rows.Count;
     }
 
     /// <summary>Checks if the "No enabled templates" empty state is shown.</summary>
@@ -61,54 +61,54 @@ public sealed class ConsolidationPage
         return element is not null;
     }
 
-    /// <summary>Gets the template card title for a specific card by index.</summary>
-    public async Task<string?> GetTemplateCardTitleAsync(int index)
+    /// <summary>Gets the pipeline name of a refactoring scan row by index.</summary>
+    public async Task<string?> GetScanRowPipelineAsync(int index)
     {
-        var titles = await _page.QuerySelectorAllAsync(".consolidation-card-title");
-        if (index >= titles.Count) return null;
-        return await titles[index].TextContentAsync();
+        var names = await _page.QuerySelectorAllAsync("[data-testid='consolidation-scan-row'] td:first-child strong");
+        if (index >= names.Count) return null;
+        return await names[index].TextContentAsync();
     }
 
-    /// <summary>Checks if the Brain Consolidation button is visible for a template card.</summary>
+    /// <summary>Checks if the Brain Consolidation button is visible for a pipeline's brain row.</summary>
     public async Task<bool> IsBrainButtonVisibleAsync(string templateName)
     {
         var button = await _page.QuerySelectorAsync(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Brain Consolidation')");
+            $"[data-testid='consolidation-brain-row']:has-text('{templateName}') button:has-text('Brain Consolidation')");
         return button is not null;
     }
 
-    /// <summary>Checks if the Refactoring Scan button is visible for a template card.</summary>
+    /// <summary>Checks if the Refactoring Scan button is visible for a pipeline's scan row.</summary>
     public async Task<bool> IsRefactoringButtonVisibleAsync(string templateName)
     {
         var button = await _page.QuerySelectorAsync(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Refactoring Scan')");
+            $"[data-testid='consolidation-scan-row']:has-text('{templateName}') button:has-text('Refactoring Scan')");
         return button is not null;
     }
 
-    /// <summary>Clicks the Brain Consolidation trigger button for a template.</summary>
+    /// <summary>Clicks the Brain Consolidation trigger button for a pipeline's brain row.</summary>
     public async Task ClickBrainConsolidationAsync(string templateName)
     {
         await _page.ClickAsync(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Brain Consolidation')");
+            $"[data-testid='consolidation-brain-row']:has-text('{templateName}') button:has-text('Brain Consolidation')");
     }
 
     /// <summary>
-    /// Clicks the Brain Consolidation trigger button for a template, bypassing Playwright's
+    /// Clicks the Brain Consolidation trigger button for a pipeline's brain row, bypassing Playwright's
     /// enabled/stable check (Force=true). Use for the second click in double-click dedup
     /// tests where the button may have been disabled by the first click before this fires.
     /// </summary>
     public async Task ClickBrainConsolidationForcedAsync(string templateName)
     {
         await _page.ClickAsync(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Brain Consolidation')",
+            $"[data-testid='consolidation-brain-row']:has-text('{templateName}') button:has-text('Brain Consolidation')",
             new PageClickOptions { Force = true });
     }
 
-    /// <summary>Clicks the Refactoring Scan trigger button for a template (opens the pre-flight modal).</summary>
+    /// <summary>Clicks the Refactoring Scan trigger button for a pipeline's scan row (opens the pre-flight modal).</summary>
     public async Task ClickRefactoringScanAsync(string templateName)
     {
         await _page.ClickAsync(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Refactoring Scan')");
+            $"[data-testid='consolidation-scan-row']:has-text('{templateName}') button:has-text('Refactoring Scan')");
     }
 
     /// <summary>Confirms the refactoring scan pre-flight modal by clicking the Start Scan button.</summary>
@@ -190,7 +190,7 @@ public sealed class ConsolidationPage
     /// <summary>Gets the number of rows in the run history table.</summary>
     public async Task<int> GetRunHistoryRowCountAsync()
     {
-        var rows = await _page.QuerySelectorAllAsync(".monitoring-table tbody tr");
+        var rows = await _page.QuerySelectorAllAsync(".consolidation-history-table tbody tr");
         return rows.Count;
     }
 
@@ -219,7 +219,7 @@ public sealed class ConsolidationPage
     public async Task WaitForRunHistoryCountAsync(int minCount, int timeoutMs = 10_000)
     {
         await _page.WaitForFunctionAsync(
-            $"() => document.querySelectorAll('.monitoring-table tbody tr').length >= {minCount}",
+            $"() => document.querySelectorAll('.consolidation-history-table tbody tr').length >= {minCount}",
             null,
             new() { Timeout = timeoutMs });
     }
@@ -233,16 +233,16 @@ public sealed class ConsolidationPage
     /// <summary>Gets the text content of a specific run history row cell.</summary>
     public async Task<string?> GetRunHistoryRowTextAsync(int rowIndex)
     {
-        var rows = await _page.QuerySelectorAllAsync(".monitoring-table tbody tr");
+        var rows = await _page.QuerySelectorAllAsync(".consolidation-history-table tbody tr");
         if (rowIndex >= rows.Count) return null;
         return await rows[rowIndex].TextContentAsync();
     }
 
-    /// <summary>Checks if the Brain Consolidation button is disabled for a template.</summary>
+    /// <summary>Checks if the Brain Consolidation button is disabled for a pipeline's brain row.</summary>
     public async Task<bool> IsBrainButtonDisabledAsync(string templateName)
     {
         var button = await _page.QuerySelectorAsync(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Brain Consolidation')");
+            $"[data-testid='consolidation-brain-row']:has-text('{templateName}') button:has-text('Brain Consolidation')");
         if (button is null) return false;
         return await button.IsDisabledAsync();
     }
@@ -255,11 +255,11 @@ public sealed class ConsolidationPage
         return await button.IsDisabledAsync();
     }
 
-    /// <summary>Checks if the Refactoring Scan button is disabled for a template.</summary>
+    /// <summary>Checks if the Refactoring Scan button is disabled for a pipeline's scan row.</summary>
     public async Task<bool> IsRefactoringButtonDisabledAsync(string templateName)
     {
         var button = await _page.QuerySelectorAsync(
-            $".consolidation-card:has(.consolidation-card-title:has-text('{templateName}')) button:has-text('Refactoring Scan')");
+            $"[data-testid='consolidation-scan-row']:has-text('{templateName}') button:has-text('Refactoring Scan')");
         if (button is null) return false;
         return await button.IsDisabledAsync();
     }
@@ -270,6 +270,6 @@ public sealed class ConsolidationPage
         // The Cancel button uses class btn-cancel-run and is only rendered for Pending rows
         // with a WorkItemId. Selector is scoped to the specific row by nth-child (1-based).
         await _page.ClickAsync(
-            $".monitoring-table tbody tr:nth-child({rowIndex + 1}) button.btn-cancel-run");
+            $".consolidation-history-table tbody tr:nth-child({rowIndex + 1}) button.btn-cancel-run");
     }
 }

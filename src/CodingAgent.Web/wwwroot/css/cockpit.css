@@ -1176,9 +1176,8 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
 .cockpit .monitoring-status-busy { background: var(--warning-bg); }
 .cockpit .monitoring-status-disconnected { background: var(--error-bg); }
 
-/* Consolidation last-run line: date and pill stay together; hints move to the next line. */
-.cockpit .consolidation-card-row { flex-wrap: wrap; }
-.cockpit .consolidation-card-row > .consolidation-card-value:not(.consolidation-muted) { flex-shrink: 0; white-space: nowrap; }
+/* Consolidation: on a phone the two tables scroll instead of breaking every word. */
+.cockpit .consolidation-scope-table td { min-width: 120px; }
 
 .cockpit .dispatch-drawer .agent-detail-section h4.dispatch-template-name { text-transform: none; letter-spacing: 0; }
 

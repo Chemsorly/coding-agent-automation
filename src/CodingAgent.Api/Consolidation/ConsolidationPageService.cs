@@ -36,7 +36,7 @@ internal sealed class ConsolidationPageService(
     }
 
     /// <summary>
-    /// The page's cards: the enabled templates of enabled projects, by project name. Whether the review of a template's brain
+    /// The page's brains and scans: the enabled templates of enabled projects, by project name. Whether the review of a brain
     /// is locked is the rule of the trigger (<see cref="ConsolidationTemplateFilter.IsBrainReviewLocked"/>).
     /// </summary>
     internal static UiConsolidationOverview BuildOverview(
@@ -45,24 +45,23 @@ internal sealed class ConsolidationPageService(
         PipelineConfiguration config,
         IReadOnlyList<ProviderConfig> repositories)
     {
-        var cards = BuildEnabledTemplatePairs(allProjects, allTemplates)
-            .Select(x =>
-            {
-                var supportsBrain = ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template);
-                return new UiConsolidationTemplate(
-                    x.Template.Id,
-                    x.Template.Name,
-                    supportsBrain,
-                    ConsolidationTemplateFilter.SupportsRefactoringDetection(x.Template),
-                    supportsBrain && IsReviewLocked(x.Project, x.Template, config, repositories));
-            })
+        var pairs = BuildEnabledTemplatePairs(allProjects, allTemplates);
+        var templates = pairs
+            .Select(x => new UiConsolidationTemplate(
+                x.Template.Id, x.Template.Name, x.Project.Id, x.Project.Name,
+                ConsolidationTemplateFilter.SupportsRefactoringDetection(x.Template)))
             .ToList();
-
-        var brains = allTemplates
-            .Where(t => !string.IsNullOrEmpty(t.BrainProviderId))
-            .ToDictionary(t => t.Id, t => t.BrainProviderId!, StringComparer.Ordinal);
-
-        return new UiConsolidationOverview(cards, brains);
+        var brains = pairs
+            .Where(x => ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template))
+            .GroupBy(x => x.Template.BrainProviderId!, StringComparer.Ordinal)
+            .Select(g => new UiConsolidationBrain(
+                g.Key,
+                repositories.TryGetProviderConfig(g.Key)?.DisplayName ?? g.Key,
+                g.Select(x => x.Template.Id).ToList(),
+                g.Where(x => !IsReviewLocked(x.Project, x.Template, config, repositories)).Select(x => x.Template.Id).FirstOrDefault()))
+            .OrderBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return new UiConsolidationOverview(templates, brains);
     }
 
     private static bool IsReviewLocked(
@@ -111,14 +110,9 @@ internal sealed class ConsolidationPageService(
 
     /// <summary>
     /// Automatic-start counters for the Consolidation page (issue #3592). Only counters whose threshold is
-    /// above zero are included. Per-template errors are caught individually so one failing provider does not
+    /// above zero are included. Per-scope errors are caught individually so one failing counter does not
     /// hide all other counters. <c>ConsolidationStalenessService</c> is the single source of truth for all
     /// counts — no counter logic is re-implemented here.
-    /// <para>
-    /// Spec 053: an automatic start whose Consolidation route is refused creates no run, so nothing pauses the scope
-    /// and the Scheduler tries again at every check. The counter says so ("auto refused: …") until the route is fixed,
-    /// for the template the Scheduler routes the run by (for a brain, the first template of its group).
-    /// </para>
     /// </summary>
     public async Task<UiConsolidationAutoCounters> GetAutoCountersAsync(CancellationToken ct)
     {
@@ -150,41 +144,30 @@ internal sealed class ConsolidationPageService(
         CancellationToken ct)
     {
         var repositories = await connections.LoadProviderConfigsAsync(ProviderKind.Repository, ct);
-        // Templates that share a brain share the count — compute it once per brain id.
-        // NOTE [WARNING]: If CountBrainRunsSinceLastConsolidationAsync succeeds for a brain id
-        // (populating seenBrainCounts) but a later template sharing that brain throws in
-        // IsPausedAsync, the first template's counter was added while the second is silently dropped.
-        // Two templates sharing one brain can then disagree (one shows a counter, one does not),
-        // which contradicts the "share a brain → share the count" invariant. Fix: compute IsPaused
-        // once per brain id alongside the count, or accept that per-template errors are independent.
-        var seenBrainCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var (_, template) in enabledPairs.Where(x =>
-            ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template) &&
-            !IsReviewLocked(x.Project, x.Template, config, repositories)))
+        var brainIds = enabledPairs
+            .Where(x =>
+                ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template) &&
+                !IsReviewLocked(x.Project, x.Template, config, repositories))
+            .Select(x => x.Template.BrainProviderId!)
+            .Distinct(StringComparer.Ordinal);
+        foreach (var brainId in brainIds)
         {
-            await AddBrainCounterForTemplateAsync(
-                template, config.AutoBrainConsolidationAfterRuns, seenBrainCounts, brainCounters, ct);
+            await AddBrainCounterAsync(brainId, config.AutoBrainConsolidationAfterRuns, brainCounters, ct);
         }
     }
 
-    private async Task AddBrainCounterForTemplateAsync(
-        PipelineJobTemplate template,
+    private async Task AddBrainCounterAsync(
+        string brainId,
         int threshold,
-        Dictionary<string, int> seenBrainCounts,
         Dictionary<string, UiAutoCounter> brainCounters,
         CancellationToken ct)
     {
-        var brainId = template.BrainProviderId!;
         var scopeKey = ConsolidationService.ScopeKey(ConsolidationRunType.BrainConsolidation, brainId, null);
         try
         {
-            if (!seenBrainCounts.TryGetValue(brainId, out var count))
-            {
-                count = await staleness.CountBrainRunsSinceLastConsolidationAsync(brainId, ct);
-                seenBrainCounts[brainId] = count;
-            }
+            var count = await staleness.CountBrainRunsSinceLastConsolidationAsync(brainId, ct);
             var paused = await staleness.IsPausedAsync(scopeKey, ct);
-            brainCounters[template.Id] = new UiAutoCounter(
+            brainCounters[brainId] = new UiAutoCounter(
                 count,
                 threshold,
                 paused ? PausedText : null);

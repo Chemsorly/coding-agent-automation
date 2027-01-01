@@ -6,23 +6,21 @@ namespace CodingAgent.Contracts.Ui;
 /// The Consolidation page (<c>GET /api/ui/consolidation</c>, global read). The API decides what each
 /// template supports, so no stored template, project or setting leaves it.
 /// </summary>
-/// <param name="Templates">The enabled templates of enabled projects, by project name, one card each.</param>
-/// <param name="BrainProviderByTemplate">
-/// The brain provider of every template that has one, enabled or not. Brain consolidation works on a
-/// brain that several templates can share, so the page matches a run to a card by brain.
-/// </param>
+/// <param name="Templates">The enabled templates of enabled projects, by project name: one refactoring scan row each.</param>
+/// <param name="Brains">The brains those templates use, by name: one brain row each.</param>
 public sealed record UiConsolidationOverview(
     IReadOnlyList<UiConsolidationTemplate> Templates,
-    IReadOnlyDictionary<string, string> BrainProviderByTemplate);
+    IReadOnlyList<UiConsolidationBrain> Brains);
 
-/// <summary>One template card of the Consolidation page.</summary>
-/// <param name="BrainReadOnly">The brain is read-only for this template, so brain consolidation does not run from it.</param>
+/// <summary>A pipeline whose repository can be scanned for refactorings.</summary>
 public sealed record UiConsolidationTemplate(
-    string Id,
-    string Name,
-    bool SupportsBrainConsolidation,
-    bool SupportsRefactoringDetection,
-    bool BrainReadOnly);
+    string Id, string Name, string ProjectId, string ProjectName, bool SupportsRefactoringDetection);
+
+/// <summary>A brain and the templates that use it.</summary>
+/// <param name="TemplateIds">The enabled templates that use the brain; each is in <see cref="UiConsolidationOverview.Templates"/>.</param>
+/// <param name="ReviewTemplateId">The template a review starts from; null when the brain is read-only for all of them.</param>
+public sealed record UiConsolidationBrain(
+    string Id, string Name, IReadOnlyList<string> TemplateIds, string? ReviewTemplateId);
 
 /// <summary>
 /// What a refactoring scan of a template will run with
@@ -48,7 +46,7 @@ public sealed record UiConsolidationTriggerRequest(ConsolidationRunType Type, st
 /// Only counters for types whose threshold is above zero are included; a missing key means the threshold
 /// is zero or the counter failed to load (in which case the page omits it).
 /// </summary>
-/// <param name="BrainCounters">Keyed by template id.</param>
+/// <param name="BrainCounters">Keyed by brain id.</param>
 /// <param name="RefactoringCounters">Keyed by template id.</param>
 public sealed record UiConsolidationAutoCounters(
     IReadOnlyDictionary<string, UiAutoCounter> BrainCounters,
