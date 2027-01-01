@@ -25,6 +25,8 @@ public class RepositoryPageService : DrawerStateAccessorBase
 {
     private const string TemplateNotFoundMessage = "Template not found.";
     private const string BindingSavedMessage = "Binding saved. Changes apply from the next poll cycle.";
+    private const string RoutesSavedMessage = "Agent routing saved. It applies at the next dispatch; running work keeps its route.";
+    private const string BehaviourSavedMessage = "Behaviour saved. Changes apply from the next poll cycle.";
 
     private readonly IUiConfigClient _uiConfig;
     private readonly IUiSettingsClient _settings;
@@ -36,6 +38,10 @@ public class RepositoryPageService : DrawerStateAccessorBase
     private readonly IEpicDrawerService _epicDrawerService;
     private readonly CurrentAccess _access;
     private readonly IAccessGuard _guard;
+    // A save replaces the whole template and builds on the one before it, so the saves run one after another.
+    private readonly SemaphoreSlim _templateSaveLock = new(1, 1);
+    // Each template as this service last loaded or saved it. A queued save starts from here: the page may show another one.
+    private readonly Dictionary<string, PipelineJobTemplate> _latestTemplates = [];
 
     public RepositoryPageService(
         RepositoryPageClients clients,
@@ -114,6 +120,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
             Template = page.Templates.FirstOrDefault(t => t.Id == templateId);
             if (Template is not null)
             {
+                _latestTemplates[templateId] = Template;
                 Project = page.Projects.FirstOrDefault(p => p.TemplateIds.Contains(templateId));
                 Routes = page.Routes.TryGetValue(templateId, out var routes) ? routes : [];
                 Connections = Project is not null && _access.CanAdminister(Project.Id)
@@ -299,6 +306,8 @@ public class RepositoryPageService : DrawerStateAccessorBase
     }
 
     // ── Save operations ──
+    // A save may wait for the one before it, while its form stays editable and the page may open another template. So
+    // each takes what belongs to the click before it waits, and gets the template only after.
 
     /// <summary>
     /// Saves only the Binding fields of the template (brain, CI provider, labels, enabled). A project admin has a route of
@@ -311,15 +320,9 @@ public class RepositoryPageService : DrawerStateAccessorBase
         if (await DeniedGlobalAdminAsync() is { } denied) return (false, denied, null);
         if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
 
-        var updated = ApplyBindingEdit(Template, form);
-        var conflict = TemplateBindingRules.Validate(
-            updated, Project.Id, AllTemplates.ToList(), AllProjects.ToList(), [.. IssueProviders, .. RepoProviders]);
-        if (conflict is not null) return (false, conflict, null);
-
-        try { await _settings.SaveTemplateAsync(Project.Id, WithoutRoutes(updated), CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
-        Template = updated;
-        return (true, null, BindingSavedMessage);
+        var (project, edit) = (Project, form.Snapshot());
+        return await SaveInOrderAsync(Template.Id, BindingSavedMessage,
+            template => ValidateAndSendAsync(project.Id, ApplyBindingEdit(template, edit)));
     }
 
     private async Task<(bool Success, string? Error, string? SuccessMessage)> SaveBindingOfProjectAsync(BindingFormModel form)
@@ -327,15 +330,13 @@ public class RepositoryPageService : DrawerStateAccessorBase
         if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
         if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
 
-        var updated = ApplyBindingEdit(Template, form) with { Enabled = CanSwitchWork ? form.Enabled : Template.Enabled };
-        try
+        var (project, edit, canSwitchWork) = (Project, form.Snapshot(), CanSwitchWork);
+        return await SaveInOrderAsync(Template.Id, BindingSavedMessage, template =>
         {
-            await _projectConnections.SaveBindingAsync(Project.Id, Template.Id, new UiRepositoryBinding(
-                updated.BrainProviderId, updated.BrainReadOnly, updated.PipelineProviderId, updated.RequiredLabels, updated.Enabled));
-        }
-        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
-        Template = updated;
-        return (true, null, BindingSavedMessage);
+            var updated = ApplyBindingEdit(template, edit) with { Enabled = canSwitchWork ? edit.Enabled : template.Enabled };
+            return SendAsync(updated, () => _projectConnections.SaveBindingAsync(project.Id, template.Id, new UiRepositoryBinding(
+                updated.BrainProviderId, updated.BrainReadOnly, updated.PipelineProviderId, updated.RequiredLabels, updated.Enabled)));
+        });
     }
 
     /// <summary>
@@ -348,11 +349,12 @@ public class RepositoryPageService : DrawerStateAccessorBase
         if (await DeniedGlobalAdminAsync() is { } denied) return (false, denied, null);
         if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
 
-        var updated = Template with { AgentRoutes = RouteRow.ToRepositoryRoutes(rows) };
-        try { await _settings.SaveTemplateAsync(Project.Id, updated, CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
-        Template = updated;
-        return (true, null, "Agent routing saved. It applies at the next dispatch; running work keeps its route.");
+        var (project, routes) = (Project, RouteRow.ToRepositoryRoutes(rows));
+        return await SaveInOrderAsync(Template.Id, RoutesSavedMessage, template =>
+        {
+            var updated = template with { AgentRoutes = routes };
+            return SendAsync(updated, () => _settings.SaveTemplateAsync(project.Id, updated, CancellationToken.None));
+        });
     }
 
     /// <summary>Saves only the Behaviour fields of the template (name, switches, housekeeping, repo settings).</summary>
@@ -364,15 +366,48 @@ public class RepositoryPageService : DrawerStateAccessorBase
 
         if (string.IsNullOrWhiteSpace(form.Name)) return (false, "Name is required.", null);
 
-        var updated = ApplyBehaviourEdit(Template, form);
-        var conflict = TemplateBindingRules.Validate(
-            updated, Project.Id, AllTemplates.ToList(), AllProjects.ToList(), [.. IssueProviders, .. RepoProviders]);
-        if (conflict is not null) return (false, conflict, null);
+        var (project, edit) = (Project, form.Snapshot());
+        return await SaveInOrderAsync(Template.Id, BehaviourSavedMessage,
+            template => ValidateAndSendAsync(project.Id, ApplyBehaviourEdit(template, edit)));
+    }
 
-        try { await _settings.SaveTemplateAsync(Project.Id, WithoutRoutes(updated), CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
-        Template = updated;
-        return (true, null, $"Behaviour saved. Changes apply from the next poll cycle.");
+    /// <summary>
+    /// Runs one template save after the saves before it. <paramref name="save"/> gets the template as the last of them left
+    /// it, and returns the template it stored, or why it stored none.
+    /// </summary>
+    private async Task<(bool Success, string? Error, string? SuccessMessage)> SaveInOrderAsync(
+        string templateId,
+        string successMessage,
+        Func<PipelineJobTemplate, Task<(PipelineJobTemplate? Saved, string? Error)>> save)
+    {
+        await _templateSaveLock.WaitAsync();
+        try
+        {
+            var (saved, error) = await save(_latestTemplates[templateId]);
+            if (saved is null) return (false, error, null);
+
+            _latestTemplates[templateId] = saved;
+            if (Template?.Id == templateId) Template = saved;
+            return (true, null, successMessage);
+        }
+        finally { _templateSaveLock.Release(); }
+    }
+
+    /// <summary>Checks the edited template against the other ones and saves it without its routes.</summary>
+    private async Task<(PipelineJobTemplate? Saved, string? Error)> ValidateAndSendAsync(string projectId, PipelineJobTemplate updated)
+    {
+        var conflict = TemplateBindingRules.Validate(
+            updated, projectId, AllTemplates.ToList(), AllProjects.ToList(), [.. IssueProviders, .. RepoProviders]);
+        if (conflict is not null) return (null, conflict);
+
+        return await SendAsync(updated, () => _settings.SaveTemplateAsync(projectId, WithoutRoutes(updated), CancellationToken.None));
+    }
+
+    private static async Task<(PipelineJobTemplate? Saved, string? Error)> SendAsync(PipelineJobTemplate updated, Func<Task> send)
+    {
+        try { await send(); }
+        catch (Exception ex) { return (null, $"Failed to save: {ex.Message}"); }
+        return (updated, null);
     }
 
     // ── Apply helpers ──
@@ -643,6 +678,9 @@ public class RepositoryPageService : DrawerStateAccessorBase
         public IReadOnlyList<string>? RequiredLabels { get; set; }
         public bool Enabled { get; set; } = true;
 
+        /// <summary>The form as it is now. A shallow copy is enough: the page replaces the lists, it does not change them.</summary>
+        internal BindingFormModel Snapshot() => (BindingFormModel)MemberwiseClone();
+
         public static BindingFormModel FromTemplate(PipelineJobTemplate t) => new()
         {
             BrainProviderId = t.BrainProviderId ?? "",
@@ -668,6 +706,9 @@ public class RepositoryPageService : DrawerStateAccessorBase
         public IReadOnlyList<SetupStep>? SetupSteps { get; set; }
         public string? SteeringContent { get; set; }
         public IReadOnlyList<string>? BlacklistedPaths { get; set; }
+
+        /// <summary>The form as it is now. A shallow copy is enough: the page replaces the lists, it does not change them.</summary>
+        internal BehaviourFormModel Snapshot() => (BehaviourFormModel)MemberwiseClone();
 
         public static BehaviourFormModel FromTemplate(PipelineJobTemplate t) => new()
         {
