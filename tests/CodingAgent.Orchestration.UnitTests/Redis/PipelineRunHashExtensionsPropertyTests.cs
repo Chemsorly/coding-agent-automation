@@ -667,6 +667,7 @@ public class PipelineRunHashExtensionsPropertyTests
         ["BrainInboxText"] = "set only in the agent process",
         ["ChangedBySeparateAgent"] = "set only in the agent process",
         ["IsSubjectAuthorVerified"] = "set only in the agent process",
+        ["HasOutsideInput"] = "set only in the agent process",
         ["HasVerifiedPrComments"] = "set only in the agent process",
         ["BaselineFailureDetails"] = "set only in the agent process",
         ["BaseBranch"] = "set only in the agent process",

@@ -946,6 +946,36 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         await result.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(true, null, null, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, null, null, true)]
+    [InlineData(true, false, null, true)]
+    [InlineData(true, null, false, true)]
+    public async Task Build_ShouldSayWhetherTheRunReadsTextByPeopleOutsideTheRepository(
+        bool authorVerified, bool? commentVerified, bool? linkedIssueVerified, bool expected)
+    {
+        SetupReporterFactory();
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        mockRepo.Setup(r => r.BaseBranch).Returns("main");
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+        var job = CreateTestJob(PipelineRunType.Implementation) with
+        {
+            IssueDetail = new IssueDetail { IsAuthorVerified = authorVerified, Identifier = "42", Title = "T", Description = "", Labels = [] },
+            IssueComments = commentVerified is { } c ? [new IssueComment { Id = "1", Author = "a", Body = "b", CreatedAt = DateTime.UnixEpoch, IsVerified = c }] : [],
+            LinkedIssueContexts = linkedIssueVerified is { } l ? [new LinkedIssueContext { Identifier = "7", Title = "L", Description = "", IsAuthorVerified = l }] : null
+        };
+
+        var result = await CreateBuilder().Build(
+            job, new PipelineConfiguration(), mockRepo.Object, mockAgent.Object, null, null,
+            new OrchestratorProxy(() => _connection, "job-123"), () => _connection, _batcher, null, CancellationToken.None);
+
+        result.Run.HasOutsideInput.Should().Be(expected);
+        await result.DisposeAsync();
+    }
+
     // ── Decomposition run type ────────────────────────────────────────────
 
     [Fact]

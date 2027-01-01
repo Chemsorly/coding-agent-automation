@@ -456,7 +456,7 @@ public sealed class PullRequestFinalizationService
             _logger.Warning("Pipeline {RunId} PR {PrNumber}'s changed files are incomplete", run.RunId, prNum);
             return new GateConfigGuardResult(GateConfigGuardStatus.Unverifiable, []);
         }
-        return new GateConfigGuardResult(GateConfigGuardStatus.Clean, []);
+        return new GateConfigGuardResult(run.HasOutsideInput ? GateConfigGuardStatus.OutsideInput : GateConfigGuardStatus.Clean, []);
     }
 
     private async Task MarkReadyAsync(
@@ -529,21 +529,22 @@ public sealed class PullRequestFinalizationService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.Warning(ex, "Pipeline {RunId} failed to leave PR as draft for quality-gate configuration change, continuing", run.RunId);
+            _logger.Warning(ex, "Pipeline {RunId} failed to leave PR as draft for quality-gate configuration change or outside text, continuing", run.RunId);
         }
     }
 
     private async Task<(bool readBackFailed, PullRequestSummary? updatedPr)> ApplyDraftConversionAsync(
         PipelineRun run, int prNum, GateConfigGuardResult guard, IRepositoryProvider repoProvider, CancellationToken ct)
     {
-        var isChanged = guard.Status == GateConfigGuardStatus.Changed;
         var body = run.PullRequestBody ?? "";
-        if (!body.Contains(isChanged ? GateConfigGuard.WarningHeading : GateConfigGuard.UnverifiableHeading, StringComparison.Ordinal))
+        var (heading, append) = guard.Status switch
         {
-            body = isChanged
-                ? GateConfigGuard.AppendWarningSection(body, guard.GateFiles)
-                : GateConfigGuard.AppendUnverifiableSection(body);
-        }
+            GateConfigGuardStatus.Changed => (GateConfigGuard.WarningHeading, (Func<string, string>)(b => GateConfigGuard.AppendWarningSection(b, guard.GateFiles))),
+            GateConfigGuardStatus.OutsideInput => (GateConfigGuard.OutsideInputHeading, GateConfigGuard.AppendOutsideInputSection),
+            _ => (GateConfigGuard.UnverifiableHeading, GateConfigGuard.AppendUnverifiableSection)
+        };
+        if (!body.Contains(heading, StringComparison.Ordinal))
+            body = append(body);
 
         await repoProvider.UpdatePullRequestAsync(prNum, body, false, ct);
         run.PullRequestBody = body;
@@ -576,9 +577,12 @@ public sealed class PullRequestFinalizationService
         Action<string> emitOutputLine, Serilog.ILogger logger)
     {
         var isChanged = guard.Status == GateConfigGuardStatus.Changed;
-        var what = isChanged
-            ? $"changes quality-gate configuration ({string.Join(", ", guard.GateFiles)})"
-            : "could not have its changed files verified";
+        var what = guard.Status switch
+        {
+            GateConfigGuardStatus.Changed => $"changes quality-gate configuration ({string.Join(", ", guard.GateFiles)})",
+            GateConfigGuardStatus.OutsideInput => "was built from text by people outside the repository",
+            _ => "could not have its changed files verified"
+        };
 
         if (!readBackFailed && updatedPr?.IsDraft == true)
         {
@@ -586,6 +590,9 @@ public sealed class PullRequestFinalizationService
             if (isChanged)
                 logger.Warning("Pipeline {RunId} left PR {PrNumber} as draft: it changes quality-gate configuration {Files}",
                     run.RunId, run.PullRequestNumber, guard.GateFiles);
+            else if (guard.Status == GateConfigGuardStatus.OutsideInput)
+                logger.Information("Pipeline {RunId} left PR {PrNumber} as draft: it was built from text by people outside the repository",
+                    run.RunId, run.PullRequestNumber);
             else
                 logger.Warning("Pipeline {RunId} left PR {PrNumber} as draft: its changed files could not be verified",
                     run.RunId, run.PullRequestNumber);
@@ -597,8 +604,8 @@ public sealed class PullRequestFinalizationService
                 logger.Warning("Pipeline {RunId} PR {PrNumber} draft state unconfirmed: changes quality-gate configuration {Files} but draft conversion result could not be verified",
                     run.RunId, run.PullRequestNumber, guard.GateFiles);
             else
-                logger.Warning("Pipeline {RunId} PR {PrNumber} draft state unconfirmed: its changed files could not be verified",
-                    run.RunId, run.PullRequestNumber);
+                logger.Warning("Pipeline {RunId} PR {PrNumber} draft state unconfirmed: it {DraftReason}",
+                    run.RunId, run.PullRequestNumber, what);
         }
     }
 

@@ -732,7 +732,7 @@ All emitted by the agent pod.
 | `pipeline.analysis.continue` | `true`/`false` | Whether analysis passed the confidence gate |
 | `pipeline.is_rework` | `true`/`false` | Whether this is a rework run (linked PR exists) |
 | `pipeline.pr.is_draft` | `true`/`false` | Whether the PR was created as a draft |
-| `pipeline.pr.guard_result` | `clean`, `changed`, `unverifiable` | Result of the quality-gate configuration check (on `GateConfigGuard` span) |
+| `pipeline.pr.guard_result` | `clean`, `changed`, `unverifiable`, `outsideinput` | Result of the quality-gate configuration check and of the check for text by people outside the repository (on `GateConfigGuard` span) |
 | `pipeline.project_id` | UUID | Project identifier — set only on **spans** (not on metric tags; use `pipeline.project_name` for metrics since it is 1:1 with `pipeline.project_id`) |
 | `pipeline.project_name` | string | Project display name |
 | `pipeline.consolidation_type` | `BrainConsolidation`, `RefactoringDetection` | Consolidation run type (on `ExecuteConsolidation` span) |
