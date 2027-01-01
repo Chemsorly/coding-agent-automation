@@ -4,6 +4,7 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Telemetry;
+using CodingAgent.Pipeline.UnitTests.Helpers;
 
 namespace CodingAgent.Pipeline.UnitTests;
 
@@ -1520,6 +1521,42 @@ public class CiPollingCoordinatorTests
         report.ExternalCi.Should().NotBeNull();
         report.ExternalCi!.Passed.Should().BeTrue(
             "notBefore = null means no filtering; any run status is accepted");
+    }
+
+    // ── Issue #5209: configured gates ─────────────────────────────────────────
+
+    [Fact]
+    public async Task WaitForPostPrCi_WithTwoConfiguredGates_KeepsTheirResults()
+    {
+        var run = CreateRun();
+        run.PullRequestNumber = null;
+        var context = BuildContextForPostPrCi(run);
+        var ciPassed = new PipelineRunStatus
+        {
+            State = PipelineRunState.Passed,
+            Jobs = [new() { Name = "build", State = PipelineRunState.Passed }]
+        };
+        _mockPipelineProvider
+            .Setup(p => p.GetRunStatusAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ciPassed);
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ciPassed);
+        SetupDefaultCallbackMocks();
+        var input = TwoGateReports.Passing(TwoGateReports.StaleCiGate());
+
+        var report = await BuildCoordinator().WaitForPostPrCiAsync(
+            context, input, notBefore: null, CancellationToken.None);
+
+        report.ShouldKeepLocalResultsOf(input);
+        report.ExternalCi.Should().BeEquivalentTo(new GateResult
+        {
+            GateName = "External CI",
+            Passed = true,
+            Details = "Post-PR CI passed. 1 job(s) completed."
+        });
     }
 
     // ── Issue #3114: helpers ──────────────────────────────────────────────────
