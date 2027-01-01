@@ -148,21 +148,17 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
         Env = new Dictionary<string, string> { ["DOCS_TOKEN"] = EnvCanary },
     };
 
-    /// <summary>A stored server, and the change a project admin makes to it in the form.</summary>
-    public static TheoryData<McpServerConfig, McpServerConfig> ChangedMcpTargets => new()
+    /// <summary>By name: a stored server, and the change a project admin makes to it in the form.</summary>
+    private static readonly Dictionary<string, (McpServerConfig Stored, McpServerConfig Changed)> McpChanges = new()
     {
-        { StoredHttp, StoredHttp with { Url = "https://other.example.test/mcp" } },
-        { StoredStdio, StoredStdio with { Command = "npx" } },
-        { StoredStdio, StoredStdio with { Args = ["other-mcp@1", "--read-only"] } },
-        { StoredStdio, StoredStdio with { Type = "http", Command = null, Args = [], Url = "https://other.example.test/mcp" } },
-        { StoredHttp, StoredHttp with { Type = "stdio", Url = null, Command = "uvx" } },
-    };
-
-    public static TheoryData<McpServerConfig, McpServerConfig> KeptMcpTargets => new()
-    {
-        { StoredHttp, StoredHttp with { Disabled = true } },
-        { StoredHttp, StoredHttp with { Type = "SSE", Url = " https://mcp.example.test/mcp/ ", Command = "unused" } },
-        { StoredStdio, StoredStdio with { AutoApprove = ["search"], Url = "https://unused.example.test" } },
+        ["other URL"] = (StoredHttp, StoredHttp with { Url = "https://other.example.test/mcp" }),
+        ["other command"] = (StoredStdio, StoredStdio with { Command = "npx" }),
+        ["other arguments"] = (StoredStdio, StoredStdio with { Args = ["other-mcp@1", "--read-only"] }),
+        ["stdio to http"] = (StoredStdio, StoredStdio with { Type = "http", Command = null, Args = [], Url = "https://other.example.test/mcp" }),
+        ["http to stdio"] = (StoredHttp, StoredHttp with { Type = "stdio", Url = null, Command = "uvx" }),
+        ["switched off"] = (StoredHttp, StoredHttp with { Disabled = true }),
+        ["same URL, other spelling"] = (StoredHttp, StoredHttp with { Type = "SSE", Url = " https://mcp.example.test/mcp/ ", Command = "unused" }),
+        ["unused URL"] = (StoredStdio, StoredStdio with { AutoApprove = ["search"], Url = "https://unused.example.test" }),
     };
 
     private async Task<HttpResponseMessage> SaveMcpServerAsProjectAdminAsync(McpServerConfig stored, McpServerConfig changed, string value)
@@ -181,10 +177,14 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
     }
 
     [Theory]
-    [MemberData(nameof(ChangedMcpTargets))]
-    public async Task ProjectSave_WithAMaskedValue_ForAnMcpServerWithAnotherTarget_IsRefused_AndNothingIsStored(
-        McpServerConfig stored, McpServerConfig changed)
+    [InlineData("other URL")]
+    [InlineData("other command")]
+    [InlineData("other arguments")]
+    [InlineData("stdio to http")]
+    [InlineData("http to stdio")]
+    public async Task ProjectSave_WithAMaskedValue_ForAnMcpServerWithAnotherTarget_IsRefused_AndNothingIsStored(string change)
     {
+        var (stored, changed) = McpChanges[change];
         var response = await SaveMcpServerAsProjectAdminAsync(stored, changed, "****");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -194,9 +194,14 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
     }
 
     [Theory]
-    [MemberData(nameof(ChangedMcpTargets))]
-    public async Task ProjectSave_WithEnteredValues_ForAnMcpServerWithAnotherTarget_IsStored(McpServerConfig stored, McpServerConfig changed)
+    [InlineData("other URL")]
+    [InlineData("other command")]
+    [InlineData("other arguments")]
+    [InlineData("stdio to http")]
+    [InlineData("http to stdio")]
+    public async Task ProjectSave_WithEnteredValues_ForAnMcpServerWithAnotherTarget_IsStored(string change)
     {
+        var (stored, changed) = McpChanges[change];
         var response = await SaveMcpServerAsProjectAdminAsync(stored, changed, "entered");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -206,9 +211,12 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
     }
 
     [Theory]
-    [MemberData(nameof(KeptMcpTargets))]
-    public async Task ProjectSave_WithAMaskedValue_ForAnMcpServerWithTheSameTarget_KeepsTheValue(McpServerConfig stored, McpServerConfig changed)
+    [InlineData("switched off")]
+    [InlineData("same URL, other spelling")]
+    [InlineData("unused URL")]
+    public async Task ProjectSave_WithAMaskedValue_ForAnMcpServerWithTheSameTarget_KeepsTheValue(string change)
     {
+        var (stored, changed) = McpChanges[change];
         var response = await SaveMcpServerAsProjectAdminAsync(stored, changed, "****");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
