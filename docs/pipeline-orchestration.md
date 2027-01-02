@@ -4,7 +4,7 @@ The pipeline is a state machine that progresses through a fixed sequence of step
 
 1. **Implementation pipeline** — Processes issues through analysis, code generation, quality gates, and PR creation
 2. **PR review pipeline** — Processes pull requests through code review and posts findings (see [PR Review Pipeline](#pr-review-pipeline) below)
-3. **Epic decomposition pipeline** — Processes epics through a two-phase workflow producing implementation-ready sub-issues (see [Epic Decomposition Pipeline](#epic-decomposition-pipeline) below)
+3. **Epic decomposition pipeline** — Processes epics through a three-phase workflow: analysis, sub-issue creation and epic review (see [Epic Decomposition Pipeline](#epic-decomposition-pipeline) below)
 4. **Triage pipeline** — Investigates a problem report and reports a root cause analysis with issue drafts (see [Triage Pipeline](#triage-pipeline) below)
 5. **Consolidation pipeline** — Brain consolidation runs and refactoring scans. Started by hand (Consolidation page, or a repository's page for a scan) or automatically when a threshold is reached, not by the label-based loop. See [Feedback & Consolidation](feedback-and-consolidation.md) for details.
 
@@ -30,13 +30,13 @@ When multiple WorkItems are pending and an agent becomes available, the Schedule
 |----------------|----------|-------|
 | 1st (highest) | Triage | [Triage](triage.md) runs |
 | 2nd | Review | PR reviews and PR rework |
-| 3rd | Decomposition / DecompositionAnalysis | Both epic decomposition phases |
+| 3rd | Decomposition / DecompositionAnalysis / EpicReview | All three epic decomposition phases |
 | 4th | Implementation | Standard issue implementation |
 | 5th (lowest) | Consolidation | Brain consolidation runs and refactoring scans |
 
 Items that wait for something only an operator ends (a paused credential, a missing route, profile or job template, or a job template without a known tool; see [Agent Routing — Resolution Order](agent-routing.md#resolution-order)) sort behind all other pending items, so they never fill the dispatch window. A task type's tier is its position in the setting; it does not follow the `WorkItemTaskType` enum values (`Implementation=0, Review=1, Decomposition=2, Consolidation=3, Triage=4, Rework=5`). A PR rework has no place of its own in the setting: it shares Review's. Within a tier, items with a higher `PriorityWeight` go first (manual dispatches get 100, closed-loop dispatches 0, and operators can change it on the Work page), then the oldest enqueue time.
 
-**Queue label check:** Right before the API creates the Job of an item the loop queued, when its route, the agent limits and the Kiro credential PVC allow the start, `QueueLabelGuard` reads the issue (a review or PR rework: the pull request) and looks for the label that queued it: `agent:next`, `agent:rework`, `agent:epic`, `agent:epic-approved` or `agent:triage`.
+**Queue label check:** Right before the API creates the Job of an item the loop queued, when its route, the agent limits and the Kiro credential PVC allow the start, `QueueLabelGuard` reads the issue (a review or PR rework: the pull request) and looks for the label that queued it: `agent:next`, `agent:rework`, `agent:epic`, `agent:epic-approved`, `agent:state:epic` or `agent:triage`.
 
 - Label there, or `agent:state:in-progress` (left over when a requeue could not swap it back): the item starts.
 - Label gone, or the pull request no longer open: the item is cancelled and its run goes to the history as cancelled with the reason. No label is written and no notification is sent. The next item can start in the same dispatch cycle.
@@ -291,7 +291,7 @@ The `ip → next` conflict-restart transition is automatic and does not require 
 
 ### What it does each poll cycle
 
-1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:state:in-progress`, `agent:epic`, `agent:state:review`, `agent:epic-approved`) or an abandonment label (`agent:state:wont-do`, `agent:state:cancelled`). Only an issue that carries `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement`, the labels a finished run leaves, is re-queued: an issue without an agent label, or one in triage, stays as it is, even when the PR's text or a mention of the PR links it.
+1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:state:in-progress`, `agent:epic`, `agent:state:review`, `agent:epic-approved`, `agent:state:epic`) or an abandonment label (`agent:state:wont-do`, `agent:state:cancelled`). Only an issue that carries `agent:state:done`, `agent:state:error` or `agent:state:needs-refinement`, the labels a finished run leaves, is re-queued: an issue without an agent label, or one in triage, stays as it is, even when the PR's text or a mention of the PR links it.
 
 2. **Automated branch updates** — For every open agent PR that is behind its base branch: triggers a server-side branch update (fire-and-forget). Respects the `effectiveConcurrencyLimit` (template-level `HousekeepingConcurrencyLimit` or global fallback) — at most N updates are in-flight per repository at any time. Draft PRs and branches with active runs are skipped. PRs whose required checks failed on the head commit come last, after all other PRs, human ones included: merging the base branch rarely repairs them, and an update holds the slot. This works on GitHub; for a private repository the GitHub App needs read access to Checks and Commit statuses. Without it, and on GitLab, the checks do not change the order.
 
@@ -588,7 +588,7 @@ When multiple work types are queued in the same poll cycle, the loop uses a prio
 |----------|-----------|-------|
 | 1 (highest) | Triage | `agent:triage` issues; no concurrency cap of its own, but counts toward the job template and all-agents limits |
 | 2 | Pull Requests (Review) | PR reviews and PR rework. A template's next rework goes before its next review |
-| 3 | Decomposition | Phase 1 and Phase 2 epics |
+| 3 | Decomposition | All three epic phases: analysis, creation and epic review |
 | 4 | Issues (Implementation) | Dispatched last |
 
 The scheduler iterates this order on each turn, selecting the first queue with eligible work. If the highest-priority queue has nothing to dispatch, it falls through to the next. Consolidation jobs are queued as `WorkItem` rows and dispatched in the Consolidation tier (by default the last) by the Scheduler's `WorkItemDispatchLoop`. They do not participate in the closed-loop scheduler.
@@ -728,7 +728,7 @@ Review runs follow the same error handling principles as implementation runs:
 
 ## Epic Decomposition Pipeline
 
-The epic decomposition pipeline is a two-phase workflow that transforms high-level epics (GitHub issues labeled `agent:epic`) into implementation-ready sub-issues.
+The epic decomposition pipeline is a three-phase workflow that transforms high-level epics (GitHub issues labeled `agent:epic`) into implementation-ready sub-issues, and reviews the code against the epic's goals once all sub-issues are closed.
 
 ### Project Context in Decomposition
 
@@ -748,11 +748,14 @@ flowchart TD
     F --> G{Label type?}
     G -->|agent:epic| H[Dispatch Phase 1]
     G -->|agent:epic-approved| I[Dispatch Phase 2]
+    G -->|agent:state:epic, all sub-issues closed| P3[Dispatch Phase 3]
     H --> J[Agent picks up job]
     I --> J
+    P3 --> J
     J --> K{Phase routing}
     K -->|Phase 1| L[Analysis Pipeline]
     K -->|Phase 2| M[Creation Pipeline]
+    K -->|Phase 3| N[Epic Review Pipeline]
 
     subgraph "Phase 1: Analysis"
         L --> P1S1[Clone + Brain sync]
@@ -767,7 +770,15 @@ flowchart TD
         P2S1 --> P2S1b[Download open issues]
         P2S1b --> P2S2[Agent generates sub-issues]
         P2S2 --> P2S3[Create issues on tracker]
-        P2S3 --> P2S4[Post summary comment]
+        P2S3 --> P2S4[Post summary comment → Label: agent:state:epic]
+    end
+
+    subgraph "Phase 3: Epic Review"
+        N --> P3S1[Clone + Brain sync]
+        P3S1 --> P3S2[Write sub-issues of the epic]
+        P3S2 --> P3S3[Agent compares goals with code]
+        P3S3 --> P3S4[Adversarial check]
+        P3S4 --> P3S5[Post review comment → agent:state:done or agent:state:review]
     end
 ```
 
@@ -785,16 +796,23 @@ stateDiagram-v2
     AgentReview --> AgentEpic : User requests re-analysis
     AgentReview --> AgentEpicApproved : User approves plan
     AgentEpicApproved --> AgentInProgress : Phase 2 dispatched
-    AgentInProgress --> AgentDone : Phase 2 success
+    AgentInProgress --> AgentEpicInProgress : Phase 2 success
+    AgentEpicInProgress --> AgentInProgress : Every sub-issue closed, Phase 3 dispatched
+    AgentInProgress --> AgentDone : Phase 3 success, all goals met
+    AgentInProgress --> AgentReview : Phase 3 success, goals not met
+    AgentInProgress --> AgentEpicInProgress : credential paused, no same-image fallback (Phase 3, automatic requeue)
+    AgentReview --> AgentEpicInProgress : User wants another review
     AgentError --> AgentEpic : User retries Phase 1
     AgentError --> AgentEpicApproved : User retries Phase 2
+    AgentError --> AgentEpicInProgress : User retries Phase 3
 ```
 
 | Label | Purpose |
 |-------|---------|
 | `agent:epic` | Triggers Phase 1 (analysis + plan generation) |
-| `agent:state:review` | Plan posted, awaiting human approval |
+| `agent:state:review` | Plan or review posted, awaiting human approval |
 | `agent:epic-approved` | Triggers Phase 2 (sub-issue creation) |
+| `agent:state:epic` | Sub-issues are being built; when every one is closed, Phase 3 (epic review) is triggered |
 
 ### Phase 1: Analysis
 
@@ -840,7 +858,22 @@ Decomposition has no timeout of its own: each agent call, including the adversar
 | Phase 2 individual sub-issue creation failure | Transient errors: up to 3 attempts. After that, and at once for any other error, skip and continue |
 | Phase 2 creation timeout (5 min) | Mark remaining as failed, proceed to summary |
 | Phase 2 all creations failed | Label → `agent:state:error`, summary lists failures |
-| Phase 2 partial success | Label → `agent:state:done`, summary lists successes and failures |
+| Phase 2 partial success | Label → `agent:state:epic`, summary lists successes and failures |
+
+### Phase 3: Epic Review
+
+When every linked sub-issue of an epic carrying `agent:state:epic` is closed, the epics are dispatched for review. An epic without linked sub-issues never starts, and a failed sub-issue read waits for the next poll without dropping other candidates.
+
+| # | Step | Description |
+|---|------|-------------|
+| 1 | Clone + Brain sync | Clone repository, sync brain if configured |
+| 2 | Download open issues | Fetch existing issues for context |
+| 3 | Write epic parts | Write the epic's linked sub-issues and their index |
+| 4 | Review | Agent compares the merged code with the epic's goals |
+| 5 | Adversarial check | Independent check of the review result |
+| 6 | Post review | Post the review comment and swap the label to `agent:state:done` (all goals met) or `agent:state:review` |
+
+Pipeline steps: `CloningRepository` → (`RunningEnvironmentSetup`) → (`SyncingBrainRepoPreRun`) → `DownloadingOpenIssues` → `WritingEpicParts` → `ReviewingEpic` → `CheckingEpicReview` → `PostingEpicReview`.
 
 Already-created sub-issues are never rolled back.
 
@@ -861,6 +894,7 @@ To re-run Phase 1 after providing feedback:
 | Phase 1 failed (`agent:state:error`) | Remove `agent:state:error`, add `agent:epic` → re-runs Phase 1 |
 | Phase 2 failed (`agent:state:error`) | Remove `agent:state:error`, add `agent:epic-approved` → re-runs Phase 2 |
 | Phase 2 failed (`agent:state:error`) | Remove `agent:state:error`, add `agent:epic` → re-runs from Phase 1 |
+| Phase 3 failed (`agent:state:error`) | Remove `agent:state:error`, add `agent:state:epic` → re-runs Phase 3 |
 
 
 ## Triage Pipeline

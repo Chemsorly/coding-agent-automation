@@ -1094,6 +1094,45 @@ public class DispatchSchedulerTests
     }
 
     /// <summary>
+    /// A phase 3 candidate is prepared with PhaseType EpicReview and reported as "review".
+    /// </summary>
+    [Fact]
+    public async Task EpicReviewCandidate_IsPreparedWithItsPhase()
+    {
+        var template = CreateTemplate("t1");
+        var project = CreateProject("p1");
+        var (pollable, flattened) = BuildTemplateLists(template, project);
+        var requests = CaptureDecompositionRequests();
+        var statuses = new List<string>();
+        var decompQueues = new Dictionary<string, List<EpicCandidate>>
+        {
+            ["t1"] = new() { new EpicCandidate(CreateIssueSummary("epic-review"), PipelineRunType.EpicReview, "provider-epics") }
+        };
+
+        var result = await _scheduler.DispatchFairRoundRobinAsync(
+            new DispatchRoundRobinRequest
+            {
+                PollableTemplates = pollable,
+                FlattenedTemplates = flattened,
+                Config = new PipelineConfiguration { MaxConcurrentDecompositions = 100 },
+                MaxRunsPerCycle = 10,
+                ActiveIssueIdentifiers = new HashSet<(IssueIdentifier, ProviderConfigId)>(),
+                IssueQueues = new Dictionary<string, List<IssueSummary>>(),
+                PrQueues = new Dictionary<string, List<PullRequestSummary>>(),
+                DecompositionQueues = decompQueues,
+                ReportStatus = statuses.Add,
+                ReportIssue = _ => { },
+                NotifyChange = () => { }
+            },
+            CancellationToken.None, CancellationToken.None);
+
+        result.ProcessedCount.Should().Be(1);
+        requests.Should().ContainSingle();
+        requests[0].PhaseType.Should().Be(PipelineRunType.EpicReview);
+        statuses.Should().Equal("🧩 Dispatching epic #epic-review review from 'Template t1'");
+    }
+
+    /// <summary>
     /// The already-active check uses each candidate's own tracker: an epic that is active in the
     /// epic tracker is skipped, while the same number in the template's tracker is a different issue.
     /// </summary>

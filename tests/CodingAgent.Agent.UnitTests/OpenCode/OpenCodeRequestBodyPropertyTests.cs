@@ -184,8 +184,10 @@ public class OpenCodeRequestBodyPropertyTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
+    [InlineData("   ")]
     [InlineData("auto")]
     [InlineData("AUTO")]
+    [InlineData(" auto ")]
     public async Task AutoOrNoEffort_LeavesTheVariantOut(string? effort)
     {
         var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, variant: effort);
@@ -298,6 +300,17 @@ public class OpenCodeRequestBodyPropertyTests
 
         AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514", variant: "max");
     }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData("auto", null)]
+    [InlineData("AUTO", null)]
+    [InlineData(" auto ", null)]
+    [InlineData(" high ", "high")]
+    public void VariantOf_AutoOrBlank_IsNull_AndRealEffortIsTrimmed(string? effort, string? expected)
+        => OpenCodeModelRef.VariantOf(effort).Should().Be(expected);
 
     [Fact]
     public void Variant_IsExposed_AndNullForAuto()

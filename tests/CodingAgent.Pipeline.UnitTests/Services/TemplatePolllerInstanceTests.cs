@@ -11,18 +11,19 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// Tests for <see cref="TemplatePoller"/> instance methods:
 /// <see cref="TemplatePoller.AddProjectEpicsAsync"/> and the private
 /// AddSingleProjectEpicsAsync, exercised by pre-populating the ProviderCacheManager.
-/// Also covers the Phase 1 and Phase 2 eligibility filters of the private static FetchEpicIssuesAsync,
+/// Also covers the Phase 1, Phase 2 and Phase 3 eligibility filters of the private static FetchEpicIssuesAsync,
 /// which AddSingleProjectEpicsAsync calls.
 /// </summary>
 public class TemplatePolllerInstanceTests
 {
     private static TemplatePoller CreatePoller(
         Dictionary<string, IIssueProvider>? issueProviders = null,
-        Dictionary<string, IRepositoryProvider>? repoProviders = null)
+        Dictionary<string, IRepositoryProvider>? repoProviders = null,
+        Mock<Serilog.ILogger>? logger = null)
     {
         var mockFactory = new Mock<IProviderFactory>();
-        var logger = Mock.Of<Serilog.ILogger>();
-        var cacheManager = new ProviderCacheManager(mockFactory.Object, logger);
+        var loggerMock = logger ?? new Mock<Serilog.ILogger>();
+        var cacheManager = new ProviderCacheManager(mockFactory.Object, loggerMock.Object);
 
         if (issueProviders is not null)
             foreach (var kvp in issueProviders)
@@ -32,7 +33,7 @@ public class TemplatePolllerInstanceTests
             foreach (var kvp in repoProviders)
                 cacheManager.RepoProviders[kvp.Key] = kvp.Value;
 
-        return new TemplatePoller(cacheManager, logger);
+        return new TemplatePoller(cacheManager, loggerMock.Object);
     }
 
     private static PipelineProject MakeProject(
@@ -82,6 +83,9 @@ public class TemplatePolllerInstanceTests
         mockProvider
             .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicApproved)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(EmptyPage());
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicInProgress)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyPage());
         return mockProvider;
     }
 
@@ -95,6 +99,31 @@ public class TemplatePolllerInstanceTests
         mockProvider
             .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicApproved)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SinglePage(approved));
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicInProgress)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyPage());
+        return mockProvider;
+    }
+
+    private static EpicPart ClosedPart(string id) =>
+        new() { Identifier = id, Title = $"Part {id}", Url = $"https://example.com/issues/{id}", IsClosed = true, IsAuthorVerified = true };
+
+    private static EpicPart OpenPart(string id) =>
+        new() { Identifier = id, Title = $"Part {id}", Url = $"https://example.com/issues/{id}", IsClosed = false, IsAuthorVerified = true };
+
+    /// <summary>A provider whose agent:state:epic list returns <paramref name="epics"/> and whose other epic lists are empty.</summary>
+    private static Mock<IIssueProvider> Phase3EpicProvider(params IssueSummary[] epics)
+    {
+        var mockProvider = new Mock<IIssueProvider>();
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.Epic)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyPage());
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicApproved)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyPage());
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicInProgress)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SinglePage(epics));
         return mockProvider;
     }
 
@@ -231,6 +260,9 @@ public class TemplatePolllerInstanceTests
         mockProvider
             .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicApproved)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SinglePage([approvedIssue]));
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicInProgress)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyPage());
 
         var template = MakeTemplate("t1");
         var project = MakeProject("p1", "ep-1", [template.Id]);
@@ -480,5 +512,282 @@ public class TemplatePolllerInstanceTests
         queues.Should().ContainKey("t1");
         queues["t2"].Should().BeEmpty();
         queues["t1"].Should().ContainSingle();
+    }
+
+    // ── AddProjectEpicsAsync — Phase 3 (epic review) candidates ─────────────
+
+    [Fact]
+    public async Task AddProjectEpicsAsync_EpicWithEverySubIssueClosed_IsQueuedForReview()
+    {
+        var epic = MakeIssue("epic-review", [AgentLabels.EpicInProgress]);
+        var mockProvider = Phase3EpicProvider(epic);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClosedPart("1"), ClosedPart("2")]);
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object });
+        var queues = PolledQueues("t1");
+
+        await poller.AddProjectEpicsAsync(
+            [project], new Dictionary<string, PipelineJobTemplate> { [template.Id] = template }, 3, queues, CancellationToken.None);
+
+        queues["t1"].Should().ContainSingle();
+        queues["t1"][0].Phase.Should().Be(PipelineRunType.EpicReview);
+        queues["t1"][0].Issue.Identifier.Should().Be("epic-review");
+        queues["t1"][0].IssueProviderId.Should().Be("ep-1");
+    }
+
+    [Fact]
+    public async Task AddProjectEpicsAsync_EpicWithAnOpenSubIssue_Waits()
+    {
+        var openEpic = MakeIssue("epic-open", [AgentLabels.EpicInProgress]);
+        var closedEpic = MakeIssue("epic-closed", [AgentLabels.EpicInProgress]);
+        var mockProvider = Phase3EpicProvider(openEpic, closedEpic);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.Is<IssueIdentifier>(id => id.Value == "epic-open"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([OpenPart("1"), ClosedPart("2")]);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.Is<IssueIdentifier>(id => id.Value == "epic-closed"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClosedPart("3")]);
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object });
+        var queues = PolledQueues("t1");
+
+        await poller.AddProjectEpicsAsync(
+            [project], new Dictionary<string, PipelineJobTemplate> { [template.Id] = template }, 3, queues, CancellationToken.None);
+
+        queues["t1"].Should().ContainSingle();
+        queues["t1"][0].Issue.Identifier.Should().Be("epic-closed");
+        queues["t1"][0].Phase.Should().Be(PipelineRunType.EpicReview);
+    }
+
+    [Fact]
+    public async Task AddProjectEpicsAsync_EpicWithoutSubIssues_IsNotQueued()
+    {
+        var noParts = MakeIssue("epic-no-parts", [AgentLabels.EpicInProgress]);
+        var closedEpic = MakeIssue("epic-closed", [AgentLabels.EpicInProgress]);
+        var mockProvider = Phase3EpicProvider(noParts, closedEpic);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.Is<IssueIdentifier>(id => id.Value == "epic-no-parts"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.Is<IssueIdentifier>(id => id.Value == "epic-closed"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClosedPart("1")]);
+        var logger = new Mock<Serilog.ILogger>();
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object }, logger: logger);
+        var lookup = new Dictionary<string, PipelineJobTemplate> { [template.Id] = template };
+        var queues = PolledQueues("t1");
+
+        await poller.AddProjectEpicsAsync([project], lookup, 3, queues, CancellationToken.None);
+        await poller.AddProjectEpicsAsync([project], lookup, 3, queues, CancellationToken.None);
+
+        queues["t1"].Should().OnlyContain(c => c.Issue.Identifier == "epic-closed");
+        queues["t1"].Should().ContainSingle();
+        logger.Verify(l => l.Information(
+            "Epic #{EpicIdentifier} carries {Label} but has no linked sub-issues; it is not reviewed",
+            "epic-no-parts", AgentLabels.EpicInProgress), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task AddProjectEpicsAsync_SubIssuesOfOneEpicCannotBeRead_OtherEpicsAreKept()
+    {
+        var broken = MakeIssue("epic-broken", [AgentLabels.EpicInProgress]);
+        var closedEpic = MakeIssue("epic-closed", [AgentLabels.EpicInProgress]);
+        var failure = new HttpRequestException("boom");
+        var mockProvider = Phase3EpicProvider(broken, closedEpic);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.Is<IssueIdentifier>(id => id.Value == "epic-broken"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.Is<IssueIdentifier>(id => id.Value == "epic-closed"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClosedPart("1")]);
+        var logger = new Mock<Serilog.ILogger>();
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object }, logger: logger);
+        var queues = PolledQueues("t1");
+
+        await poller.AddProjectEpicsAsync(
+            [project], new Dictionary<string, PipelineJobTemplate> { [template.Id] = template }, 3, queues, CancellationToken.None);
+
+        queues["t1"].Should().ContainSingle();
+        queues["t1"][0].Issue.Identifier.Should().Be("epic-closed");
+        logger.Verify(l => l.Warning(
+            failure,
+            "Could not read the sub-issues of epic #{EpicIdentifier}; the next poll asks again",
+            "epic-broken"), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(AgentLabels.Review)]
+    [InlineData(AgentLabels.InProgress)]
+    [InlineData(AgentLabels.Error)]
+    [InlineData(AgentLabels.Done)]
+    public async Task AddProjectEpicsAsync_Phase3EpicWithExclusionLabel_IsNotQueued(string exclusionLabel)
+    {
+        var clean = MakeIssue("epic-clean", [AgentLabels.EpicInProgress]);
+        var excluded = MakeIssue("epic-excluded", [AgentLabels.EpicInProgress, exclusionLabel]);
+        var mockProvider = Phase3EpicProvider(clean, excluded);
+        // Both epics have closed sub-issues: only the exclusion filter keeps the second one out.
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClosedPart("1")]);
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object });
+        var queues = PolledQueues("t1");
+
+        await poller.AddProjectEpicsAsync(
+            [project], new Dictionary<string, PipelineJobTemplate> { [template.Id] = template }, 3, queues, CancellationToken.None);
+
+        queues["t1"].Should().ContainSingle(
+            "an agent:state:epic issue that also carries {0} must not be queued for review", exclusionLabel);
+        queues["t1"][0].Issue.Identifier.Should().Be("epic-clean");
+        queues["t1"][0].Phase.Should().Be(PipelineRunType.EpicReview);
+        mockProvider.Verify(p => p.ListEpicPartsAsync(
+            It.Is<IssueIdentifier>(id => id.Value == "epic-excluded"), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddProjectEpicsAsync_RateLimitedWhileReadingSubIssues_KeepsTheFoundEpics_AndAsksForNoFurtherOne()
+    {
+        var phase1 = MakeIssue("epic-phase1", [AgentLabels.Epic]);
+        var first = MakeIssue("epic-third-first", [AgentLabels.EpicInProgress]);
+        var second = MakeIssue("epic-third-second", [AgentLabels.EpicInProgress]);
+        var mockProvider = new Mock<IIssueProvider>();
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.Epic)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SinglePage([phase1]));
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicApproved)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyPage());
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicInProgress)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SinglePage([first, second]));
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.Is<IssueIdentifier>(id => id.Value == "epic-third-first"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RateLimitExceededException(DateTimeOffset.UtcNow.AddMinutes(5)));
+        var logger = new Mock<Serilog.ILogger>();
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object }, logger: logger);
+        var queues = PolledQueues("t1");
+
+        await poller.AddProjectEpicsAsync(
+            [project], new Dictionary<string, PipelineJobTemplate> { [template.Id] = template }, 3, queues, CancellationToken.None);
+
+        queues["t1"].Should().ContainSingle();
+        queues["t1"][0].Issue.Identifier.Should().Be("epic-phase1");
+        queues["t1"][0].Phase.Should().Be(PipelineRunType.DecompositionAnalysis);
+        mockProvider.Verify(p => p.ListEpicPartsAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()), Times.Once);
+        mockProvider.Verify(p => p.ListEpicPartsAsync(
+            It.Is<IssueIdentifier>(id => id.Value == "epic-third-second"), It.IsAny<CancellationToken>()), Times.Never);
+        logger.Verify(l => l.Warning(
+            It.IsAny<RateLimitExceededException>(),
+            "Rate limited while looking for finished epics in tracker {IssueProviderId}", "ep-1"), Times.Once);
+    }
+
+    [Fact]
+    public async Task AddProjectEpicsAsync_RateLimitedWhileListingPhase3Epics_KeepsEarlierCandidates()
+    {
+        var phase1 = MakeIssue("epic-phase1", [AgentLabels.Epic]);
+        var mockProvider = new Mock<IIssueProvider>();
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.Epic)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SinglePage([phase1]));
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicApproved)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyPage());
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, It.IsAny<int>(), It.Is<string[]>(l => l.Contains(AgentLabels.EpicInProgress)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RateLimitExceededException(DateTimeOffset.UtcNow.AddMinutes(5)));
+        var logger = new Mock<Serilog.ILogger>();
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object }, logger: logger);
+        var queues = PolledQueues("t1");
+
+        await poller.AddProjectEpicsAsync(
+            [project], new Dictionary<string, PipelineJobTemplate> { [template.Id] = template }, 3, queues, CancellationToken.None);
+
+        queues["t1"].Should().ContainSingle();
+        queues["t1"][0].Issue.Identifier.Should().Be("epic-phase1");
+        logger.Verify(l => l.Warning(
+            It.IsAny<RateLimitExceededException>(),
+            "Rate limited while looking for finished epics in tracker {IssueProviderId}", "ep-1"), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AddProjectEpicsAsync_SubIssueReadCancelled_PropagatesOperationCanceled(bool callerCancelled)
+    {
+        var epic = MakeIssue("epic-review", [AgentLabels.EpicInProgress]);
+        var mockProvider = Phase3EpicProvider(epic);
+        using var cts = new CancellationTokenSource();
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .Returns<IssueIdentifier, CancellationToken>((_, _) =>
+            {
+                if (callerCancelled) cts.Cancel();
+                return Task.FromException<IReadOnlyList<EpicPart>>(
+                    callerCancelled ? new OperationCanceledException(cts.Token) : new OperationCanceledException("timeout"));
+            });
+        var logger = new Mock<Serilog.ILogger>();
+        var template = MakeTemplate("t1");
+        var project = MakeProject("p1", "ep-1", [template.Id]);
+        var poller = CreatePoller(issueProviders: new() { ["ep-1"] = mockProvider.Object }, logger: logger);
+        var queues = PolledQueues("t1");
+
+        var act = () => poller.AddProjectEpicsAsync(
+            [project], new Dictionary<string, PipelineJobTemplate> { [template.Id] = template }, 3, queues, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        logger.Verify(l => l.Warning(
+            It.IsAny<Exception>(), It.IsAny<string>(), It.IsAny<object?[]>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task PollTemplateQueuesAsync_Phase3Epic_IsQueuedOnlyWithDecompositionEnabled(bool decompositionEnabled, int expected)
+    {
+        var epic = MakeIssue("epic-review", [AgentLabels.EpicInProgress]);
+        var mockProvider = Phase3EpicProvider(epic);
+        mockProvider
+            .Setup(p => p.ListEpicPartsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClosedPart("1")]);
+        var mockRepoProvider = new Mock<IRepositoryProvider>();
+        var template = new PipelineJobTemplate
+        {
+            Id = "t1",
+            Name = "Template-t1",
+            IssueProviderId = "ip-1",
+            RepoProviderId = "rp-1",
+            Enabled = true,
+            ImplementationEnabled = false,
+            ReviewEnabled = false,
+            TriageEnabled = false,
+            DecompositionEnabled = decompositionEnabled
+        };
+        var poller = CreatePoller(
+            issueProviders: new() { ["ip-1"] = mockProvider.Object },
+            repoProviders: new() { ["rp-1"] = mockRepoProvider.Object });
+
+        var (_, _, decompQueues, _, _, _) = await poller.PollTemplateQueuesAsync(
+            [template], 3, new ConcurrentDictionary<string, ConfigStatusSnapshot>(), _ => { }, _ => { }, () => { },
+            CancellationToken.None);
+
+        decompQueues["t1"].Should().HaveCount(expected);
+        if (expected > 0)
+        {
+            decompQueues["t1"][0].Phase.Should().Be(PipelineRunType.EpicReview);
+            decompQueues["t1"][0].Issue.Identifier.Should().Be("epic-review");
+        }
     }
 }
