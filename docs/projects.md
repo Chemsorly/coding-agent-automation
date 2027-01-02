@@ -210,7 +210,7 @@ Templates within a project are ordered by name, ignoring case. There is no manua
 
 - **Poll sequence:** Templates are polled in this order within each project
 - **Cross-project ordering:** Projects are sorted by name with an ordinal comparison (uppercase letters sort before lowercase), then templates within each project by name, ignoring case
-- **Project epic executor:** The first enabled template with `DecompositionEnabled` runs the project's epics (the epics in its `EpicIssueProviderId` tracker). To choose it, rename it or enable decomposition only on that template
+- **Project epic executor:** The first enabled template with `DecompositionEnabled` runs the project's epics and their epic reviews (the epics in its `EpicIssueProviderId` tracker). To choose it, rename it or enable decomposition only on that template
 - **Triage executor:** The first enabled template with `TriageEnabled` runs the `agent:triage` issues of the epic tracker. An operator triage runs on the template its form names in "Start looking in", else on the first enabled template (see [Triage](triage.md))
 
 ## Use Case: Mono-Repo (Grouping + Settings)
@@ -249,7 +249,7 @@ A multi-template project with a centralized epic tracker for decomposing high-le
 ```mermaid
 flowchart TD
     A[Poll Cycle] --> B[Project has EpicIssueProviderId?]
-    B -->|Yes| C[Poll Polarion for<br/>agent:epic / agent:epic-approved]
+    B -->|Yes| C[Poll Polarion for<br/>agent:epic / agent:epic-approved<br/>and epics awaiting review]
     C --> D{Epic found?}
     D -->|Yes| E[Queue it with the first<br/>decomposition-enabled template]
     E --> F[Run bound to the epic in Polarion]
@@ -270,6 +270,8 @@ flowchart TD
 ### Project Context File
 
 The system generates `.agent/project-context.md` in the workspace for every decomposition run where the epic lives in a project's `EpicIssueProviderId` tracker (a project epic). This applies to any project — including the Default project — that has `EpicIssueProviderId` configured and at least one enabled template. Repo epics (epics in a template's own tracker) do not receive a project context file; their sub-issues stay in that tracker.
+
+The example below shows the text of phase 2 (sub-issue generation):
 
 ```markdown
 # Project Context
@@ -306,6 +308,8 @@ a repository name below (case-sensitive).
 - If an issue spans multiple repositories, assign to the PRIMARY repository and note cross-cutting dependencies in the issue body
 - Issues without `targetRepository` will be created in the default repository
 ```
+
+In phase 1 the file asks for the plan's `Repository` column instead, and in an epic review for the `repository` field of each missing part.
 
 A repository that could not be cloned shows `⚠️ unavailable` as its status and has no local path.
 

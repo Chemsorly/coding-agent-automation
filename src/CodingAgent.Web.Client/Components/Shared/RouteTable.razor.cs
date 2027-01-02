@@ -129,7 +129,7 @@ public partial class RouteTable
         return NamedModels()
             .Where(m => string.Equals(ListKeyOf(m.ProfileId), listKey, StringComparison.Ordinal))
             .Select(m => m.Model.Trim())
-            .Where(m => m.Length > 0 && !string.Equals(m, AgentToolCatalog.Auto, StringComparison.OrdinalIgnoreCase))
+            .Where(m => !AgentToolCatalog.IsAutoOrBlank(m))
             .Distinct(StringComparer.Ordinal)
             .Select(m => new AgentModelEntry(m, null))
             .ToList();

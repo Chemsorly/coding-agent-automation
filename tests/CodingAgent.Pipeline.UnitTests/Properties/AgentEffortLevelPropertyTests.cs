@@ -66,6 +66,16 @@ public class AgentEffortLevelPropertyTests
         AgentEffortLevelExtensions.ParseEffort("   ").Should().Be(AgentEffortLevel.Auto);
     }
 
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("AUTO")]
+    [InlineData(" auto ")]
+    [InlineData("   ")]
+    public void ParseEffort_AutoOrBlank_ReturnsAuto(string value)
+    {
+        AgentEffortLevelExtensions.ParseEffort(value).Should().Be(AgentEffortLevel.Auto);
+    }
+
     // ── Case insensitivity ───────────────────────────────────────────────
 
     /// <summary>

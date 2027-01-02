@@ -8,19 +8,19 @@
         <div class="config-sub-fields">
             <h3>Data Retention</h3>
             <div class="form-hint">
-                <Icon Name="info" Size="14" /> The hourly retention sweep keeps the newest finished rows of each project and deletes older ones. Active work is never deleted. 0 keeps every row.
+                <Icon Name="info" Size="14" /> The hourly retention sweep keeps the newest finished rows of each project and deletes older ones. Active work is never deleted. 0 sets no limit per project. Finished runs are also deleted after 30 days and finished work items after 7 days, unless the deployment sets other values.
             </div>
             <div class="form-group" data-setting="@nameof(PipelineConfiguration.PipelineRunRetentionCount)">
                 <div class="label-with-hint">
                     <label>Runs Kept per Project</label>
-                    <span class="form-hint-icon" aria-hidden="true" title="Completed pipeline runs kept per project. 0 = keep all. Default: 0">?</span>
+                    <span class="form-hint-icon" aria-hidden="true" title="Completed pipeline runs kept per project. 0 = no limit by number. Default: 0">?</span>
                 </div>
                 <input type="number" @bind="_pipelineRunRetentionCount" min="0" max="@SettingLimits.Max(nameof(PipelineConfiguration.PipelineRunRetentionCount))" />
             </div>
             <div class="form-group" data-setting="@nameof(PipelineConfiguration.WorkItemRetentionCount)">
                 <div class="label-with-hint">
                     <label>Finished Work Items Kept per Project</label>
-                    <span class="form-hint-icon" aria-hidden="true" title="Succeeded, failed and cancelled work items kept per project. 0 = keep all. Default: 0">?</span>
+                    <span class="form-hint-icon" aria-hidden="true" title="Succeeded, failed and cancelled work items kept per project. 0 = no limit by number. Default: 0">?</span>
                 </div>
                 <input type="number" @bind="_workItemRetentionCount" min="0" max="@SettingLimits.Max(nameof(PipelineConfiguration.WorkItemRetentionCount))" />
             </div>

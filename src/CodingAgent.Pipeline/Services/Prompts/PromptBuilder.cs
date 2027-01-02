@@ -977,6 +977,7 @@ public static partial class PromptBuilder
         sb.AppendLine($"Refer to `{AgentWorkspacePaths.IssueContextFilePath}` for the full issue description and comments.");
         sb.AppendLine();
         sb.AppendLine(PipelineConstants.GitRestrictionShort);
+        sb.AppendLine(PipelineConstants.GateIntegrityRule);
 
         return sb.ToString().TrimEnd();
     }
@@ -1015,6 +1016,7 @@ public static partial class PromptBuilder
             - Follow the conventions of the code around your change. Update or add tests when the behaviour changes.
             - If a request is unclear, contradicts another one or would break something, leave the code as it is and say why in the summary.
             - Check that the code compiles and the affected tests pass.
+            - Fix the cause, not the check. Unless a comment asks for exactly that, do not add or widen exclusions, suppressions or ignore rules, do not skip, disable or delete tests, and do not change the expected value of an existing test to match new output. If a check cannot pass without this, leave it failing and say why in the summary.
             - {PipelineConstants.GitRestrictionShort}
 
             ## Summary

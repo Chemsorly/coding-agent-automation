@@ -23,6 +23,7 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     private readonly IIssueDrawerService _issueDrawerService;
     private readonly IPrReviewDrawerService _prReviewDrawerService;
     private readonly IEpicDrawerService _epicDrawerService;
+    private readonly DispatchDrawerCoordinator _coordinator;
     private readonly CurrentAccess _access;
     private readonly IAccessGuard _guard;
     // A save replaces the whole template, so the saves run one after another.
@@ -44,6 +45,7 @@ public class AgentCodingPageService : DrawerStateAccessorBase
         _issueDrawerService = drawers.Issue;
         _prReviewDrawerService = drawers.PrReview;
         _epicDrawerService = drawers.Epic;
+        _coordinator = new DispatchDrawerCoordinator(drawers, guard);
     }
 
     // ── Configuration state ──
@@ -198,9 +200,36 @@ public class AgentCodingPageService : DrawerStateAccessorBase
         }
     }
 
-    // ── Issue drawer forwarding wrappers ──
+    // ── Drawer paging and label filters ──
 
-    /// <summary>Public pagination-aware loader for issue drawer (called directly from AgentCoding.razor.cs).</summary>
+    public Task<string?> DrawerNextPageAsync(Action? onProgress = null) => _coordinator.DrawerNextPageAsync(onProgress);
+
+    public Task<string?> DrawerPrevPageAsync(Action? onProgress = null) => _coordinator.DrawerPrevPageAsync(onProgress);
+
+    public Task<string?> DrawerToggleLabelAsync(string label, Action? onProgress = null) =>
+        _coordinator.DrawerToggleLabelAsync(label, onProgress);
+
+    public Task<string?> DrawerClearLabelsAsync(Action? onProgress = null) => _coordinator.DrawerClearLabelsAsync(onProgress);
+
+    public Task<string?> PrDrawerNextPageAsync() => _coordinator.PrDrawerNextPageAsync();
+
+    public Task<string?> PrDrawerPrevPageAsync() => _coordinator.PrDrawerPrevPageAsync();
+
+    public Task<string?> PrDrawerToggleLabelAsync(string label) => _coordinator.PrDrawerToggleLabelAsync(label);
+
+    public Task<string?> PrDrawerClearLabelsAsync() => _coordinator.PrDrawerClearLabelsAsync();
+
+    public Task<string?> EpicDrawerNextPageAsync() => _coordinator.EpicDrawerNextPageAsync();
+
+    public Task<string?> EpicDrawerPrevPageAsync() => _coordinator.EpicDrawerPrevPageAsync();
+
+    public Task<string?> EpicDrawerToggleLabelAsync(string label) => _coordinator.EpicDrawerToggleLabelAsync(label);
+
+    public Task<string?> EpicDrawerClearLabelsAsync() => _coordinator.EpicDrawerClearLabelsAsync();
+
+    // ── Forwarding wrappers still used by other callers ──
+
+    /// <summary>Public pagination-aware loader for issue drawer.</summary>
     public Task<string?> LoadDrawerIssuesAsync(PipelineJobTemplate template, int page)
         => _issueDrawerService.LoadDrawerIssuesAsync(template, page);
 
@@ -210,34 +239,24 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     public Task<string?> LoadDrawerLabelsAsync(PipelineJobTemplate template)
         => _issueDrawerService.LoadDrawerLabelsAsync(template);
 
-    /// <summary>
-    /// Checks dependency readiness for all current drawer issues (called directly from AgentCoding.razor.cs).
-    /// </summary>
     public Task CheckDrawerDependenciesAsync(PipelineJobTemplate template, Action? onProgress, CancellationToken cancellationToken)
         => _issueDrawerService.CheckDrawerDependenciesAsync(template, onProgress, cancellationToken);
 
     public void ClearDrawerIssues() => _issueDrawerService.ClearDrawerIssues();
 
-    // ── PR drawer forwarding wrappers ──
-
-    /// <summary>Public pagination-aware loader for PR drawer (called directly from AgentCoding.razor.cs).</summary>
+    /// <summary>Public pagination-aware loader for PR drawer.</summary>
     public Task<string?> LoadPrDrawerPageAsync(PipelineJobTemplate template, int page)
         => _prReviewDrawerService.LoadPrDrawerPageAsync(template, page);
 
     public void ClearPrDrawerLabelFilter() => _prReviewDrawerService.ClearPrDrawerLabelFilter();
 
-    // ── Epic drawer forwarding wrappers ──
-
-    /// <summary>Public pagination-aware loader for epic drawer (called directly from AgentCoding.razor.cs).</summary>
+    /// <summary>Public pagination-aware loader for epic drawer.</summary>
     public Task<string?> LoadEpicDrawerIssuesAsync(PipelineJobTemplate template, int page = 1)
         => _epicDrawerService.LoadEpicDrawerIssuesAsync(template, page);
 
     public void ClearEpicDrawerIssues() => _epicDrawerService.ClearEpicDrawerIssues();
 
     // ── Active issues forwarding ──
-
-    /// <summary>Reloads the Queued/Running badges for the template's trackers and repository.</summary>
-    public Task RefreshActiveIssuesAsync(TemplateId templateId) => _issueDrawerService.RefreshActiveIssuesAsync(templateId, CancellationToken.None);
 
     public bool IsIssueActive(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId)
         => _issueDrawerService.IsIssueActive(issueIdentifier, issueProviderConfigId);
@@ -272,7 +291,7 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     {
         if (await DeniedForTemplateAsync(AccessRole.ReadOnly, templateId) is { } denied) return denied;
         HideOtherDrawers(DrawerTabIssue);
-        return await _issueDrawerService.OpenIssueDrawerAsync(templateId, Templates, notifyStateChanged);
+        return await _coordinator.OpenIssueDrawerAsync(templateId, Templates, notifyStateChanged);
     }
 
     public void CloseIssueDrawer() => _issueDrawerService.CloseIssueDrawer();
@@ -281,15 +300,13 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     {
         if (await DeniedForTemplateAsync(AccessRole.ReadOnly, templateId) is { } denied) return denied;
         HideOtherDrawers(DrawerTabIssue);
-        return await _issueDrawerService.SwitchToIssueDrawerAsync(templateId, Templates, notifyStateChanged);
+        return await _coordinator.SwitchToIssueDrawerAsync(templateId, Templates, notifyStateChanged);
     }
 
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromIssueDrawerAsync(IssueSummary issue)
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromIssueDrawerAsync(IssueSummary issue)
     {
-        var templateId = _issueDrawerService.DrawerState.Template?.Id;
-        var parentProject = string.IsNullOrEmpty(templateId) ? null : GetParentProject(templateId);
-        if (await DeniedAsync(AccessRole.Operator, parentProject?.Id) is { } denied) return (false, denied, null);
-        return await _issueDrawerService.DispatchFromIssueDrawerAsync(issue);
+        var projectId = ProjectIdOf(_issueDrawerService.DrawerState.Template);
+        return _coordinator.DispatchFromIssueDrawerAsync(issue, projectId);
     }
 
     // ── PR drawer orchestration ──
@@ -301,13 +318,7 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     {
         if (await DeniedForTemplateAsync(AccessRole.ReadOnly, templateId) is { } denied) return denied;
         HideOtherDrawers(DrawerTabPr);
-        // Refresh the active-work-item set before opening, exactly as OpenIssueDrawerAsync does.
-        // The PR drawer greys out and badges rows that already have an in-flight work item, and
-        // that check reads the same ActiveIssues set the issue drawer maintains — which starts
-        // empty on a fresh circuit. Without this refresh the PR drawer never shows a PR as already
-        // being processed until something else happens to populate the set.
-        await RefreshActiveIssuesAsync(templateId);
-        return await _prReviewDrawerService.OpenPrDrawerAsync(templateId, Templates, notifyStateChanged);
+        return await _coordinator.OpenPrDrawerAsync(templateId, Templates, notifyStateChanged);
     }
 
     public void ClosePrDrawer() => _prReviewDrawerService.ClosePrDrawer();
@@ -316,30 +327,14 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     {
         if (await DeniedForTemplateAsync(AccessRole.ReadOnly, templateId) is { } denied) return denied;
         HideOtherDrawers(DrawerTabPr);
-        await RefreshActiveIssuesAsync(templateId);
-        return await _prReviewDrawerService.SwitchToPrDrawerAsync(templateId, Templates, notifyStateChanged);
+        return await _coordinator.SwitchToPrDrawerAsync(templateId, Templates, notifyStateChanged);
     }
 
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr)
-    {
-        if (await DeniedForPrDrawerDispatchAsync() is { } denied) return (false, denied, null);
-        return await _prReviewDrawerService.DispatchFromPrDrawerAsync(pr);
-    }
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr) =>
+        _coordinator.DispatchFromPrDrawerAsync(pr, ProjectIdOf(_prReviewDrawerService.DrawerState.Template));
 
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchReworkFromPrDrawerAsync(PullRequestSummary pr)
-    {
-        ArgumentNullException.ThrowIfNull(pr);
-        if (await DeniedForPrDrawerDispatchAsync() is { } denied) return (false, denied, null);
-        return await _prReviewDrawerService.DispatchReworkFromPrDrawerAsync(pr);
-    }
-
-    /// <summary>A dispatch from the PR drawer needs operator on the project of the drawer's template.</summary>
-    private Task<string?> DeniedForPrDrawerDispatchAsync([CallerMemberName] string action = "")
-    {
-        var templateId = _prReviewDrawerService.DrawerState.Template?.Id;
-        var parentProject = string.IsNullOrEmpty(templateId) ? null : GetParentProject(templateId);
-        return DeniedAsync(AccessRole.Operator, parentProject?.Id, action);
-    }
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchReworkFromPrDrawerAsync(PullRequestSummary pr) =>
+        _coordinator.DispatchReworkFromPrDrawerAsync(pr, ProjectIdOf(_prReviewDrawerService.DrawerState.Template));
 
     // ── Epic drawer orchestration ──
 
@@ -348,7 +343,7 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     {
         if (await DeniedForTemplateAsync(AccessRole.ReadOnly, templateId) is { } denied) return denied;
         HideOtherDrawers(DrawerTabEpic);
-        return await _epicDrawerService.OpenEpicDrawerAsync(templateId, Templates, notifyStateChanged);
+        return await _coordinator.OpenEpicDrawerAsync(templateId, Templates, notifyStateChanged);
     }
 
     public void CloseEpicDrawer() => _epicDrawerService.CloseEpicDrawer();
@@ -357,15 +352,32 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     {
         if (await DeniedForTemplateAsync(AccessRole.ReadOnly, templateId) is { } denied) return denied;
         HideOtherDrawers(DrawerTabEpic);
-        return await _epicDrawerService.SwitchToEpicDrawerAsync(templateId, Templates, notifyStateChanged);
+        return await _coordinator.SwitchToEpicDrawerAsync(templateId, Templates, notifyStateChanged);
     }
 
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromEpicDrawerAsync(IssueSummary issue)
+    public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromEpicDrawerAsync(IssueSummary issue)
     {
-        var templateId = _epicDrawerService.DrawerState.Template?.Id;
-        var parentProject = string.IsNullOrEmpty(templateId) ? null : GetParentProject(templateId);
-        if (await DeniedAsync(AccessRole.Operator, parentProject?.Id) is { } denied) return (false, denied, null);
-        return await _epicDrawerService.DispatchFromEpicDrawerAsync(issue);
+        var projectId = ProjectIdOf(_epicDrawerService.DrawerState.Template);
+        return _coordinator.DispatchFromEpicDrawerAsync(issue, projectId);
+    }
+
+    // ── Running and Queued badges of the drawers ──
+
+    public WorkItemStatus? GetIssueProcessingStatus(string identifier) => _coordinator.GetIssueProcessingStatus(identifier);
+
+    public WorkItemStatus? GetPrProcessingStatus(string identifier) => _coordinator.GetPrProcessingStatus(identifier);
+
+    public WorkItemStatus? GetEpicProcessingStatus(string identifier)
+    {
+        var id = EpicDrawerTemplate?.Id;
+        var project = string.IsNullOrEmpty(id) ? null : GetParentProject(new TemplateId(id));
+        return _coordinator.GetEpicProcessingStatus(identifier, project?.EpicIssueProviderId);
+    }
+
+    private string? ProjectIdOf(PipelineJobTemplate? template)
+    {
+        var templateId = template?.Id;
+        return string.IsNullOrEmpty(templateId) ? null : GetParentProject(new TemplateId(templateId))?.Id;
     }
 
     // ── Helpers ──

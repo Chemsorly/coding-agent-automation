@@ -35,8 +35,8 @@ public static class NotificationTemplateCatalog
                 "PR ready for review: {{issue.title}}",
                 "{{issue.id}} in {{project}} has a pull request ready for review."),
             [NotificationEventKinds.PlanReady] = new(
-                "Plan ready to approve: {{issue.title}}",
-                "The decomposition plan for {{issue.id}} in {{project}} is ready. Approve it by changing the label to agent:epic-approved."),
+                "Epic waits for you: {{issue.title}}",
+                "{{run.type}} for {{issue.id}} in {{project}} is done. Read the newest comment on the epic. To create the sub-issues it proposes, change the label to agent:epic-approved."),
             [NotificationEventKinds.TriageNeedsYou] = new(
                 "Triage needs you: {{triage.title}}",
                 "{{triage.state}} in {{project}}."),
