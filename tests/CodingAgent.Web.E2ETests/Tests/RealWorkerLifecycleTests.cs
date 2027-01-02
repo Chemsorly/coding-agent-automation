@@ -258,7 +258,7 @@ public sealed class RealWorkerLifecycleTests : HeadlessE2ETestBase
 
     /// <summary>
     /// The whole chain of an epic: Phase 1 posts the plan and sets <c>agent:state:review</c>, a person approves on the
-    /// tracker, Phase 2 creates two sub-issues and sets <c>agent:state:done</c>, and the loop then picks up one of the children
+    /// tracker, Phase 2 creates two sub-issues and sets <c>agent:state:epic</c>, and the loop then picks up one of the children
     /// and hands it to an agent as an implementation run.
     ///
     /// <para>
@@ -330,7 +330,7 @@ public sealed class RealWorkerLifecycleTests : HeadlessE2ETestBase
             "every agent call in Phase 2 must be scripted; unscripted prompts: {0}",
             string.Join(" | ", Fixture.AgentProvider.UnscriptedCalls.Select(c => c.Request.Prompt.Split('\n')[0])));
 
-        await AssertAgentLabelsAsync(epicId, AgentLabels.Done);
+        await AssertAgentLabelsAsync(epicId, AgentLabels.EpicInProgress);
         Fixture.IssueProvider.CreatedIssues.ToList().Should().HaveCount(2);
 
         // ── Act and assert: the loop picks up a child ──────────────────────────────

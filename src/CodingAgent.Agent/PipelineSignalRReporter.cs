@@ -24,7 +24,7 @@ namespace CodingAgent.Agent;
 ///   <item><see cref="TransitionToInternalAsync"/> — fire-and-forget via <c>SendAsync</c>,
 ///     serialized through the semaphore, includes metadata from <see cref="BuildStepMetadata"/>.</item>
 ///   <item><see cref="ReportStepTransitionAsync"/> — awaited via <c>InvokeAsync</c>,
-///     no semaphore, no metadata. Used during PR creation only.</item>
+///     no semaphore, includes metadata from <see cref="BuildStepMetadata"/>. Used during PR creation only.</item>
 /// </list>
 /// </remarks>
 public sealed class PipelineSignalRReporter : IAsyncDisposable
@@ -112,7 +112,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
 
     /// <summary>
     /// Reports a step transition to the orchestrator via SignalR, updating the run's current step.
-    /// Uses <c>InvokeAsync</c> (awaited) and does NOT use the semaphore or metadata.
+    /// Uses <c>InvokeAsync</c> (awaited) and does NOT use the semaphore, but includes metadata from <see cref="BuildStepMetadata"/>.
     /// Used during PR creation only.
     /// Failures are logged as warnings and do not propagate — step transitions are best-effort.
     /// </summary>
@@ -121,7 +121,8 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
         _run.CurrentStep = step;
         try
         {
-            await _connection().InvokeAsync(HubMethodNames.ReportStepTransition, _jobId, step, DateTimeOffset.UtcNow, (Dictionary<string, string>?)null, ct);
+            var metadata = BuildStepMetadata(_run, step);
+            await _connection().InvokeAsync(HubMethodNames.ReportStepTransition, _jobId, step, DateTimeOffset.UtcNow, metadata, ct);
         }
         catch (Exception ex)
         {
@@ -250,6 +251,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
         AddCodeReviewMetadata(run, newStep, Add);
         AddDecompositionMetadata(run, newStep, Add);
         AddCostAndRetryMetadata(run, Add);
+        AddPullRequestMetadata(run, Add);
 
         return metadata;
     }
@@ -257,11 +259,11 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
     private static void AddBranchAndBaselineMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)
     {
         if (IsPast(run, newStep, PipelineStep.CreatingBranch) && !string.IsNullOrEmpty(run.BranchName))
-            add("BranchName", run.BranchName);
+            add(StepMetadataKeys.BranchName, run.BranchName);
         if (IsPast(run, newStep, PipelineStep.VerifyingBaseline) && run.BaselineHealthPassed.HasValue)
-            add("BaselineHealthPassed", run.BaselineHealthPassed.Value.ToString());
+            add(StepMetadataKeys.BaselineHealthPassed, run.BaselineHealthPassed.Value.ToString());
         if (IsPast(run, newStep, PipelineStep.AnalyzingCode) && run.AnalysisSkipped)
-            add("AnalysisSkipped", "true");
+            add(StepMetadataKeys.AnalysisSkipped, "true");
     }
 
     /// <summary>
@@ -276,20 +278,20 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
     {
         if (run.BrainSkillsResult is null)
             return;
-        add("BrainSkillsResult", run.BrainSkillsResult);
+        add(StepMetadataKeys.BrainSkillsResult, run.BrainSkillsResult);
         if (run.BrainSkillsBytes is { } bytes)
-            add("BrainSkillsBytes", bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            add(StepMetadataKeys.BrainSkillsBytes, bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (run.BrainSkillsCommit is not null)
-            add("BrainSkillsCommit", run.BrainSkillsCommit);
+            add(StepMetadataKeys.BrainSkillsCommit, run.BrainSkillsCommit);
     }
 
     private static void AddCodeChangeMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)
     {
         if (IsPast(run, newStep, PipelineStep.GeneratingCode) && run.FilesChangedCount > 0)
         {
-            add("FilesChangedCount", run.FilesChangedCount.ToString());
-            add("LinesAdded", run.LinesAdded.ToString());
-            add("LinesRemoved", run.LinesRemoved.ToString());
+            add(StepMetadataKeys.FilesChangedCount, run.FilesChangedCount.ToString());
+            add(StepMetadataKeys.LinesAdded, run.LinesAdded.ToString());
+            add(StepMetadataKeys.LinesRemoved, run.LinesRemoved.ToString());
         }
     }
 
@@ -298,44 +300,54 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
         if (StepOrder.GetOrder(newStep, run.RunType) >= StepOrder.GetOrder(PipelineStep.ReviewingCode, run.RunType))
         {
             if (run.CodeReviewIterationsTotal > 0)
-                add("CodeReviewIterationsTotal", run.CodeReviewIterationsTotal.ToString());
+                add(StepMetadataKeys.CodeReviewIterationsTotal, run.CodeReviewIterationsTotal.ToString());
             if (run.CodeReviewIterationsCompleted > 0)
-                add("CodeReviewIterationsCompleted", run.CodeReviewIterationsCompleted.ToString());
+                add(StepMetadataKeys.CodeReviewIterationsCompleted, run.CodeReviewIterationsCompleted.ToString());
             if (run.CodeReviewIterationInProgress > 0)
-                add("CodeReviewIterationInProgress", run.CodeReviewIterationInProgress.ToString());
+                add(StepMetadataKeys.CodeReviewIterationInProgress, run.CodeReviewIterationInProgress.ToString());
         }
 
         if (run.CodeReviewCriticalCount > 0)
-            add("CodeReviewCriticalCount", run.CodeReviewCriticalCount.ToString());
+            add(StepMetadataKeys.CodeReviewCriticalCount, run.CodeReviewCriticalCount.ToString());
         if (run.CodeReviewWarningCount > 0)
-            add("CodeReviewWarningCount", run.CodeReviewWarningCount.ToString());
+            add(StepMetadataKeys.CodeReviewWarningCount, run.CodeReviewWarningCount.ToString());
         if (run.CodeReviewSuggestionCount > 0)
-            add("CodeReviewSuggestionCount", run.CodeReviewSuggestionCount.ToString());
+            add(StepMetadataKeys.CodeReviewSuggestionCount, run.CodeReviewSuggestionCount.ToString());
         if (run.CodeReviewAgentsRun.Count > 0)
-            add("CodeReviewAgentsRun", string.Join("\x1F", run.CodeReviewAgentsRun));
+            add(StepMetadataKeys.CodeReviewAgentsRun, string.Join("\x1F", run.CodeReviewAgentsRun));
     }
 
     private static void AddDecompositionMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)
     {
         if (IsPast(run, newStep, PipelineStep.DownloadingOpenIssues) && run.OpenIssuesDownloaded > 0)
-            add("OpenIssuesDownloaded", run.OpenIssuesDownloaded.ToString());
+            add(StepMetadataKeys.OpenIssuesDownloaded, run.OpenIssuesDownloaded.ToString());
         if (IsPast(run, newStep, PipelineStep.CreatingIssues) && run.DecompositionSubIssuesAttempted > 0)
         {
-            add("DecompositionSubIssuesCreated", run.DecompositionSubIssuesCreated.ToString());
-            add("DecompositionSubIssuesAttempted", run.DecompositionSubIssuesAttempted.ToString());
+            add(StepMetadataKeys.DecompositionSubIssuesCreated, run.DecompositionSubIssuesCreated.ToString());
+            add(StepMetadataKeys.DecompositionSubIssuesAttempted, run.DecompositionSubIssuesAttempted.ToString());
         }
     }
 
     private static void AddCostAndRetryMetadata(PipelineRun run, Action<string, string?> add)
     {
         if (run.RetryCount > 0)
-            add("RetryCount", run.RetryCount.ToString());
+            add(StepMetadataKeys.RetryCount, run.RetryCount.ToString());
         if (run.InfrastructureRetryCount > 0)
-            add("InfrastructureRetryCount", run.InfrastructureRetryCount.ToString());
+            add(StepMetadataKeys.InfrastructureRetryCount, run.InfrastructureRetryCount.ToString());
         if (run.TotalTokens > 0)
-            add("TotalTokens", run.TotalTokens.ToString());
+            add(StepMetadataKeys.TotalTokens, run.TotalTokens.ToString());
         if (run.TotalCost is > 0m)
-            add("TotalCost", run.TotalCost.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            add(StepMetadataKeys.TotalCost, run.TotalCost.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    // Once a PR exists, send all three together so the API never shows a draft PR as final.
+    private static void AddPullRequestMetadata(PipelineRun run, Action<string, string?> add)
+    {
+        if (string.IsNullOrEmpty(run.PullRequestUrl))
+            return;
+        add(StepMetadataKeys.PullRequestUrl, run.PullRequestUrl);
+        add(StepMetadataKeys.PullRequestNumber, run.PullRequestNumber ?? string.Empty);
+        add(StepMetadataKeys.IsDraftPr, run.IsDraftPr.ToString());
     }
 
     // ── IAsyncDisposable ────────────────────────────────────────────────
