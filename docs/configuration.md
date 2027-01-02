@@ -60,6 +60,8 @@ Settings are listed by their page: General to Prompts are under Settings → Pip
 
 External CI runs when a Pipeline/CI provider is set on the pipeline job template.
 
+On GitLab, pipelines of the branch and of its merge request are read, merged results pipelines included.
+
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
 | `externalCiTimeout` | 00:15:00 | 1 min–1 day | ✓ | Max wait for external CI to complete |
