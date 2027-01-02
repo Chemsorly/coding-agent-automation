@@ -227,14 +227,7 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     public async Task<IReadOnlyList<AgentProfile>> LoadAgentProfilesAsync(CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entities = await db.AgentProfiles.AsNoTracking().ToListAsync(ct);
-
-        return entities
-            .Select(e => DeserializeFromEntity<AgentProfile>(e.Configuration))
-            .Where(p => p is not null)
-            .Cast<AgentProfile>()
-            .ToList()
-            .AsReadOnly();
+        return await LoadNamedConfigurationsAsync<AgentProfileEntity, AgentProfile>(db, ct);
     }
 
     public async Task SaveAgentProfileAsync(AgentProfile profile, CancellationToken ct)
@@ -244,27 +237,8 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             throw new ArgumentException($"Invalid profile ID: {profile.Id}");
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.AgentProfiles.FirstOrDefaultAsync(e => e.Id == guid, ct);
-
-        var jsonDoc = SerializeToJson(profile);
-
-        if (entity is null)
-        {
-            entity = new AgentProfileEntity
-            {
-                Id = guid,
-                Name = profile.DisplayName,
-                Configuration = jsonDoc
-            };
-            db.AgentProfiles.Add(entity);
-        }
-        else
-        {
-            entity.Name = profile.DisplayName;
-            entity.Configuration = jsonDoc;
-        }
-
-        await db.SaveChangesAsync(ct);
+        await SaveNamedConfigurationAsync<AgentProfileEntity, AgentProfile>(
+            db, guid, profile.DisplayName, profile, ct);
     }
 
     public async Task DeleteAgentProfileAsync(string id, CancellationToken ct)
@@ -274,13 +248,7 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             return;
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.AgentProfiles.FirstOrDefaultAsync(e => e.Id == guid, ct);
-
-        if (entity is not null)
-        {
-            db.AgentProfiles.Remove(entity);
-            await db.SaveChangesAsync(ct);
-        }
+        await DeleteNamedConfigurationAsync<AgentProfileEntity>(db, guid, ct);
     }
 
     // ── IQualityGateConfigStore ──────────────────────────────────────────
@@ -289,14 +257,7 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entities = await db.QualityGateConfigs.AsNoTracking().ToListAsync(ct);
-
-        return entities
-            .Select(e => DeserializeFromEntity<QualityGateConfiguration>(e.Configuration))
-            .Where(c => c is not null)
-            .Cast<QualityGateConfiguration>()
-            .ToList()
-            .AsReadOnly();
+        return await LoadNamedConfigurationsAsync<QualityGateConfigEntity, QualityGateConfiguration>(db, ct);
     }
 
     public async Task SaveQualityGateConfigAsync(QualityGateConfiguration config, CancellationToken ct)
@@ -306,27 +267,8 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             throw new ArgumentException($"Invalid quality gate config ID: {config.Id}");
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.QualityGateConfigs.FirstOrDefaultAsync(e => e.Id == guid, ct);
-
-        var jsonDoc = SerializeToJson(config);
-
-        if (entity is null)
-        {
-            entity = new QualityGateConfigEntity
-            {
-                Id = guid,
-                Name = config.DisplayName,
-                Configuration = jsonDoc
-            };
-            db.QualityGateConfigs.Add(entity);
-        }
-        else
-        {
-            entity.Name = config.DisplayName;
-            entity.Configuration = jsonDoc;
-        }
-
-        await db.SaveChangesAsync(ct);
+        await SaveNamedConfigurationAsync<QualityGateConfigEntity, QualityGateConfiguration>(
+            db, guid, config.DisplayName, config, ct);
     }
 
     public async Task DeleteQualityGateConfigAsync(string id, CancellationToken ct)
@@ -336,13 +278,7 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             return;
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.QualityGateConfigs.FirstOrDefaultAsync(e => e.Id == guid, ct);
-
-        if (entity is not null)
-        {
-            db.QualityGateConfigs.Remove(entity);
-            await db.SaveChangesAsync(ct);
-        }
+        await DeleteNamedConfigurationAsync<QualityGateConfigEntity>(db, guid, ct);
     }
 
     // ── IReviewerConfigStore ─────────────────────────────────────────────
@@ -351,19 +287,12 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entities = await db.ReviewerConfigs.AsNoTracking().ToListAsync(ct);
 
         // The row's key is the ID. Rows seeded before the defaults had GUID IDs carry
         // "default-reviewers" in their JSON under a random key; reading that ID made them impossible
         // to save or delete.
-        return entities
-            .Select(e => DeserializeFromEntity<ReviewerConfiguration>(e.Configuration) is { } config
-                ? config with { Id = e.Id.ToString() }
-                : null)
-            .Where(c => c is not null)
-            .Cast<ReviewerConfiguration>()
-            .ToList()
-            .AsReadOnly();
+        return await LoadNamedConfigurationsAsync<ReviewerConfigEntity, ReviewerConfiguration>(
+            db, ct, (e, config) => config with { Id = e.Id.ToString() });
     }
 
     public async Task SaveReviewerConfigAsync(ReviewerConfiguration config, CancellationToken ct)
@@ -373,27 +302,8 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             throw new ArgumentException($"Invalid reviewer config ID: {config.Id}");
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.ReviewerConfigs.FirstOrDefaultAsync(e => e.Id == guid, ct);
-
-        var jsonDoc = SerializeToJson(config);
-
-        if (entity is null)
-        {
-            entity = new ReviewerConfigEntity
-            {
-                Id = guid,
-                Name = config.DisplayName,
-                Configuration = jsonDoc
-            };
-            db.ReviewerConfigs.Add(entity);
-        }
-        else
-        {
-            entity.Name = config.DisplayName;
-            entity.Configuration = jsonDoc;
-        }
-
-        await db.SaveChangesAsync(ct);
+        await SaveNamedConfigurationAsync<ReviewerConfigEntity, ReviewerConfiguration>(
+            db, guid, config.DisplayName, config, ct);
     }
 
     public async Task DeleteReviewerConfigAsync(string id, CancellationToken ct)
@@ -403,13 +313,7 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             return;
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.ReviewerConfigs.FirstOrDefaultAsync(e => e.Id == guid, ct);
-
-        if (entity is not null)
-        {
-            db.ReviewerConfigs.Remove(entity);
-            await db.SaveChangesAsync(ct);
-        }
+        await DeleteNamedConfigurationAsync<ReviewerConfigEntity>(db, guid, ct);
     }
 
     public async Task ResetReviewerConfigsToDefaultAsync(CancellationToken ct)
@@ -718,6 +622,69 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     }
 
     // ── Private helpers ──────────────────────────────────────────────────
+
+    private static async Task<IReadOnlyList<TConfig>> LoadNamedConfigurationsAsync<TEntity, TConfig>(
+        PipelineDbContext db,
+        CancellationToken ct,
+        Func<TEntity, TConfig, TConfig>? adjust = null)
+        where TEntity : class, INamedConfigurationEntity
+        where TConfig : class
+    {
+        var entities = await db.Set<TEntity>().AsNoTracking().ToListAsync(ct);
+
+        return entities
+            .Select(e => DeserializeFromEntity<TConfig>(e.Configuration) is { } config
+                ? (adjust is null ? config : adjust(e, config))
+                : null)
+            .Where(c => c is not null)
+            .Cast<TConfig>()
+            .ToList()
+            .AsReadOnly();
+    }
+
+    private static async Task SaveNamedConfigurationAsync<TEntity, TConfig>(
+        PipelineDbContext db,
+        Guid guid,
+        string displayName,
+        TConfig config,
+        CancellationToken ct)
+        where TEntity : class, INamedConfigurationEntity, new()
+        where TConfig : class
+    {
+        var entity = await db.Set<TEntity>().FirstOrDefaultAsync(e => e.Id == guid, ct);
+        var jsonDoc = SerializeToJson(config);
+
+        if (entity is null)
+        {
+            entity = new TEntity
+            {
+                Id = guid,
+                Name = displayName,
+                Configuration = jsonDoc
+            };
+            db.Set<TEntity>().Add(entity);
+        }
+        else
+        {
+            entity.Name = displayName;
+            entity.Configuration = jsonDoc;
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task DeleteNamedConfigurationAsync<TEntity>(
+        PipelineDbContext db, Guid guid, CancellationToken ct)
+        where TEntity : class, INamedConfigurationEntity
+    {
+        var entity = await db.Set<TEntity>().FirstOrDefaultAsync(e => e.Id == guid, ct);
+
+        if (entity is not null)
+        {
+            db.Set<TEntity>().Remove(entity);
+            await db.SaveChangesAsync(ct);
+        }
+    }
 
     private static string SerializeToJson<T>(T value)
     {

@@ -13,6 +13,12 @@ public sealed partial class PipelineLoopService
     private static readonly TimeSpan ReworkLabelRestoreTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// An item created after the cycle's poll, or shortly before it, is not judged by that poll, because its queue
+    /// label may have come back after the poll. Two minutes also cover different clocks of API and Scheduler.
+    /// </summary>
+    internal static readonly TimeSpan QueueSweepMinimumAge = TimeSpan.FromMinutes(2);
+
+    /// <summary>
     /// Multi-template round-robin loop. Reads config snapshot at cycle start, reconciles
     /// provider cache, polls each enabled template, then dispatches issues fairly.
     /// </summary>
@@ -123,6 +129,7 @@ public sealed partial class PipelineLoopService
     {
         var failuresBefore = BuildTemplateFailureBaseline(snapshot.PollableTemplates);
 
+        var pollStartedAt = DateTimeOffset.UtcNow;
         var (issueQueues, prQueues, decompositionQueues, agentDonePrQueues, agentDonePrTruncated, triageQueues) = await _poller.PollTemplateQueuesAsync(
             snapshot.PollableTemplates, snapshot.Config.ClosedLoopMaxPagesToFetch, _templateStatuses,
             i => CurrentCycleTemplateIndex = i,
@@ -203,7 +210,7 @@ public sealed partial class PipelineLoopService
 
         if (ShouldStop(ct)) return false;
         if (snapshot.Config.QueueSweepEnabled)
-            await SweepPendingWorkItemsAsync(issueEligibleByProvider, prEligibleByProvider, sweepEnabled: true, ct, reworkEligibleByProvider);
+            await SweepPendingWorkItemsAsync(issueEligibleByProvider, prEligibleByProvider, sweepEnabled: true, ct, reworkEligibleByProvider, pollStartedAt);
 
         if (ShouldStop(ct)) return false;
 
@@ -389,6 +396,7 @@ public sealed partial class PipelineLoopService
     ///   <item><see cref="WorkItemTaskType.Rework"/> — checked against <paramref name="reworkEligibleByProvider"/>; skipped when it is null.</item>
     ///   <item><see cref="WorkItemTaskType.Decomposition"/> and <see cref="WorkItemTaskType.Consolidation"/> — skipped (fail-open).</item>
     ///   <item>Items with <c>InitiatedBy</c> = <see cref="InitiatedByConstants.Manual"/> — skipped (fail-open): manual dispatch bypasses the agent:next gate.</item>
+    ///   <item>Young items created after, or within <see cref="QueueSweepMinimumAge"/> before, <paramref name="pollStartedAt"/> — skipped so the next cycle's fresh poll judges them.</item>
     /// </list>
     /// Aborts the entire sweep (without cancelling anything) if <c>GetPendingAsync</c> throws.
     /// Per-item <c>PostStatusAsync</c> failures are handled individually: expected HTTP races
@@ -404,12 +412,14 @@ public sealed partial class PipelineLoopService
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <param name="reworkEligibleByProvider">Repository-keyed eligibility map for Rework items, built by <see cref="BuildPrEligibilityMap"/> from the rework queues.</param>
+    /// <param name="pollStartedAt">When this cycle's poll started; items younger than <see cref="QueueSweepMinimumAge"/> relative to it are not judged.</param>
     internal async Task SweepPendingWorkItemsAsync(
         IReadOnlyDictionary<string, HashSet<string>> issueEligibleByProvider,
         IReadOnlyDictionary<string, HashSet<string>> prEligibleByProvider,
         bool sweepEnabled,
         CancellationToken ct,
-        IReadOnlyDictionary<string, HashSet<string>>? reworkEligibleByProvider = null)
+        IReadOnlyDictionary<string, HashSet<string>>? reworkEligibleByProvider = null,
+        DateTimeOffset? pollStartedAt = null)
     {
         if (!sweepEnabled) return;
         if (_workItemClient is null) return;
@@ -422,7 +432,7 @@ public sealed partial class PipelineLoopService
             // Manual dispatch (drawers, Work backlog, re-dispatch) bypasses the loop's agent:next gate on purpose, so the
             // agent:next poll cannot judge it. A held manual item must keep waiting (spec 056 DD12); the operator removes
             // it on the Work page.
-            if (string.Equals(item.InitiatedBy, InitiatedByConstants.Manual, StringComparison.Ordinal))
+            if (IsOutsideThePoll(item, pollStartedAt))
             {
                 _queueSweepSkipped.Add(1);
                 continue;
@@ -486,6 +496,14 @@ public sealed partial class PipelineLoopService
                 await PutReworkLabelBackAsync(item);
         }
     }
+
+    /// <summary>
+    /// Whether the poll of this cycle cannot judge the item: a manual dispatch bypasses the agent:next gate on purpose, and a
+    /// young item may have got its queue label back only after the poll.
+    /// </summary>
+    private static bool IsOutsideThePoll(PendingWorkItemDto item, DateTimeOffset? pollStartedAt) =>
+        string.Equals(item.InitiatedBy, InitiatedByConstants.Manual, StringComparison.Ordinal)
+        || (pollStartedAt is { } polledAt && item.CreatedAt > polledAt - QueueSweepMinimumAge);
 
     // NOTE [WARNING] Only the review-to-rework direction keeps the user's other request: if a loop rework waits and
     // the user removes `agent:rework` and adds `agent:next` (review instead), the review is skipped as already
