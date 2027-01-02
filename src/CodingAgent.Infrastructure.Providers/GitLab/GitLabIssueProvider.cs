@@ -122,7 +122,8 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
 
         var verifier = new AuthorVerifier(this);
         var result = new List<PipelineIssueComment>(notes.Count);
-        foreach (var n in notes)
+        // GitLab lists notes newest first and mixes in system notes.
+        foreach (var n in notes.Where(n => !n.System).OrderBy(n => n.CreatedAt).ThenBy(n => n.NoteId))
         {
             result.Add(new PipelineIssueComment
             {
