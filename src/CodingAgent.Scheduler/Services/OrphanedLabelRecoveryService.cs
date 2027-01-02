@@ -146,12 +146,8 @@ public sealed class OrphanedLabelRecoveryService : PeriodicSweepService
 
         // Link LeaderToken so that in-flight label writes are cancelled immediately on
         // leadership loss, preventing the former leader from racing the new leader.
-        // ILeaderGate.LeaderToken is documented as: "cancelled when leadership is lost —
-        // pass this token linked with the host stop token to in-flight work."
-        using var linked = _leaderGate is not null
-            ? CancellationTokenSource.CreateLinkedTokenSource(ct, _leaderGate.LeaderToken)
-            : null;
-        var sweepCt = linked?.Token ?? ct;
+        using var linked = _leaderGate.LinkWithStopToken(ct);
+        var sweepCt = linked.Token;
 
         // Resolve both API clients from a single short-lived scope for this sweep so each
         // sweep gets fresh HttpClient instances. The scope is disposed after the sweep
