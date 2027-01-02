@@ -103,6 +103,54 @@ public sealed class ClientAbortedRequestTests
             .Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData("/healthz")]
+    [InlineData("/readyz")]
+    [InlineData("/api/ui/health")]
+    [InlineData("/api/ui/agents")]
+    public void RequestLogLevel_OfAHealthyProbeOrPoll_IsVerbose(string path)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = path;
+        context.Response.StatusCode = StatusCodes.Status200OK;
+
+        ClientAbortedRequests.GetRequestLogLevel(context, null)
+            .Should().Be(LogEventLevel.Verbose);
+    }
+
+    [Fact]
+    public void RequestLogLevel_OfANoisePathWithAnException_IsWarning()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/healthz";
+        context.Response.StatusCode = StatusCodes.Status200OK;
+
+        ClientAbortedRequests.GetRequestLogLevel(context, new InvalidOperationException())
+            .Should().Be(LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public void RequestLogLevel_OfAFailedProbe_IsWarning()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/readyz";
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+
+        ClientAbortedRequests.GetRequestLogLevel(context, null)
+            .Should().Be(LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public void RequestLogLevel_OfAnotherRequest_IsDebug()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/work-items/pending";
+        context.Response.StatusCode = StatusCodes.Status200OK;
+
+        ClientAbortedRequests.GetRequestLogLevel(context, null)
+            .Should().Be(LogEventLevel.Debug);
+    }
+
     private static DefaultHttpContext AbortedContext(bool responseStarted)
     {
         var context = new DefaultHttpContext();

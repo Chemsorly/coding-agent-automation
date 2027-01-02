@@ -31,12 +31,11 @@ internal static class ApiSerilogRegistration
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", dbLogLevel)
             .MinimumLevel.Override("Npgsql", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
-            // Suppress AgentApiKey "not authenticated" noise from k8s health probes (every 5-10s).
-            // Probes hit unauthenticated endpoints but still pass through UseAuthentication(), causing
-            // AuthenticateResult.NoResult() to be logged at Warning by the framework. Genuine invalid-key
-            // failures are logged directly via the injected Serilog.ILogger and are NOT affected by this override.
-            // Was: LogEventLevel.Warning — probes emit at Warning so that level didn't suppress them.
+            // Hides the framework's own authentication messages.
             .MinimumLevel.Override("Microsoft.AspNetCore.Authentication", LogEventLevel.Error)
+            // ASP.NET Core logs each authentication result under the handler's name; an override replaces
+            // the global level, so a stricter LOG_LEVEL must still win.
+            .MinimumLevel.Override("CodingAgent.AgentGateway.AgentApiKeyAuthHandler", (LogEventLevel)Math.Max((int)logLevel, (int)LogEventLevel.Information))
             // #4982: the MCP SDK logs several lines per request; McpToolCallFilter logs the one that says who called what.
             // A tool that throws still logs its error.
             .MinimumLevel.Override("ModelContextProtocol", LogEventLevel.Warning)
