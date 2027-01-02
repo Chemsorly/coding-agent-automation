@@ -418,8 +418,8 @@ The Scheduler triggers a retention sweep every hour (`POST /api/scheduler/mainte
 |---------|---------|-------|-------------|
 | `pipelineRunRetentionCount` | `-1` (keep all) | Settings → System → Retention & delivery | Completed `PipelineRuns` kept per project; 0 or -1 keeps all |
 | `workItemRetentionCount` | `-1` (keep all) | Settings → System → Retention & delivery | Terminal `WorkItems` kept per project; 0 or -1 keeps all |
-| `WorkDistribution:Reconciliation:StaleRetentionDays` | `7` | Helm `workDistribution.reconciliation.staleRetentionDays` | Days to keep terminal `WorkItems` (`Succeeded`, `Failed`, `Cancelled`) |
-| `WorkDistribution:Reconciliation:PipelineRunRetentionDays` | `30` | environment variable | Days to keep completed `PipelineRuns`, which includes consolidation run history |
+| `WorkDistribution:Reconciliation:StaleRetentionDays` | `7` | Helm `workDistribution.reconciliation.staleRetentionDays` | Days to keep terminal `WorkItems` (`Succeeded`, `Failed`, `Cancelled`); 0 keeps every row |
+| `WorkDistribution:Reconciliation:PipelineRunRetentionDays` | `30` | Helm `workDistribution.reconciliation.pipelineRunRetentionDays` | Days to keep completed `PipelineRuns`, which includes consolidation run history; 0 keeps every row |
 
 Both limits apply on each sweep: the counts cap the rows per project, the days cap their age.
 

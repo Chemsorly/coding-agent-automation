@@ -129,6 +129,8 @@ spec:
             {{- include "coding-agent-automation.workDistributionEnv" . | nindent 12 }}
             - name: WorkDistribution__Reconciliation__StaleRetentionDays
               value: {{ .Values.workDistribution.reconciliation.staleRetentionDays | quote }}
+            - name: WorkDistribution__Reconciliation__PipelineRunRetentionDays
+              value: {{ .Values.workDistribution.reconciliation.pipelineRunRetentionDays | quote }}
             # Spec 059: notification destinations and the public cockpit URL (API pods only).
             {{- include "coding-agent-automation.notificationsEnv" . | nindent 12 }}
             {{- include "coding-agent-automation.allowedServersEnv" . | nindent 12 }}
