@@ -664,6 +664,133 @@ public class PromptBuilderTests
         result.Should().NotContain("## Comments");
     }
 
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsInTheDescription_AreWrittenOnce()
+    {
+        const string description = "## Requirements\nMust support OAuth2\n\n## Acceptance Criteria\n- [ ] Login works\n- [ ] Logout works";
+        var issue = CreateIssue(description: description);
+        var parsed = new IssueDescriptionParser().Parse(description);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        CountOccurrences(result, "## Requirements").Should().Be(1);
+        CountOccurrences(result, "Must support OAuth2").Should().Be(1);
+        CountOccurrences(result, "## Acceptance Criteria").Should().Be(1);
+        CountOccurrences(result, "Login works").Should().Be(1);
+        CountOccurrences(result, "Logout works").Should().Be(1);
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsNotInTheDescription_AreWritten()
+    {
+        var issue = CreateIssue(description: "Plain description.");
+        var parsed = CreateParsedIssue(requirements: "Must support OAuth2", criteria: ["Login works", "Logout works"]);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("Must support OAuth2");
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- Login works");
+        result.Should().Contain("- Logout works");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_MixedCriteria_WritesAllCriteria()
+    {
+        var issue = CreateIssue(description: "Login works as expected.");
+        var parsed = CreateParsedIssue(requirements: "Must support OAuth2", criteria: ["Login works", "Logout works"]);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- Login works");
+        result.Should().Contain("- Logout works");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsDifferingOnlyByCase_AreWritten()
+    {
+        var issue = CreateIssue(description: "Plain description.");
+        var parsed = CreateParsedIssue(requirements: "plain description.", criteria: ["PLAIN DESCRIPTION."]);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("plain description.");
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- PLAIN DESCRIPTION.");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_NullCriterion_IsWrittenAsMissing()
+    {
+        var issue = CreateIssue(description: "Plain description.");
+        var parsed = new ParsedIssue
+        {
+            RequirementsSection = string.Empty,
+            AcceptanceCriteria = [null!, "Login works"]
+        };
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- Login works");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsComparedBeforeImageReplacement()
+    {
+        const string url = "https://github.com/user-attachments/assets/abc123.png";
+        var issue = CreateIssue(description: $"See ![error]({url}) for details.");
+        var parsed = CreateParsedIssue(requirements: url, criteria: ["Login works"]);
+        var images = new List<DownloadedImage>
+        {
+            new()
+            {
+                LocalPath = ".agent/images/issue-42-image-001.png",
+                LocalFilename = "issue-42-image-001.png",
+                Reference = new ImageReference { Url = url, AltText = "error", SourceType = ImageSourceType.Body, SourceIndex = 0 },
+                FileSizeBytes = 1024,
+                MimeType = "image/png"
+            }
+        };
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed, null, images);
+
+        result.Should().Contain("(.agent/images/issue-42-image-001.png)");
+        result.Should().NotContain("## Requirements");
+        result.Should().Contain("## Acceptance Criteria");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_CheckboxFallbackRequirementsNotContiguous_AreWritten()
+    {
+        const string description = "Intro line.\n- [ ] First\nMiddle line.\n- [ ] Second\nEnd line.";
+        var issue = CreateIssue(description: description);
+        var parsed = new IssueDescriptionParser().Parse(description);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed)
+            .ReplaceLineEndings("\n");
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("Intro line.\nMiddle line.\nEnd line.");
+        result.Should().NotContain("## Acceptance Criteria");
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+        return count;
+    }
+
     #endregion
 
     #region BuildReflectionPrompt
