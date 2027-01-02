@@ -1,0 +1,22 @@
+# helm unittest suite for the Pipeline API startup probe (issue #5261).
+# Run with: helm unittest helm/coding-agent-automation
+
+suite: api startup probe
+
+templates:
+  - templates/api-deployment.yaml
+
+# Required values to avoid render failures in dependent templates
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  signalr.redis.connectionString: "redis:6379"
+
+tests:
+
+  - it: allows 10 minutes for the API to wait for the database and run migrations
+    template: templates/api-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 120

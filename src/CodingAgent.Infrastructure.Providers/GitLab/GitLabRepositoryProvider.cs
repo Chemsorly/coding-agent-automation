@@ -279,6 +279,18 @@ public partial class GitLabRepositoryProvider : GitLabProviderBase, IRepositoryP
     }
 
     /// <inheritdoc />
+    public Task<int> GetCommitCountSinceAsync(DateTimeOffset since, CancellationToken ct) =>
+        // 1000 is the largest AnalysisCommitThreshold; more commits would not change the answer.
+        ExecuteWithResilienceAsync(
+            client => client.GetRepository(ProjectId).GetCommits(new GetCommitsRequest
+            {
+                RefName = BaseBranch,
+                Since = since.UtcDateTime,
+                PerPage = 100
+            }).Take(1000).Count(),
+            "GetCommitCountSince", ct);
+
+    /// <inheritdoc />
     public Task<bool> HasCommitsAheadAsync(WorkspacePath workspacePath, CancellationToken ct)
         => SharedRepositoryOperations.HasCommitsAheadAsync(workspacePath, _baseBranch, _gitPipeline, ct);
 

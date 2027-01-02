@@ -231,6 +231,7 @@ The chart deploys:
 | `workDistribution.dispatch.chatTerminationGracePeriodSeconds` | `terminationGracePeriodSeconds` on chat pod spec (default: `120`). |
 | `workDistribution.dispatch.chatIdleTimeoutSeconds` | Seconds a chat pod may remain idle (no client keepalive) before automatic termination (default: `90`). Minimum: `10`. |
 | `workDistribution.reconciliation.staleRetentionDays` | Days the Pipeline API keeps terminal work items (`Succeeded`, `Failed`, `Cancelled`) before the hourly retention sweep deletes them (default: `7`). Passed to the API as `WorkDistribution__Reconciliation__StaleRetentionDays`. |
+| `workDistribution.reconciliation.pipelineRunRetentionDays` | Days the Pipeline API keeps completed pipeline runs (including consolidation run history) before the hourly retention sweep deletes them (default: `30`). `0` keeps every run. Passed to the API as `WorkDistribution__Reconciliation__PipelineRunRetentionDays`. |
 | `workDistribution.maxConcurrentAgents` | Infrastructure ceiling for all agent pods together: pipeline runs, consolidation, triage and chats (default: `0` = no limit). Passed to the API as `WorkDistribution__MaxConcurrentAgents`. Settings → Agents → Capacity can set a lower limit, never a higher one. See [Agent Capacity Limits](#agent-capacity-limits). |
 | `credentialPools.kiro` | List of PVC names for Kiro agent credential data. PVCs **must** use `ReadWriteOnce` or `ReadWriteOncePod` to prevent concurrent access from multiple agent Jobs. The pipeline API claims one PVC per dispatched Job. |
 | `signalr.redis.enabled` | Documents intent to enable Redis backplane (default: `false`). Note: the Helm templates only check `signalr.redis.connectionString` — setting `enabled: true` without a non-empty `connectionString` has no effect. To activate the backplane, set `signalr.redis.connectionString` to a non-empty value. |
@@ -476,7 +477,7 @@ The Scheduler only needs leader-election Lease access; it reaches everything els
 
 ### Health Probe Endpoints
 
-All deployments expose `/healthz` (liveness) and `/readyz` (readiness) endpoints on port 8080. No authentication required. Liveness does not check dependencies; a Redis or database outage takes the API out of rotation through /readyz without restarting it.
+All deployments expose `/healthz` (liveness) and `/readyz` (readiness) endpoints on port 8080. No authentication required. Liveness does not check dependencies; a Redis or database outage takes the API out of rotation through /readyz without restarting it. The Pipeline API waits for the database at startup (10 attempts with a growing delay), and its startup probe allows 10 minutes for that and for the migrations.
 
 > **Note:** The Scheduler Dockerfile uses `/health` in its `HEALTHCHECK` instruction rather than `/healthz`. Both paths return the same response — the difference only affects the Docker-level health check, not the Kubernetes probes, for which the chart's Scheduler template uses `/healthz` and `/readyz`.
 

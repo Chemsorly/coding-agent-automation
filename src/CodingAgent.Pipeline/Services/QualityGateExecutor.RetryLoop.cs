@@ -288,9 +288,13 @@ public partial class QualityGateExecutor
         // passing retry must restore that step. Otherwise the run ends on a non-terminal step
         // and is recorded as Failed/AgentError although its PR is ready and green (issue #3111).
         var finalizedStep = run.CurrentStep;
-        report = await WaitForPostPrCiAsync(context, report, notBefore, linkedCt);
-        BrainEvidenceRecorder.RecordReport(context.Run, context.Run.QualityGateHistory.Count, report);
+        var waitedReport = await WaitForPostPrCiAsync(context, report, notBefore, linkedCt);
         if (run.CurrentStep.IsQualityGateExitState()) return;
+        if (!ReferenceEquals(waitedReport, report))
+        {
+            LogAndRecordReport(context, waitedReport, "post-PR CI");
+            report = waitedReport;
+        }
 
         if (!report.AllPassed)
         {

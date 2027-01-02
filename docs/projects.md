@@ -271,6 +271,8 @@ flowchart TD
 
 The system generates `.agent/project-context.md` in the workspace for every decomposition run where the epic lives in a project's `EpicIssueProviderId` tracker (a project epic). This applies to any project — including the Default project — that has `EpicIssueProviderId` configured and at least one enabled template. Repo epics (epics in a template's own tracker) do not receive a project context file; their sub-issues stay in that tracker.
 
+The example below shows the text of phase 2 (sub-issue generation):
+
 ```markdown
 # Project Context
 
@@ -306,6 +308,8 @@ a repository name below (case-sensitive).
 - If an issue spans multiple repositories, assign to the PRIMARY repository and note cross-cutting dependencies in the issue body
 - Issues without `targetRepository` will be created in the default repository
 ```
+
+In phase 1 the file asks for the plan's `Repository` column instead, and in an epic review for the `repository` field of each missing part.
 
 A repository that could not be cloned shows `⚠️ unavailable` as its status and has no local path.
 

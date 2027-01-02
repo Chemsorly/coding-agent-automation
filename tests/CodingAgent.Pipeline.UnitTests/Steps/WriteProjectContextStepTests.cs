@@ -190,6 +190,103 @@ public class WriteProjectContextStepTests : IDisposable
         content.Should().Contain("- **Status:** ⚠️ unavailable");
     }
 
+    [Theory]
+    [InlineData(PipelineRunType.DecompositionAnalysis)]
+    [InlineData(PipelineRunType.EpicReview)]
+    [InlineData(PipelineRunType.Decomposition)]
+    [InlineData(PipelineRunType.Triage)]
+    [InlineData(PipelineRunType.Implementation)]
+    public async Task ExecuteAsync_RunType_SelectsExactPhaseTextForBothSections(PipelineRunType runType)
+    {
+        // Arrange
+        var projectContext = new DecompositionProjectContext
+        {
+            ProjectName = "PhaseProject",
+            Repositories =
+            [
+                new RepositoryTarget
+                {
+                    TemplateName = "backend-api",
+                    Description = "Backend REST API service",
+                    DecompositionEnabled = true,
+                    Available = true,
+                    Labels = []
+                }
+            ]
+        };
+        var run = CreateRun(runType: runType);
+        var context = BuildContext(run, projectContext);
+        var step = new WriteProjectContextStep();
+
+        // Act
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        // Assert
+        result.Should().Be(StepResult.Continue);
+        var content = (await File.ReadAllTextAsync(Path.Combine(_workspacePath, ".agent", "project-context.md")))
+            .ReplaceLineEndings("\n");
+        var (intro, rules) = ExpectedPhaseText(runType);
+        var routing = string.Join("\n", rules.Select(r => $"- {r}"));
+
+        content.Should().Contain($"## Available Repositories\n\n{intro}\n\n");
+        content.Should().Contain($"## Routing Instructions\n\n{routing}\n");
+
+        PipelineRunType[] phaseTypes =
+        [
+            PipelineRunType.DecompositionAnalysis,
+            PipelineRunType.EpicReview,
+            PipelineRunType.Decomposition,
+            PipelineRunType.Triage
+        ];
+        if (phaseTypes.Contains(runType))
+        {
+            foreach (var other in phaseTypes.Where(t => t != runType))
+            {
+                var (otherIntro, otherRules) = ExpectedPhaseText(other);
+                var otherRouting = string.Join("\n", otherRules.Select(r => $"- {r}"));
+                content.Should().NotContain(otherIntro);
+                content.Should().NotContain(otherRouting);
+            }
+        }
+
+        if (runType is PipelineRunType.DecompositionAnalysis or PipelineRunType.EpicReview)
+            content.Should().NotContain("targetRepository");
+        else
+            content.Should().Contain("targetRepository");
+    }
+
+    private static (string Intro, string[] Rules) ExpectedPhaseText(PipelineRunType runType) => runType switch
+    {
+        PipelineRunType.DecompositionAnalysis => (
+            "When proposing sub-issues, assign each to the most appropriate repository in the `Repository` column of the plan. Values must EXACTLY match a repository name below (case-sensitive).",
+            [
+                "Write the exact template name above into the `Repository` column of each sub-issue",
+                "If an issue spans multiple repositories, assign it to the PRIMARY repository and name the others in its scope",
+                "Sub-issues without a repository will be created in the default repository"
+            ]),
+        PipelineRunType.EpicReview => (
+            "Check the epic's goals in all of these repositories: the workspace root is one of them, the others are read-only clones. Name the repository that must change in the `repository` field of each missing part. Values must EXACTLY match a repository name below (case-sensitive).",
+            [
+                "Set each missing part's `repository` to the exact name above",
+                "If a gap spans repositories, propose one part per repository",
+                "Never change, commit or push the read-only clones"
+            ]),
+        PipelineRunType.Triage => (
+            "Investigate any of these repositories: the workspace root is one of them, the others are read-only clones. Assign each draft to the repository that must change using the `targetRepository` field. Values must EXACTLY match a repository name below (case-sensitive).",
+            [
+                "Set each draft's `targetRepository` to the exact name above of the repository that must change",
+                "If a fix spans repositories, propose one draft per repository",
+                "Never change, commit or push the read-only clones"
+            ]),
+        _ => (
+            "When proposing decomposed issues, assign each to the most appropriate repository using the `targetRepository` field. Values must EXACTLY match a repository name below (case-sensitive).",
+            [
+                "Set `targetRepository` in each sub-issue JSON file to the exact template name above",
+                "If an issue spans multiple repositories, assign to the PRIMARY repository and note cross-cutting dependencies in the issue body",
+                "Issues without `targetRepository` will be created in the default repository"
+            ])
+    };
+
     [Fact]
     public async Task ExecuteAsync_FileWriteThrows_ReturnsStepResultContinueAndLogsWarning()
     {
@@ -267,7 +364,7 @@ public class WriteProjectContextStepTests : IDisposable
         };
     }
 
-    private PipelineRun CreateRun(string? workspacePath = null) => new()
+    private PipelineRun CreateRun(string? workspacePath = null, PipelineRunType runType = PipelineRunType.Decomposition) => new()
     {
         RunId = Guid.NewGuid().ToString(),
         IssueIdentifier = "42",
@@ -275,7 +372,7 @@ public class WriteProjectContextStepTests : IDisposable
         IssueProviderConfigId = "ip",
         RepoProviderConfigId = "rp",
         StartedAt = DateTime.UtcNow,
-        RunType = PipelineRunType.Decomposition,
+        RunType = runType,
         WorkspacePath = workspacePath ?? _workspacePath
     };
 

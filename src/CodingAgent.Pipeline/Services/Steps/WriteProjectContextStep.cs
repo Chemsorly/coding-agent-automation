@@ -26,12 +26,19 @@ public sealed class WriteProjectContextStep : IPipelineStep
         sb.AppendLine();
         sb.AppendLine($"**Project:** {context.ProjectContext.ProjectName}");
         sb.AppendLine();
-        var isTriage = context.Run.RunType == PipelineRunType.Triage;
+        var runType = context.Run.RunType;
         sb.AppendLine("## Available Repositories");
         sb.AppendLine();
-        sb.AppendLine(isTriage
-            ? "Investigate any of these repositories: the workspace root is one of them, the others are read-only clones. Assign each draft to the repository that must change using the `targetRepository` field. Values must EXACTLY match a repository name below (case-sensitive)."
-            : "When proposing decomposed issues, assign each to the most appropriate repository using the `targetRepository` field. Values must EXACTLY match a repository name below (case-sensitive).");
+        sb.AppendLine(runType switch
+        {
+            PipelineRunType.DecompositionAnalysis =>
+                "When proposing sub-issues, assign each to the most appropriate repository in the `Repository` column of the plan. Values must EXACTLY match a repository name below (case-sensitive).",
+            PipelineRunType.EpicReview =>
+                "Check the epic's goals in all of these repositories: the workspace root is one of them, the others are read-only clones. Name the repository that must change in the `repository` field of each missing part. Values must EXACTLY match a repository name below (case-sensitive).",
+            PipelineRunType.Triage =>
+                "Investigate any of these repositories: the workspace root is one of them, the others are read-only clones. Assign each draft to the repository that must change using the `targetRepository` field. Values must EXACTLY match a repository name below (case-sensitive).",
+            _ => "When proposing decomposed issues, assign each to the most appropriate repository using the `targetRepository` field. Values must EXACTLY match a repository name below (case-sensitive)."
+        });
         sb.AppendLine();
 
         foreach (var repo in context.ProjectContext.Repositories)
@@ -52,17 +59,28 @@ public sealed class WriteProjectContextStep : IPipelineStep
 
         sb.AppendLine("## Routing Instructions");
         sb.AppendLine();
-        if (isTriage)
+        switch (runType)
         {
-            sb.AppendLine("- Set each draft's `targetRepository` to the exact name above of the repository that must change");
-            sb.AppendLine("- If a fix spans repositories, propose one draft per repository");
-            sb.AppendLine("- Never change, commit or push the read-only clones");
-        }
-        else
-        {
-            sb.AppendLine("- Set `targetRepository` in each sub-issue JSON file to the exact template name above");
-            sb.AppendLine("- If an issue spans multiple repositories, assign to the PRIMARY repository and note cross-cutting dependencies in the issue body");
-            sb.AppendLine("- Issues without `targetRepository` will be created in the default repository");
+            case PipelineRunType.DecompositionAnalysis:
+                sb.AppendLine("- Write the exact template name above into the `Repository` column of each sub-issue");
+                sb.AppendLine("- If an issue spans multiple repositories, assign it to the PRIMARY repository and name the others in its scope");
+                sb.AppendLine("- Sub-issues without a repository will be created in the default repository");
+                break;
+            case PipelineRunType.EpicReview:
+                sb.AppendLine("- Set each missing part's `repository` to the exact name above");
+                sb.AppendLine("- If a gap spans repositories, propose one part per repository");
+                sb.AppendLine("- Never change, commit or push the read-only clones");
+                break;
+            case PipelineRunType.Triage:
+                sb.AppendLine("- Set each draft's `targetRepository` to the exact name above of the repository that must change");
+                sb.AppendLine("- If a fix spans repositories, propose one draft per repository");
+                sb.AppendLine("- Never change, commit or push the read-only clones");
+                break;
+            default:
+                sb.AppendLine("- Set `targetRepository` in each sub-issue JSON file to the exact template name above");
+                sb.AppendLine("- If an issue spans multiple repositories, assign to the PRIMARY repository and note cross-cutting dependencies in the issue body");
+                sb.AppendLine("- Issues without `targetRepository` will be created in the default repository");
+                break;
         }
 
         try

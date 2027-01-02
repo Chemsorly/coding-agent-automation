@@ -111,4 +111,63 @@ public sealed class RetentionSweepSchedulerServiceTests
         _mockClient.Verify(c => c.TriggerRetentionSweepAsync(It.IsAny<CancellationToken>()),
             Times.Never(), "non-leader should not trigger the sweep");
     }
+
+    [Theory]
+    [InlineData(SweepInterruption.LeaseLost)]
+    [InlineData(SweepInterruption.CallTimeout)]
+    public async Task WhenTickInterrupted_LogsInformationKeepsRunningAndRunsAgainAfterRegain(SweepInterruption interruption)
+    {
+        var gate = new ScriptedLeaderGate();
+        var log = new CaptureSink();
+        var interrupted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTick = new CallSignal();
+        var calls = 0;
+        var interruptedCallToken = CancellationToken.None;
+
+        _mockClient.Setup(c => c.TriggerRetentionSweepAsync(It.IsAny<CancellationToken>()))
+            .Returns((CancellationToken ct) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    interruptedCallToken = ct;
+                    if (interruption == SweepInterruption.LeaseLost)
+                    {
+                        gate.LoseLease();
+                        interrupted.TrySetResult();
+                        return Task.FromCanceled<RetentionSweepResultDto>(ct);
+                    }
+
+                    interrupted.TrySetResult();
+                    return Task.FromException<RetentionSweepResultDto>(new TaskCanceledException("The request timed out"));
+                }
+
+                secondTick.Hit();
+                return Task.FromResult(new RetentionSweepResultDto(0, 0, 0, 0));
+            });
+
+        using var service = new RetentionSweepSchedulerService(
+            CreateScopeFactory(), gate, log.CreateLogger(), interval: TimeSpan.FromMilliseconds(1));
+        await BackgroundServiceRunner.AssertInterruptedTickKeepsRunningAndRunsAgainAsync(
+            service, gate, interrupted.Task, secondTick.Reached, log, "Retention sweep interrupted",
+            () => interruptedCallToken.IsCancellationRequested.Should().Be(
+                interruption == SweepInterruption.LeaseLost,
+                "the sweep call's token must be linked to the leader token"));
+    }
+
+    [Fact]
+    public async Task WhenNullGateAndHostStops_CancelsInFlightSweepAndEndsService()
+    {
+        var log = new CaptureSink();
+        var started = new CallSignal();
+
+        _mockClient.Setup(c => c.TriggerRetentionSweepAsync(It.IsAny<CancellationToken>()))
+            .Returns(BackgroundServiceRunner.BlockUntilCancelled(started, new RetentionSweepResultDto(0, 0, 0, 0)));
+
+        using var service = new RetentionSweepSchedulerService(
+            CreateScopeFactory(), null, log.CreateLogger(), interval: TimeSpan.FromMilliseconds(1));
+
+        await BackgroundServiceRunner.StopHostAsync(service, started.Reached, log);
+
+        started.Calls.Should().Be(1);
+    }
 }
