@@ -322,6 +322,7 @@ public class ConsolidationProviderResolverTests
         ex.Should().NotBeNull("the stubbed repository validation fails after the issue provider is constructed");
         ex.Should().NotBeAssignableTo<ArgumentException>(
             "a token under 'token' must satisfy the GitLab issue provider configuration");
+        gitHubStub.LogEntries.Should().NotBeEmpty("validation must reach the API through the stub");
     }
 
     // ── Refactoring — Proxy-based token refresh (issue #2620) ────────────
