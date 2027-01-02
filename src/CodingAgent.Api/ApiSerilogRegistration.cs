@@ -31,12 +31,12 @@ internal static class ApiSerilogRegistration
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", dbLogLevel)
             .MinimumLevel.Override("Npgsql", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
-            // Suppress AgentApiKey "not authenticated" noise from k8s health probes (every 5-10s).
-            // Probes hit unauthenticated endpoints but still pass through UseAuthentication(), causing
-            // AuthenticateResult.NoResult() to be logged at Warning by the framework. Genuine invalid-key
-            // failures are logged directly via the injected Serilog.ILogger and are NOT affected by this override.
-            // Was: LogEventLevel.Warning — probes emit at Warning so that level didn't suppress them.
+            // Hides the framework's own authentication messages.
             .MinimumLevel.Override("Microsoft.AspNetCore.Authentication", LogEventLevel.Error)
+            // ASP.NET Core logs each authentication result under the handler's name; an override replaces
+            // the global level, so a stricter LOG_LEVEL must still win.
+            .MinimumLevel.Override("CodingAgent.AgentGateway.AgentApiKeyAuthHandler", (LogEventLevel)Math.Max((int)logLevel, (int)LogEventLevel.Information))
+            // NOTE [WARNING] The new `CodingAgent.AgentGateway.AgentApiKeyAuthHandler` level override and its `Math.Max(logLevel, Information)` logic have no test at all. Reverting the override, or changing `Max` to `Min` (letting Debug/Verbose win over Information), leaves the entire suite green, including the existing `ApiSerilogRegistrationSmokeTests` which only assert no-throw. Add a test that builds the logger configuration (or configures and inspects the Serilog level switches) for both `LOG_LEVEL=Debug` (handler override must be Information) and `LOG_LEVEL=Error` (handler override must remain Error so the stricter level wins).
             // #4982: the MCP SDK logs several lines per request; McpToolCallFilter logs the one that says who called what.
             // A tool that throws still logs its error.
             .MinimumLevel.Override("ModelContextProtocol", LogEventLevel.Warning)
