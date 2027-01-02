@@ -7,7 +7,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
 /// Tests the Epic Decomposition Pipeline two-phase workflow:
-/// Phase 1 (agent:epic → agent:state:review) and Phase 2 (agent:epic-approved → agent:state:done).
+/// Phase 1 (agent:epic → agent:state:review) and Phase 2 (agent:epic-approved → agent:state:epic).
 /// Verifies label state machine transitions and correct RunType dispatch.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -165,7 +165,7 @@ public sealed class EpicDecompositionTests : E2ETestBase
             await fakeAgent.ReportCompletionAsync(assignment.JobId, new JobCompletionPayload
             {
                 FinalStep = PipelineStep.Completed,
-                FinalLabel = "agent:state:done",
+                FinalLabel = "agent:state:epic",
                 CompletedAt = DateTimeOffset.UtcNow
             });
 
@@ -179,7 +179,7 @@ public sealed class EpicDecompositionTests : E2ETestBase
                 .ToList();
             // TODO: Verify label removal of agent:epic-approved when agent:state:in-progress is added, and agent:state:in-progress when agent:state:done is added
             Assert.Contains("agent:state:in-progress", labelAdds);
-            Assert.Contains("agent:state:done", labelAdds);
+            Assert.Contains("agent:state:epic", labelAdds);
 
             // Assert: sub-issues created
             Assert.Equal(2, Fixture.IssueProvider.CreatedIssues.Count);

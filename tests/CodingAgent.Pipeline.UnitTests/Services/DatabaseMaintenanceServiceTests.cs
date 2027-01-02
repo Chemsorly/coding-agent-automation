@@ -119,6 +119,65 @@ public class DatabaseMaintenanceServiceTests : IDisposable
         _dbFactory.Created.Should().Be(0, "a retention count of {0} must not reach the DELETE", count);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task CleanupByAge_ZeroOrLessDays_KeepsEveryRowWithoutOpeningTheDatabase(int days)
+    {
+        // Each cleanup method is proven to read its own option: the other option stays positive.
+        // The cleanup methods swallow exceptions and return 0,
+        // so the factory count proves no DELETE was attempted.
+        var workItemFactory = new TestDbContextFactory(_dbOptions);
+        var workItemService = new DatabaseMaintenanceService(
+            workItemFactory,
+            BuildAgeRetentionConfiguration(staleDays: days, pipelineRunDays: 90),
+            _mockConfigStore.Object);
+
+        (await workItemService.CleanupStaleWorkItemsAsync(CancellationToken.None)).Should().Be(0);
+        workItemFactory.Created.Should().Be(0, "work item retention of {0} days must not reach the DELETE", days);
+
+        var runFactory = new TestDbContextFactory(_dbOptions);
+        var runService = new DatabaseMaintenanceService(
+            runFactory,
+            BuildAgeRetentionConfiguration(staleDays: 7, pipelineRunDays: days),
+            _mockConfigStore.Object);
+
+        (await runService.CleanupStalePipelineRunsAsync(CancellationToken.None)).Should().Be(0);
+        runFactory.Created.Should().Be(0, "pipeline run retention of {0} days must not reach the DELETE", days);
+    }
+
+    [Fact]
+    public async Task CleanupByAge_OneDay_OpensTheDatabase()
+    {
+        // Counterpart of the test above: one day is positive, so each cleanup method opens the context.
+        var workItemFactory = new TestDbContextFactory(_dbOptions);
+        var workItemService = new DatabaseMaintenanceService(
+            workItemFactory,
+            BuildAgeRetentionConfiguration(staleDays: 1, pipelineRunDays: 90),
+            _mockConfigStore.Object);
+
+        await workItemService.CleanupStaleWorkItemsAsync(CancellationToken.None);
+        workItemFactory.Created.Should().Be(1);
+
+        var runFactory = new TestDbContextFactory(_dbOptions);
+        var runService = new DatabaseMaintenanceService(
+            runFactory,
+            BuildAgeRetentionConfiguration(staleDays: 7, pipelineRunDays: 1),
+            _mockConfigStore.Object);
+
+        await runService.CleanupStalePipelineRunsAsync(CancellationToken.None);
+        runFactory.Created.Should().Be(1);
+    }
+
+    private static IConfiguration BuildAgeRetentionConfiguration(int staleDays, int pipelineRunDays) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["WorkDistribution:Reconciliation:StaleRetentionDays"] = staleDays.ToString(),
+                ["WorkDistribution:Reconciliation:PipelineRunRetentionDays"] = pipelineRunDays.ToString()
+            })
+            .Build();
+
     [Fact]
     public async Task RetentionSweep_PositiveCount_OpensTheDatabase()
     {

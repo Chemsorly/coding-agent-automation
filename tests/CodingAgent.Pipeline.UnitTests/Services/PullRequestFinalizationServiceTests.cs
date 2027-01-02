@@ -433,6 +433,7 @@ public class PullRequestFinalizationServiceTests
             false, It.IsAny<CancellationToken>()), Times.Once);
         repoProvider.Verify(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()), Times.Never);
         run.PrMarkedReadyAt.Should().BeNull();
+        run.IsDraftPr.Should().BeTrue("a PR left as draft must be reported as draft");
         run.PullRequestBody.Should().Contain("## ⚠️ Quality-gate configuration changed");
         emitted.Should().Contain(l => l.Contains("left as draft for review") && l.Contains("SonarQube.Analysis.xml"));
     }
@@ -3976,6 +3977,10 @@ public class PullRequestFinalizationServiceTests
             It.IsAny<string>()),   // RunId
             Times.Once);
 
+        // The conversion in CheckGateConfigAsync succeeded before LeaveAsDraftAsync threw, so the run must stay
+        // marked as a draft and the API must not treat the PR as final.
+        run.IsDraftPr.Should().BeTrue();
+
         // GetOpenPullRequestAsync never reached — exception before the inner try
         repoProvider.Verify(r => r.GetOpenPullRequestAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()),
             Times.Never);
@@ -4168,7 +4173,8 @@ public class PullRequestFinalizationServiceTests
 
     private async Task<(PipelineRun Run, Mock<IRepositoryProvider> RepoProvider, List<string> Emitted)> RunCleanPostPrAsync(
         Action<Mock<IRepositoryProvider>> configureRepoProvider,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Action<PipelineRun>? configureRun = null)
     {
         var sut = new PullRequestFinalizationService(
             _logger.Object,
@@ -4176,6 +4182,7 @@ public class PullRequestFinalizationServiceTests
             delay: delay ?? ((_, _) => Task.CompletedTask));
         var run = CreateRun();
         run.PullRequestNumber = "42";
+        configureRun?.Invoke(run);
         var repoProvider = new Mock<IRepositoryProvider>();
         repoProvider.Setup(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
@@ -4183,6 +4190,39 @@ public class PullRequestFinalizationServiceTests
         var emitted = new List<string>();
         await sut.RunPostPrSequenceAsync(CreatePostPrRequest(run, repoProvider.Object, emitted.Add), CancellationToken.None);
         return (run, repoProvider, emitted);
+    }
+
+    [Fact]
+    public async Task MarkReady_Succeeds_SetsRunIsDraftPrFalse()
+    {
+        var result = await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MakeReadyPr(42)),
+            configureRun: run => run.IsDraftPr = true);
+
+        result.Run.IsDraftPr.Should().BeFalse("a confirmed mark-ready clears the draft state carried by step metadata");
+    }
+
+    [Fact]
+    public async Task MarkReady_StillDraftTwice_SetsRunIsDraftPrTrue()
+    {
+        var result = await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MakeDraftPr(42)),
+            configureRun: run => run.IsDraftPr = false);
+
+        result.Run.IsDraftPr.Should().BeTrue("a PR still a draft must not be reported as final");
+    }
+
+    [Fact]
+    public async Task MarkReady_ProviderThrows_SetsRunIsDraftPrTrue()
+    {
+        var result = await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("GitHub API error")),
+            configureRun: run => run.IsDraftPr = false);
+
+        result.Run.IsDraftPr.Should().BeTrue("a failed mark-ready must not be reported as final");
     }
 
     [Fact]

@@ -71,7 +71,7 @@ public static class AgentModelLists
     /// </summary>
     public static bool IsListed(AgentModelList? list, string? model)
     {
-        if (string.IsNullOrWhiteSpace(model) || IsAuto(model) || !HasList(list))
+        if (AgentToolCatalog.IsAutoOrBlank(model) || !HasList(list))
             return true;
         return list!.Entries.Any(e => string.Equals(e.Name, model, StringComparison.Ordinal));
     }
@@ -95,7 +95,7 @@ public static class AgentModelLists
     /// </summary>
     public static string? CarryOver(string? model, AgentModelList? target)
     {
-        if (string.IsNullOrWhiteSpace(model) || IsAuto(model) || !HasList(target))
+        if (AgentToolCatalog.IsAutoOrBlank(model) || !HasList(target))
             return null;
         var key = ComparisonKey(model);
         if (key.Length == 0)
@@ -229,11 +229,9 @@ public static class AgentModelLists
         return int.MaxValue;
     }
 
-    private static bool IsAuto(string model) => string.Equals(model.Trim(), AgentToolCatalog.Auto, StringComparison.OrdinalIgnoreCase);
-
     private static bool IsEntryName(string name) =>
         name.Length > 0
-        && !IsAuto(name)
+        && !AgentToolCatalog.IsAutoOrBlank(name)
         && !string.Equals(name, "default", StringComparison.OrdinalIgnoreCase)
         && AgentRouteValidator.ValidateModel("", name).Count == 0;
 
@@ -245,7 +243,7 @@ public static class AgentModelLists
     {
         var kept = efforts?
             .Select(e => e?.Trim())
-            .Where(e => AgentToolCatalog.IsEffortName(e) && !IsAuto(e!))
+            .Where(e => AgentToolCatalog.IsEffortName(e) && !AgentToolCatalog.IsAutoOrBlank(e))
             .Select(e => e!)
             .Distinct(StringComparer.Ordinal)
             .Take(AgentModelList.MaxEffortsPerEntry)

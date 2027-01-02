@@ -45,6 +45,26 @@ tests:
             name: WorkDistribution__Reconciliation__StaleRetentionDays
             value: "30"
 
+  - it: passes the default pipelineRunRetentionDays to the API
+    template: templates/api-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WorkDistribution__Reconciliation__PipelineRunRetentionDays
+            value: "30"
+
+  - it: passes pipelineRunRetentionDays to the API
+    template: templates/api-deployment.yaml
+    set:
+      workDistribution.reconciliation.pipelineRunRetentionDays: 45
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WorkDistribution__Reconciliation__PipelineRunRetentionDays
+            value: "45"
+
   - it: the API gets no dispatch interval
     template: templates/api-deployment.yaml
     asserts:

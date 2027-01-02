@@ -1,7 +1,7 @@
 # Notifications
 
 The platform posts a short message to Microsoft Teams or Discord when something needs a person: a run failed, an issue
-needs refinement, a pull request is ready for review, an epic's plan waits for approval, a triage needs an answer, or an
+needs refinement, a pull request is ready for review, an epic's plan or missing sub-issues wait for approval, a triage needs an answer, or an
 agent credential was paused or is available again. Delivery is best effort; the Attention page stays the full list.
 
 See also: [Observability — Notifications](observability.md#notifications) for the metrics, span and log lines, and
@@ -14,7 +14,7 @@ See also: [Observability — Notifications](observability.md#notifications) for 
 | `run.failed` | a run ends Failed, Timed out or with a draft PR, or a work item is failed after the agent rejected it repeatedly | global and project destinations |
 | `run.needs_refinement` | the analysis finds the issue not ready to implement | global and project destinations |
 | `run.pr_ready` | a run opens a pull request ready for review (the pipeline never merges) | global and project destinations |
-| `plan.ready` | the decomposition plan is posted and waits for `agent:epic-approved` | global and project destinations |
+| `plan.ready` | the decomposition plan is posted and waits for `agent:epic-approved`, or an epic review proposes missing sub-issues and waits for approval | global and project destinations |
 | `triage.needs_you` | a triage result needs a person: "RCA to review" or "Questions to answer" | global and project destinations |
 | `credential.paused` | an agent's report, an operator or a usage threshold pauses a credential | global destinations only |
 | `credential.resumed` | an operator resumes the credential, or the pause's end time passes | global destinations only |
@@ -92,7 +92,7 @@ Built-in defaults:
 | `run.failed` | `Run failed: {{issue.title}}` | `{{run.type}} for {{issue.id}} in {{project}} ended as {{run.outcome}}.<br>{{failure}}` |
 | `run.needs_refinement` | `Needs refinement: {{issue.title}}` | `The analysis found {{issue.id}} in {{project}} not ready to implement. The reasons are in a comment on the issue.` |
 | `run.pr_ready` | `PR ready for review: {{issue.title}}` | `{{issue.id}} in {{project}} has a pull request ready for review.` |
-| `plan.ready` | `Plan ready to approve: {{issue.title}}` | `The decomposition plan for {{issue.id}} in {{project}} is ready. Approve it by changing the label to agent:epic-approved.` |
+| `plan.ready` | `Epic waits for you: {{issue.title}}` | `{{run.type}} for {{issue.id}} in {{project}} is done. Read the newest comment on the epic. To create the sub-issues it proposes, change the label to agent:epic-approved.` |
 | `triage.needs_you` | `Triage needs you: {{triage.title}}` | `{{triage.state}} in {{project}}.` |
 | `credential.paused` | `Credential paused: {{credential}}` | `Reason: {{reason}} ({{source}}). Paused until: {{until}}.<br>{{detail}}` |
 | `credential.resumed` | `Credential available again: {{credential}}` | `{{credential}} was resumed ({{source}}).` |
