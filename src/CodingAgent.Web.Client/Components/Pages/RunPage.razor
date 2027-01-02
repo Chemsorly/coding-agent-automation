@@ -18,6 +18,7 @@
 @inject NavigationManager Nav
 @inject CurrentAccess Access
 @inject IAccessGuard Guard
+@inject PipelineNames Pipelines
 
 @*
     Run Page — the deep-linkable run detail.
@@ -173,6 +174,13 @@
                     }
                 </div>
                 <div class="cockpit-detail-item"><div class="k">Initiated by</div><div class="v">@InitiatedByConstants.ToDisplayString(run.InitiatedBy, run.RunMode)</div></div>
+                @if (Pipelines.ForRun(run) is not null || !string.IsNullOrEmpty(run.ProjectName))
+                {
+                    <div class="cockpit-detail-item" data-testid="run-pipeline">
+                        <div class="k">Pipeline</div>
+                        <div class="v"><PipelineLabel Pipeline="Pipelines.ForRun(run)" ProjectName="@run.ProjectName" ShowProject="true" /></div>
+                    </div>
+                }
                 @{
                     var _runUsage = RunUsage.From(run);
                 }
@@ -699,6 +707,7 @@
         try
         {
             await LoadRunDetailAsync(id);
+            await Pipelines.LoadAsync(_cts.Token);
             await LoadMaxRetriesAsync();
             await LoadDiagnosisAsync();
         }
