@@ -5,8 +5,11 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Telemetry;
 using CodingAgent.Scheduler.Services;
 using Moq;
+using Serilog.Events;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
+using System.Threading.RateLimiting;
 using Xunit;
 using ILogger = Serilog.ILogger;
 
@@ -80,6 +83,45 @@ public sealed class WorkItemDispatchLoopTests : IDisposable
             RetryCount = 0,
             TimeoutSeconds = 3600
         };
+
+    private static long QueuedRateLimitRequests(WorkItemDispatchLoop poller)
+    {
+        var limiter = (TokenBucketRateLimiter)typeof(WorkItemDispatchLoop)
+            .GetField("_rateLimiter", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(poller)!;
+        return limiter.GetStatistics()!.CurrentQueuedCount;
+    }
+
+    private static async Task WaitForQueuedRateLimitPermitAsync(WorkItemDispatchLoop poller)
+    {
+        for (var attempt = 0; attempt < 500; attempt++)
+        {
+            if (QueuedRateLimitRequests(poller) > 0)
+                return;
+            poller.ExecuteTask!.IsCompleted.Should().BeFalse(
+                "the service must stay running while a dispatch waits for a rate-limit permit");
+            await Task.Delay(TimeSpan.FromMilliseconds(5));
+        }
+
+        QueuedRateLimitRequests(poller).Should().BeGreaterThan(0,
+            "the next item must be waiting for a rate-limit permit");
+    }
+
+    private void SetupTwoPendingItemsThenEmpty(
+        PendingWorkItemDto first, PendingWorkItemDto second, CallSignal? laterTick = null)
+    {
+        var pendingReads = 0;
+        _mockClient.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((int _, CancellationToken _) =>
+            {
+                if (Interlocked.Increment(ref pendingReads) == 1)
+                    return Task.FromResult<IReadOnlyList<PendingWorkItemDto>>([first, second]);
+                laterTick?.Hit();
+                return Task.FromResult<IReadOnlyList<PendingWorkItemDto>>([]);
+            });
+        _mockClient.Setup(c => c.DispatchPendingAsync(second.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(DispatchPendingResult.Dispatched);
+    }
 
     // ── Leader gating ─────────────────────────────────────────────────────
 
@@ -488,4 +530,212 @@ public sealed class WorkItemDispatchLoopTests : IDisposable
     // is started but `dispatchActivity?.SetTag("result", ...)` is never reached (break exits before it).
     // Add a test: PollAndDispatch_WhenDispatchThrowsException_SpanIsEmittedWithoutResultTag (or with a
     // "Exception" result tag once the TODO in WorkItemDispatchLoop.cs is resolved).
+
+    // ── Leadership loss mid-cycle ─────────────────────────────────────────
+
+    [Fact]
+    public async Task WhenLeadershipLostDuringFirstDispatch_ShouldNotDispatchRemainingItemsAndKeepRunning()
+    {
+        var first = MakeItem();
+        var second = MakeItem();
+        var gate = new ScriptedLeaderGate();
+        var log = new CaptureSink();
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTick = new CallSignal();
+        var lostCallToken = CancellationToken.None;
+
+        SetupTwoPendingItemsThenEmpty(first, second, secondTick);
+        _mockClient.Setup(c => c.DispatchPendingAsync(first.Id, It.IsAny<CancellationToken>()))
+            .Returns((Guid _, CancellationToken ct) =>
+            {
+                lostCallToken = ct;
+                gate.LoseLease();
+                lost.TrySetResult();
+                return Task.FromException<DispatchPendingOutcome>(new OperationCanceledException("lease lost", ct));
+            });
+
+        using var poller = new WorkItemDispatchLoop(
+            _mockClient.Object, gate, log.CreateLogger(), rateLimitPerSecond: 100, interval: TimeSpan.FromMilliseconds(1));
+        await BackgroundServiceRunner.AssertInterruptedTickKeepsRunningAndRunsAgainAsync(
+            poller, gate, lost.Task, secondTick.Reached, log, "tick interrupted",
+            () => lostCallToken.IsCancellationRequested.Should().BeTrue(
+                "the dispatch call's token must be linked to the leader token"));
+
+        _mockClient.Verify(c => c.DispatchPendingAsync(second.Id, It.IsAny<CancellationToken>()),
+            Times.Never(), "no further pending item may be dispatched after leadership is lost");
+    }
+
+    [Fact]
+    public async Task WhenDispatchCallTimesOut_LogsWarningKeepsRunningAndStopsRemainingItems()
+    {
+        var first = MakeItem();
+        var second = MakeItem();
+        var gate = new ScriptedLeaderGate();
+        var log = new CaptureSink();
+        var timedOut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTick = new CallSignal();
+        var timedOutCallToken = CancellationToken.None;
+
+        SetupTwoPendingItemsThenEmpty(first, second, secondTick);
+        _mockClient.Setup(c => c.DispatchPendingAsync(first.Id, It.IsAny<CancellationToken>()))
+            .Returns((Guid _, CancellationToken ct) =>
+            {
+                timedOutCallToken = ct;
+                timedOut.TrySetResult();
+                return Task.FromException<DispatchPendingOutcome>(new TaskCanceledException("The request timed out"));
+            });
+
+        using var poller = new WorkItemDispatchLoop(
+            _mockClient.Object, gate, log.CreateLogger(), rateLimitPerSecond: 100, interval: TimeSpan.FromMilliseconds(1));
+        await poller.StartAsync(CancellationToken.None);
+        try
+        {
+            await BackgroundServiceRunner.WaitForAsync(poller, timedOut.Task, "the first dispatch must run");
+            timedOutCallToken.IsCancellationRequested.Should().BeFalse(
+                "a call timeout must not be reported as lost leadership");
+            await BackgroundServiceRunner.WaitForAsync(poller, secondTick.Reached,
+                "a later tick must run after the timed-out dispatch");
+
+            poller.ExecuteTask!.IsCompleted.Should().BeFalse("a call timeout must not end the service");
+            _mockClient.Verify(c => c.DispatchPendingAsync(second.Id, It.IsAny<CancellationToken>()),
+                Times.Never(), "no further pending item may be dispatched after the timed-out dispatch aborted the cycle");
+            await BackgroundServiceRunner.WaitForLogAsync(log,
+                e => e.Level == LogEventLevel.Warning && e.MessageTemplate.Text.Contains("unexpected error dispatching"),
+                "a call timeout during dispatch must be logged as a warning");
+            log.Events.Should().NotContain(e => e.Level == LogEventLevel.Information
+                && e.MessageTemplate.Text.Contains("tick interrupted"));
+        }
+        finally
+        {
+            await BackgroundServiceRunner.StopServiceAsync(poller);
+        }
+    }
+
+    [Fact]
+    public async Task WhenLeadershipLostAfterFirstDispatch_ShouldNotDispatchRemainingItems()
+    {
+        var first = MakeItem();
+        var second = MakeItem();
+        var gate = new ScriptedLeaderGate();
+        var log = new CaptureSink();
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        SetupTwoPendingItemsThenEmpty(first, second);
+        _mockClient.Setup(c => c.DispatchPendingAsync(first.Id, It.IsAny<CancellationToken>()))
+            .Returns((Guid _, CancellationToken _) =>
+            {
+                gate.LoseLease();
+                lost.TrySetResult();
+                return Task.FromResult<DispatchPendingOutcome>(DispatchPendingResult.Dispatched);
+            });
+
+        using var poller = new WorkItemDispatchLoop(
+            _mockClient.Object, gate, log.CreateLogger(), rateLimitPerSecond: 100, interval: TimeSpan.FromMilliseconds(1));
+        await poller.StartAsync(CancellationToken.None);
+        try
+        {
+            await BackgroundServiceRunner.WaitForAsync(poller, lost.Task, "the first dispatch must run");
+            await BackgroundServiceRunner.WaitForLogAsync(log,
+                e => e.Level == LogEventLevel.Information && e.MessageTemplate.Text.Contains("tick interrupted"),
+                "the rest of the cycle must stop once leadership is lost");
+
+            _mockClient.Verify(c => c.DispatchPendingAsync(second.Id, It.IsAny<CancellationToken>()),
+                Times.Never(), "no further pending item may be dispatched after leadership is lost");
+            log.Events.Should().NotContain(e => e.Level >= LogEventLevel.Warning);
+        }
+        finally
+        {
+            await BackgroundServiceRunner.StopServiceAsync(poller);
+        }
+    }
+
+    [Fact]
+    public async Task WhenLeadershipLostWhileWaitingForRateLimitPermit_ServiceSurvivesAndLogsInformation()
+    {
+        var first = MakeItem();
+        var second = MakeItem();
+        var gate = new ScriptedLeaderGate();
+        var log = new CaptureSink();
+        var firstDispatched = new CallSignal();
+        var secondTick = new CallSignal();
+
+        SetupTwoPendingItemsThenEmpty(first, second, secondTick);
+        _mockClient.Setup(c => c.DispatchPendingAsync(first.Id, It.IsAny<CancellationToken>()))
+            .Returns((Guid _, CancellationToken _) =>
+            {
+                firstDispatched.Hit();
+                return Task.FromResult<DispatchPendingOutcome>(DispatchPendingResult.Dispatched);
+            });
+
+        using var poller = new WorkItemDispatchLoop(
+            _mockClient.Object, gate, log.CreateLogger(), rateLimitPerSecond: 1, interval: TimeSpan.FromMilliseconds(5));
+        await poller.StartAsync(CancellationToken.None);
+        try
+        {
+            await BackgroundServiceRunner.WaitForAsync(poller, firstDispatched.Reached, "the first dispatch must run");
+            await WaitForQueuedRateLimitPermitAsync(poller);
+            gate.LoseLease();
+            await BackgroundServiceRunner.WaitForLogAsync(log,
+                e => e.Level == LogEventLevel.Information && e.MessageTemplate.Text.Contains("tick interrupted"),
+                "losing leadership while waiting for a rate-limit permit must be logged as information");
+
+            poller.ExecuteTask!.IsCompleted.Should().BeFalse("losing leadership must not end the service");
+            _mockClient.Verify(c => c.DispatchPendingAsync(second.Id, It.IsAny<CancellationToken>()),
+                Times.Never(), "the queued item must not be dispatched after leadership is lost");
+            log.Events.Should().NotContain(e => e.Level >= LogEventLevel.Warning);
+
+            gate.RegainLease();
+            await BackgroundServiceRunner.WaitForAsync(poller, secondTick.Reached,
+                "a later tick must run once the replica leads again");
+        }
+        finally
+        {
+            await BackgroundServiceRunner.StopServiceAsync(poller);
+        }
+    }
+
+    [Fact]
+    public async Task WhenNullGateAndHostStops_CancelsInFlightPollAndEndsService()
+    {
+        var log = new CaptureSink();
+        var started = new CallSignal();
+
+        _mockClient.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((int _, CancellationToken ct) =>
+                BackgroundServiceRunner.BlockUntilCancelledAsync<IReadOnlyList<PendingWorkItemDto>>(
+                    ct, started, []));
+
+        using var poller = new WorkItemDispatchLoop(
+            _mockClient.Object, leaderGate: null, log.CreateLogger(), rateLimitPerSecond: 100, interval: TimeSpan.FromMilliseconds(1));
+
+        await BackgroundServiceRunner.StopHostAsync(poller, started.Reached, log);
+
+        started.Calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WhenNullGateAndHostStops_WhileWaitingForRateLimitPermit_EndsService()
+    {
+        var first = MakeItem();
+        var second = MakeItem();
+        var log = new CaptureSink();
+        var firstDispatched = new CallSignal();
+
+        SetupTwoPendingItemsThenEmpty(first, second);
+        _mockClient.Setup(c => c.DispatchPendingAsync(first.Id, It.IsAny<CancellationToken>()))
+            .Returns((Guid _, CancellationToken _) =>
+            {
+                firstDispatched.Hit();
+                return Task.FromResult<DispatchPendingOutcome>(DispatchPendingResult.Dispatched);
+            });
+
+        using var poller = new WorkItemDispatchLoop(
+            _mockClient.Object, leaderGate: null, log.CreateLogger(), rateLimitPerSecond: 1, interval: TimeSpan.FromMilliseconds(5));
+
+        await BackgroundServiceRunner.StopHostAsync(poller, log, () => WaitForQueuedRateLimitPermitAsync(poller));
+
+        firstDispatched.Calls.Should().Be(1);
+        _mockClient.Verify(c => c.DispatchPendingAsync(second.Id, It.IsAny<CancellationToken>()),
+            Times.Never(), "stopping the host while waiting for a permit must not dispatch the queued item");
+    }
 }

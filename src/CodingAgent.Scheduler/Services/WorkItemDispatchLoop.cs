@@ -105,7 +105,26 @@ public sealed class WorkItemDispatchLoop : BackgroundService
                 continue;
             }
 
-            await PollAndDispatchAsync(stoppingToken);
+            using var linked = _leaderGate.LinkWithStopToken(stoppingToken);
+            try
+            {
+                await PollAndDispatchAsync(linked.Token);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+            {
+                _logger.Information("WorkItemDispatchLoop: tick interrupted — will retry next interval");
+                continue;
+            }
+
+            if (stoppingToken.IsCancellationRequested)
+                break;
+
+            if (linked.IsCancellationRequested)
+                _logger.Information("WorkItemDispatchLoop: tick interrupted — will retry next interval");
         }
     }
 

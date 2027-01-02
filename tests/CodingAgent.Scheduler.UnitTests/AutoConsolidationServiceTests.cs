@@ -7,6 +7,7 @@ using CodingAgent.Pipeline.Services;
 using CodingAgent.Scheduler.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using Serilog.Events;
 using Xunit;
 using ILogger = Serilog.ILogger;
 
@@ -133,6 +134,22 @@ public sealed class AutoConsolidationServiceTests
             scopeFactory,
             _leaderGate.Object,
             _logger.Object);
+    }
+
+    private AutoConsolidationService CreateLoopSut(ILeaderGate? gate, ILogger logger, TimeSpan interval)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(_configClient.Object);
+        var scopeFactory = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+
+        return new AutoConsolidationService(
+            _consolidation.Object,
+            _staleness.Object,
+            _configStore.Object,
+            scopeFactory,
+            gate,
+            logger,
+            interval);
     }
 
     // ── All thresholds zero ────────────────────────────────────────────────
@@ -688,5 +705,114 @@ public sealed class AutoConsolidationServiceTests
         // Production call: _logger.Warning(ex, "AutoConsolidationService: unexpected error during tick...")
         // — no template properties, so this is the non-generic two-arg overload Warning(Exception, string).
         _logger.Verify(l => l.Warning(It.IsAny<Exception>(), It.IsAny<string>()), Times.AtLeastOnce());
+    }
+
+    // ── Leadership loss mid-tick ──────────────────────────────────────────
+
+    [Theory]
+    [InlineData(SweepInterruption.LeaseLost)]
+    [InlineData(SweepInterruption.CallTimeout)]
+    public async Task WhenTickInterrupted_LogsInformationKeepsRunningAndRunsAgainAfterRegain(SweepInterruption interruption)
+    {
+        var gate = new ScriptedLeaderGate();
+        var log = new CaptureSink();
+        var interrupted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTick = new CallSignal();
+        var calls = 0;
+        var interruptedCallToken = CancellationToken.None;
+
+        _configStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .Returns((CancellationToken ct) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    interruptedCallToken = ct;
+                    if (interruption == SweepInterruption.LeaseLost)
+                        gate.LoseLease();
+                    interrupted.TrySetResult();
+                    return Task.FromException<PipelineConfiguration>(interruption == SweepInterruption.LeaseLost
+                        ? new OperationCanceledException("lease lost", ct)
+                        : new TaskCanceledException("The request timed out"));
+                }
+
+                secondTick.Hit();
+                return Task.FromResult(new PipelineConfiguration());
+            });
+
+        using var sut = CreateLoopSut(gate, log.CreateLogger(), TimeSpan.FromMilliseconds(1));
+        await BackgroundServiceRunner.AssertInterruptedTickKeepsRunningAndRunsAgainAsync(
+            sut, gate, interrupted.Task, secondTick.Reached, log, "tick interrupted",
+            () => interruptedCallToken.IsCancellationRequested.Should().Be(
+                interruption == SweepInterruption.LeaseLost,
+                "the tick's token must be linked to the leader token"));
+    }
+
+    [Fact]
+    public async Task WhenLeadershipLostInFirstScope_StopsLaterScopesWithoutWarning()
+    {
+        var gate = new ScriptedLeaderGate();
+        var log = new CaptureSink();
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pauseCalls = 0;
+
+        _configStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineConfiguration
+            {
+                AutoBrainConsolidationAfterRuns = 1,
+                AutoRefactoringScanAfterClosedIssues = 1,
+            });
+        _staleness.Setup(s => s.IsPausedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, CancellationToken ct) =>
+            {
+                if (Interlocked.Increment(ref pauseCalls) == 1)
+                {
+                    gate.LoseLease();
+                    lost.TrySetResult();
+                    return Task.FromException<bool>(new OperationCanceledException("lease lost", ct));
+                }
+
+                return Task.FromResult(false);
+            });
+
+        using var sut = CreateLoopSut(gate, log.CreateLogger(), TimeSpan.FromMilliseconds(1));
+        await sut.StartAsync(CancellationToken.None);
+        try
+        {
+            await BackgroundServiceRunner.WaitForAsync(sut, lost.Task, "the first scope must start");
+            await BackgroundServiceRunner.WaitForLogAsync(log,
+                e => e.Level == LogEventLevel.Information && e.MessageTemplate.Text.Contains("tick interrupted"),
+                "losing leadership during a tick must be logged as information");
+
+            _staleness.Verify(s => s.CountOpenScanIssuesAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()),
+                Times.Never(), "later scopes in the same tick must not run after leadership is lost");
+            _staleness.Verify(s => s.CountClosedIssuesSinceLastScanAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()),
+                Times.Never(), "later scopes in the same tick must not run after leadership is lost");
+            Volatile.Read(ref pauseCalls).Should().Be(1,
+                "later scopes in the same tick must not even evaluate their pause state after leadership is lost");
+            _consolidation.Verify(
+                c => c.TriggerAutomaticAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<CancellationToken>()),
+                Times.Never());
+            log.Events.Should().NotContain(e => e.Level >= LogEventLevel.Warning);
+            log.Events.Should().NotContain(e => e.MessageTemplate.Text.Contains("error checking"));
+        }
+        finally
+        {
+            await BackgroundServiceRunner.StopServiceAsync(sut);
+        }
+    }
+
+    [Fact]
+    public async Task WhenNullGateAndHostStops_CancelsInFlightTickAndEndsService()
+    {
+        var log = new CaptureSink();
+        var started = new CallSignal();
+
+        _configStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .Returns(BackgroundServiceRunner.BlockUntilCancelled(started, new PipelineConfiguration()));
+
+        using var sut = CreateLoopSut(null, log.CreateLogger(), TimeSpan.FromMilliseconds(1));
+        await BackgroundServiceRunner.StopHostAsync(sut, started.Reached, log);
+
+        started.Calls.Should().Be(1);
     }
 }
