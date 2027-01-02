@@ -21,6 +21,10 @@ public static partial class RunOutcomeTelemetry
     public const string UnknownTag = "unknown";
     public const string RunTypeTag = "run_type";
 
+    /// <summary>The log line written with each end recorded in <c>pipeline.run.outcomes</c>.</summary>
+    public const string TerminalLogTemplate =
+        "WorkItem terminal: {WorkItemId} → {Status}, duration={DurationSeconds:F1}s, agent={AgentId}, reason={FailureReason}, type={RunType}";
+
     /// <summary>
     /// Queries the DB for the WorkItem's dispatch/completion timestamps, run type, project context, and the tool and
     /// model of its pinned route (spec 053 req 9.1; <c>unknown</c> for work items created before spec 053).

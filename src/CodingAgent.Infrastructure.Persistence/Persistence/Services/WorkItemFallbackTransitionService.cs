@@ -190,6 +190,11 @@ public sealed class WorkItemFallbackTransitionService : IWorkItemFallbackTransit
             var (outcome, failureReasonTag) =
                 RunOutcomeTelemetry.DeriveOutcome(status, payload: null, failureReason);
             RunOutcomeTelemetry.RecordRunOutcomeMetrics(runTypeTag, outcome, failureReasonTag, projectName, duration, providerTag, modelTag);
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation(
+                    RunOutcomeTelemetry.TerminalLogTemplate,
+                    workItemId, status, duration?.TotalSeconds ?? -1, RunOutcomeTelemetry.UnknownTag,
+                    failureReason?.ToString() ?? "none", runTypeTag);
         }
         catch (Exception ex)
         {
