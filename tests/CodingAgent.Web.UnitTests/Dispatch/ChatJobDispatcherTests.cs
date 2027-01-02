@@ -136,6 +136,27 @@ public partial class ChatJobDispatcherTests
             timeProvider);
     }
 
+    private static async Task<V1Job> DispatchChatPodCapturingJobAsync(
+        string? model, string? effort, ILogger? logger = null)
+    {
+        var jobClientMock = CreateJobClientMock();
+        V1Job? createdJob = null;
+        var registry = CreateRegistry();
+
+        jobClientMock.Setup(c => c.CreateJobAsync(It.IsAny<V1Job>(), TestNamespace, It.IsAny<CancellationToken>()))
+            .Callback<V1Job, string, CancellationToken>((j, _, _) =>
+            {
+                createdJob = j;
+                var dispatchId = j.Metadata.Labels.TryGetValue("caa/chat-session-id", out var did) ? did : "";
+                RegisterChatAgent(registry, "agent-captured", dispatchId);
+            })
+            .Returns(Task.CompletedTask);
+
+        await using var dispatcher = CreateDispatcher(jobClient: jobClientMock.Object, registry: registry, logger: logger);
+        await dispatcher.DispatchChatPodAsync(TestSelector, model, effort, CancellationToken.None);
+        return createdJob!;
+    }
+
     // ─── 1. DispatchChatPodAsync — no existing chat job ───────────────────────
 
     [Fact]
@@ -644,6 +665,51 @@ public partial class ChatJobDispatcherTests
             "'auto' model must not produce AGENT_CHAT_MODEL env var");
         envVars.Should().NotContain(e => e.Name == "AGENT_CHAT_EFFORT",
             "'auto' effort must not produce AGENT_CHAT_EFFORT env var");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("auto")]
+    [InlineData("AUTO")]
+    [InlineData(" auto ")]
+    public async Task DispatchChatPodAsync_AutoOrBlankModel_NoModelEnvVar(string? model)
+    {
+        var createdJob = await DispatchChatPodCapturingJobAsync(model, "auto");
+
+        var envVars = createdJob.Spec.Template.Spec.Containers[0].Env;
+        envVars.Should().NotContain(e => e.Name == AgentDefaults.EnvChatModel,
+            "a blank or auto model must not produce AGENT_CHAT_MODEL");
+        envVars.Should().NotContain(e => e.Name == AgentDefaults.EnvChatEffort,
+            "an auto effort must not produce AGENT_CHAT_EFFORT");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("auto")]
+    [InlineData("AUTO")]
+    [InlineData(" auto ")]
+    public async Task DispatchChatPodAsync_AutoOrBlankEffort_NoEffortEnvVarAndNoWarning(string? effort)
+    {
+        var capturedEvents = new List<Serilog.Events.LogEvent>();
+        var logger = new Serilog.LoggerConfiguration()
+            .MinimumLevel.Verbose()
+            .WriteTo.Sink(new CapturingLogSink(capturedEvents))
+            .CreateLogger();
+
+        var createdJob = await DispatchChatPodCapturingJobAsync("claude-opus-4.8", effort, logger);
+
+        var envVars = createdJob.Spec.Template.Spec.Containers[0].Env;
+        envVars.Should().Contain(e => e.Name == AgentDefaults.EnvChatModel && e.Value == "claude-opus-4.8");
+        envVars.Should().NotContain(e => e.Name == AgentDefaults.EnvChatEffort,
+            "a blank or auto effort must not produce AGENT_CHAT_EFFORT");
+        capturedEvents.Should().NotContain(e =>
+            e.Level == Serilog.Events.LogEventLevel.Warning &&
+            e.MessageTemplate.Text.Contains("invalid effort value rejected"),
+            "a blank or auto effort is not an invalid effort value");
     }
 
     // ─── 13b. DispatchChatPodAsync — unrecognized effort value logs Warning ──────
