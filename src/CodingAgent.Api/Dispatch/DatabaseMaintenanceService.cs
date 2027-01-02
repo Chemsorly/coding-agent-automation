@@ -133,6 +133,10 @@ public class DatabaseMaintenanceService
     /// </summary>
     internal async Task<int> CleanupStaleWorkItemsAsync(CancellationToken ct)
     {
+        // 0 or less keeps every row, like the per-project counts
+        if (_options.StaleRetentionDays <= 0)
+            return 0;
+
         try
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -170,6 +174,10 @@ public class DatabaseMaintenanceService
     /// </summary>
     internal async Task<int> CleanupStalePipelineRunsAsync(CancellationToken ct)
     {
+        // 0 or less keeps every row, like the per-project counts
+        if (_options.PipelineRunRetentionDays <= 0)
+            return 0;
+
         try
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
