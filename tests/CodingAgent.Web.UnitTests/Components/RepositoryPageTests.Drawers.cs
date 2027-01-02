@@ -293,6 +293,8 @@ public partial class RepositoryPageTests
     }
 
     [Theory]
+    [InlineData(DrawerKind.Issues, false)]
+    [InlineData(DrawerKind.Issues, true)]
     [InlineData(DrawerKind.PullRequests, false)]
     [InlineData(DrawerKind.PullRequests, true)]
     [InlineData(DrawerKind.Epics, false)]

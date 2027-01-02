@@ -1,6 +1,6 @@
 # Frontend Redesign — Gap Backlog
 
-Companion to `docs/frontend-redesign-handoff.md`. The Target-IA shell + all 10 screens are built,
+The Target-IA shell + all 10 screens are built,
 wired to real API clients, light + dark. This tracks the gaps between the **built first cut** and the
 **canvas spec** — the increments that were deferred or scoped down (nothing here was faked in the build).
 
