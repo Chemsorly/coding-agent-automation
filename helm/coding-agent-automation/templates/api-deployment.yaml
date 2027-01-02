@@ -61,7 +61,8 @@ spec:
               path: /healthz
               port: {{ .Values.api.service.port }}
             periodSeconds: 5
-            failureThreshold: 30
+            # The API waits for the database (10 attempts, up to 30 s apart) before it listens.
+            failureThreshold: 120
           livenessProbe:
             httpGet:
               path: /healthz

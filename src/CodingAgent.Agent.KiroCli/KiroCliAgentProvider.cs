@@ -145,7 +145,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
         {
             KiroCliPath = executablePath,
             UseWsl = OperatingSystem.IsWindows(),
-            Model = string.IsNullOrWhiteSpace(model) || model.Equals("auto", StringComparison.OrdinalIgnoreCase) ? null : model.Trim(),
+            Model = AgentToolCatalog.IsAutoOrBlank(model) ? null : model.Trim(),
             AgentName = IsNoAgentChosen(agentName) ? null : agentName!.Trim(),
             Effort = ToKiroEffort(effort)
         };

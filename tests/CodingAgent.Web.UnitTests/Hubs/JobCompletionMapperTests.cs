@@ -16,6 +16,12 @@ public sealed class JobCompletionMapperTests
         RepoProviderConfigId = "cfg-2"
     };
 
+    private static JobCompletionPayload CreatePayload() => new()
+    {
+        FinalStep = PipelineStep.Completed,
+        CompletedAt = DateTimeOffset.UtcNow
+    };
+
     [Fact]
     public void Apply_MapsAllScalarProperties()
     {
@@ -557,5 +563,173 @@ public sealed class JobCompletionMapperTests
         result.ToolCalls["sonarqube/get_issues"].FailedAuth.Should().Be(1);
         result.UnavailableMcpServers.Should().NotBeNull();
         result.UnavailableMcpServers!["grafana"].Should().Be(McpServerStatuses.NeedsAuth);
+    }
+
+    // ── Brain v2 fields ───────────────────────────────────────────────────
+
+    [Fact]
+    public void Apply_KeepsValidBrainInboxFile()
+    {
+        var run = CreateRun();
+        run.BrainInboxFile = "inbox/old.md";
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainInboxFile = "inbox/run.md" });
+
+        run.BrainInboxFile.Should().Be("inbox/run.md");
+    }
+
+    [Theory]
+    [InlineData("../secrets.md")]
+    [InlineData("inbox/a/b.md")]
+    [InlineData("knowledge.md")]
+    public void Apply_DropsBrainInboxFile_WhenNotDirectlyInInbox(string inboxFile)
+    {
+        var run = CreateRun();
+        run.BrainInboxFile = "inbox/old.md";
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainInboxFile = inboxFile });
+
+        run.BrainInboxFile.Should().BeNull();
+    }
+
+    [Fact]
+    public void Apply_KeepsValidHttpsBrainInboxFileUrl()
+    {
+        const string link = "https://github.com/org/repo/commit/abc123";
+        var run = CreateRun();
+        run.BrainInboxFileUrl = "https://old.example/commit/old";
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainInboxFileUrl = link });
+
+        run.BrainInboxFileUrl.Should().Be(link);
+    }
+
+    [Theory]
+    [InlineData("http://example.com/x")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("/relative/path")]
+    public void Apply_DropsBrainInboxFileUrl_WhenNotAbsoluteHttps(string url)
+    {
+        var run = CreateRun();
+        run.BrainInboxFileUrl = "https://old.example/commit/old";
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainInboxFileUrl = url });
+
+        run.BrainInboxFileUrl.Should().BeNull();
+    }
+
+    [Fact]
+    public void Apply_CopiesBrainSkillsResult()
+    {
+        var run = CreateRun();
+        run.BrainSkillsResult = "stale";
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainSkillsResult = "injected" });
+
+        run.BrainSkillsResult.Should().Be("injected");
+    }
+
+    [Fact]
+    public void Apply_NullBrainSkillsResult_KeepsExistingValue()
+    {
+        var run = CreateRun();
+        run.BrainSkillsResult = "kept";
+
+        JobCompletionMapper.Apply(run, CreatePayload());
+
+        run.BrainSkillsResult.Should().Be("kept");
+    }
+
+    [Fact]
+    public void Apply_CopiesBrainSkillsBytes()
+    {
+        var run = CreateRun();
+        run.BrainSkillsBytes = 111;
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainSkillsBytes = 222 });
+
+        run.BrainSkillsBytes.Should().Be(222);
+    }
+
+    [Fact]
+    public void Apply_NullBrainSkillsBytes_KeepsExistingValue()
+    {
+        var run = CreateRun();
+        run.BrainSkillsBytes = 111;
+
+        JobCompletionMapper.Apply(run, CreatePayload());
+
+        run.BrainSkillsBytes.Should().Be(111);
+    }
+
+    [Fact]
+    public void Apply_CopiesBrainSkillsCommit()
+    {
+        var run = CreateRun();
+        run.BrainSkillsCommit = "oldsha";
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainSkillsCommit = "newsha" });
+
+        run.BrainSkillsCommit.Should().Be("newsha");
+    }
+
+    [Fact]
+    public void Apply_NullBrainSkillsCommit_KeepsExistingValue()
+    {
+        var run = CreateRun();
+        run.BrainSkillsCommit = "oldsha";
+
+        JobCompletionMapper.Apply(run, CreatePayload());
+
+        run.BrainSkillsCommit.Should().Be("oldsha");
+    }
+
+    [Fact]
+    public void Apply_NullBrainInboxFile_KeepsExistingValue()
+    {
+        var run = CreateRun();
+        run.BrainInboxFile = "inbox/old.md";
+
+        JobCompletionMapper.Apply(run, CreatePayload());
+
+        run.BrainInboxFile.Should().Be("inbox/old.md");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Apply_CopiesBrainPushFailed(bool existing, bool reported)
+    {
+        var run = CreateRun();
+        run.BrainPushFailed = existing;
+
+        JobCompletionMapper.Apply(run, CreatePayload() with { BrainPushFailed = reported });
+
+        run.BrainPushFailed.Should().Be(reported);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Apply_NullBrainPushFailed_KeepsExistingValue(bool existing)
+    {
+        var run = CreateRun();
+        run.BrainPushFailed = existing;
+
+        JobCompletionMapper.Apply(run, CreatePayload());
+
+        run.BrainPushFailed.Should().Be(existing);
+    }
+
+    [Fact]
+    public void Apply_NullBrainInboxFileUrl_KeepsExistingValue()
+    {
+        const string existing = "https://old.example/commit/old";
+        var run = CreateRun();
+        run.BrainInboxFileUrl = existing;
+
+        JobCompletionMapper.Apply(run, CreatePayload());
+
+        run.BrainInboxFileUrl.Should().Be(existing);
     }
 }

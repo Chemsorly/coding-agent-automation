@@ -159,8 +159,6 @@ public sealed class IssueDrawerService : IIssueDrawerService, IDisposable
     {
         var template = templates.FirstOrDefault(t => t.Id == templateId.Value);
         if (template == null) return null;
-        // Not the drawer's token: a closed drawer's token is cancelled until OpenAsync renews it.
-        await RefreshActiveIssuesAsync(templateId, CancellationToken.None);
         return await _issueDrawer.OpenAsync(template, notifyStateChanged);
     }
 
@@ -180,7 +178,6 @@ public sealed class IssueDrawerService : IIssueDrawerService, IDisposable
             {
                 var template = templates.FirstOrDefault(t => t.Id == id);
                 if (template == null) return null;
-                await RefreshActiveIssuesAsync(template.Id, CancellationToken.None);
                 return template;
             });
     }

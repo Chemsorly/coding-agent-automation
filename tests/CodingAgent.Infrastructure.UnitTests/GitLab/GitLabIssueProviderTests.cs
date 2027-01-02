@@ -14,6 +14,7 @@ using NGitLab.Mock.Config;
 using NGitLab.Models;
 using Issue = NGitLab.Models.Issue;
 using Label = NGitLab.Models.Label;
+using PipelineNote = NGitLab.Models.ProjectIssueNote;
 
 namespace CodingAgent.Infrastructure.UnitTests.GitLab;
 
@@ -709,6 +710,68 @@ public class GitLabIssueProviderTests
             e.Name == AgentLabels.Epic && e.NewName == null && e.Color == "#7057ff" && e.Description.StartsWith("Add this"))), Times.Once);
         labels.Verify(l => l.CreateProjectLabel(It.IsAny<long>(), It.IsAny<ProjectLabelCreate>()), Times.Once);
         labels.Verify(l => l.EditProjectLabel(It.IsAny<long>(), It.IsAny<ProjectLabelEdit>()), Times.Once);
+    }
+
+    #endregion
+
+    #region Characterization: ListCommentsAsync ordering and system notes (mocked client)
+
+    [Fact]
+    public async Task ListCommentsAsync_NotesNewestFirst_ReturnsThemOldestFirst()
+    {
+        var oldest = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        var middle = oldest.AddHours(1);
+        var newest = oldest.AddHours(2);
+        var sourceNotes = new[]
+        {
+            new PipelineNote { NoteId = 1, Body = "newest", CreatedAt = newest, Author = new Author { Id = 7 } },
+            new PipelineNote { NoteId = 5, Body = "tie-high", CreatedAt = middle, Author = new Author { Id = 7 } },
+            new PipelineNote { NoteId = 2, Body = "tie-low", CreatedAt = middle, Author = new Author { Id = 7 } },
+            new PipelineNote { NoteId = 7, Body = "oldest", CreatedAt = oldest, Author = new Author { Id = 7 } },
+        };
+
+        var provider = CreateMockedProviderWithNotes(sourceNotes);
+
+        var comments = await provider.ListCommentsAsync("7", CancellationToken.None);
+
+        comments.Select(c => c.Id).Should().Equal("7", "2", "5", "1");
+        comments.Select(c => c.Body).Should().Equal("oldest", "tie-low", "tie-high", "newest");
+    }
+
+    [Fact]
+    public async Task ListCommentsAsync_SystemNotes_AreLeftOut()
+    {
+        var now = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        var sourceNotes = new[]
+        {
+            new PipelineNote { NoteId = 1, Body = "added ~bug", System = true, CreatedAt = now.AddHours(1), Author = new Author { Id = 7 } },
+            new PipelineNote { NoteId = 2, Body = "A person's comment", System = false, CreatedAt = now, Author = new Author { Id = 7 } },
+        };
+
+        var provider = CreateMockedProviderWithNotes(sourceNotes);
+
+        var comments = await provider.ListCommentsAsync("7", CancellationToken.None);
+
+        var comment = comments.Should().ContainSingle().Which;
+        comment.Id.Should().Be("2");
+        comment.Body.Should().Be("A person's comment");
+    }
+
+    private static GitLabIssueProvider CreateMockedProviderWithNotes(IEnumerable<PipelineNote> notes)
+    {
+        var noteClient = new Mock<IProjectIssueNoteClient>();
+        noteClient.Setup(c => c.ForIssue(It.IsAny<long>())).Returns(notes);
+
+        var users = new Mock<IUserClient>();
+        users.Setup(u => u.GetCurrentUserAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Session { Id = 7 });
+
+        var client = new Mock<IGitLabClient>();
+        client.Setup(c => c.GetProjectIssueNoteClient(It.IsAny<NGitLab.Models.ProjectId>()))
+            .Returns(noteClient.Object);
+        client.Setup(c => c.Users).Returns(users.Object);
+
+        return new GitLabIssueProvider(client.Object, MockProjectId);
     }
 
     #endregion

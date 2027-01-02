@@ -22,7 +22,7 @@ namespace CodingAgent.Web.UnitTests.Components;
 /// bUnit component tests for the AgentCoding page (Template Table UI).
 /// Renders the actual Blazor component and asserts on markup and view switching.
 /// </summary>
-public class AgentCodingPageComponentTests : BunitContext
+public partial class AgentCodingPageComponentTests : BunitContext
 {
     private readonly Mock<IConfigurationStore> _mockStore;
     private readonly Mock<IProviderFactory> _mockFactory;
@@ -33,6 +33,8 @@ public class AgentCodingPageComponentTests : BunitContext
     private readonly Mock<CodingAgent.Api.Client.IPipelineApiConfigClient> _mockConfigClient;
     private readonly Mock<CodingAgent.Web.Ui.IUiSettingsClient> _mockSettings = new();
     private readonly FakeUiLoopClient _loop = new();
+    private readonly Mock<CodingAgent.Web.Ui.IUiBrowseClient> _browse;
+    private readonly Mock<CodingAgent.Web.Ui.IUiDispatchClient> _mockDispatch = new();
 
     public AgentCodingPageComponentTests()
     {
@@ -105,7 +107,7 @@ public class AgentCodingPageComponentTests : BunitContext
         Services.AddSingleton(new OrchestratorRunService(mockLogger.Object));
         Services.AddSingleton<IWorkDistributor>(_mockWorkDistributor.Object);
         Services.AddSingleton<IDependencyChecker>(new DependencyChecker(mockLogger.Object));
-        Services.AddSingleton(new Mock<CodingAgent.Web.Ui.IUiDispatchClient>().Object);
+        Services.AddSingleton(_mockDispatch.Object);
 
         // IssueDrawerService now requires IPipelineApiWorkItemClient for status-aware active-issue tracking.
         var mockApiWorkItemClient = new Mock<IPipelineApiWorkItemClient>();
@@ -115,7 +117,8 @@ public class AgentCodingPageComponentTests : BunitContext
             .ReturnsAsync(Array.Empty<PendingWorkItemDto>());
         Services.AddSingleton<IPipelineApiWorkItemClient>(mockApiWorkItemClient.Object);
         // Spec 051 2.3b: the drawers browse through the API; it answers from the provider mocks below.
-        Services.AddSingleton(CodingAgent.Web.UnitTests.TestUtilities.ProviderBackedBrowseClient.Create(() => _mockIssueProvider.Object, () => _mockRepoProvider.Object).Object);
+        _browse = CodingAgent.Web.UnitTests.TestUtilities.ProviderBackedBrowseClient.Create(() => _mockIssueProvider.Object, () => _mockRepoProvider.Object);
+        Services.AddSingleton(_browse.Object);
 
         Services.AddScoped<IIssueDrawerService, IssueDrawerService>();
         Services.AddScoped<IPrReviewDrawerService, PrReviewDrawerService>();
@@ -830,28 +833,6 @@ public class AgentCodingPageComponentTests : BunitContext
 
     // ── Template Not Found (ConfirmRemoveTemplate) ───────────────────────────
 
-    // ── HandleGlobalEscape ────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task AgentCoding_HandleGlobalEscape_CallsCloseActiveDrawer()
-    {
-        var component = Render<AgentCoding>();
-
-        // Invoke HandleGlobalEscape via reflection (it's private async void)
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod(
-                "HandleGlobalEscape",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            method?.Invoke(component.Instance, null);
-        });
-
-        // Drain the renderer sync context: HandleGlobalEscape's continuation posts
-        // StateHasChanged back via InvokeAsync, so a second no-op InvokeAsync flushes it.
-        await component.InvokeAsync(() => { });
-        Assert.NotNull(component.Markup);
-    }
-
     // ── CancelDelete ──────────────────────────────────────────────────────────
 
     [Fact]
@@ -894,36 +875,17 @@ public class AgentCodingPageComponentTests : BunitContext
     // (and does NOT contain "Pipeline in Progress" or "output-panel"). This guards against
     // accidental reintroduction of the progress view. (Review finding: WARNING)
 
-    // TODO: This test only verifies the service return value but does not assert that
-    // _errorMessage is rendered in the DOM (e.g., finding .status-error or .toast-message elements).
-    // It should be refactored to invoke the component's DispatchFromDrawer method (not the service
-    // directly) and assert that the error message appears in the rendered markup. Additionally,
-    // the manual `IssueDrawerDispatching = true` assignment is redundant — the service sets it
-    // internally — and masks potential regressions if the service's setDispatching call were removed.
-    // (Review finding: WARNING)
     [Fact]
     public async Task AgentCoding_ShowsError_WhenDispatchWithNullTemplate()
     {
-        var component = Render<AgentCoding>();
-
-        // Get the page service instance — template is null because no drawer was opened
         var pageService = Services.GetRequiredService<AgentCodingPageService>();
         Assert.Null(pageService.IssueDrawerTemplate);
 
-        // Simulate what the component's DispatchFromDrawer method does when template is null
-        await component.InvokeAsync(async () =>
-        {
-            pageService.IssueDrawerDispatching = true;
-            var (success, error, _) = await pageService.DispatchFromIssueDrawerAsync(
-                new IssueSummary { Identifier = "1", Title = "Test", Labels = Array.Empty<string>() });
-            Assert.False(success);
-            Assert.NotNull(error);
-            // Component would normally do: _errorMessage = error
-            // We need to use reflection or a different path to set it on the component.
-            // Instead, verify the service returned the right value — the unit tests cover the full path.
-        });
+        var (success, error, _) = await pageService.DispatchFromIssueDrawerAsync(
+            new IssueSummary { Identifier = "1", Title = "Test", Labels = Array.Empty<string>() });
 
-        // The dispatching flag should be properly reset
+        Assert.False(success);
+        Assert.NotNull(error);
         Assert.False(pageService.IssueDrawerDispatching);
     }
 
@@ -1126,26 +1088,6 @@ public class AgentCodingPageComponentTests : BunitContext
         var field = typeof(AgentCoding).GetField("_disposed",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         Assert.True((bool)field!.GetValue(component.Instance)!);
-    }
-
-    // ── IsIssueActive / GetParentProject ─────────────────────────────────────
-
-    [Fact]
-    public async Task AgentCoding_IsIssueActive_ReturnsFalseByDefault()
-    {
-        var component = Render<AgentCoding>();
-
-        // TODO: Add a complementary test for the active-status branch (where GetIssueWorkItemStatus returns
-        // a non-null WorkItemStatus) to ensure the non-null path is also covered and won't silently regress.
-        WorkItemStatus? result = WorkItemStatus.Running; // set to non-null to prove the method returns null
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod("IsIssueActive",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            result = (WorkItemStatus?)method!.Invoke(component.Instance, [new IssueIdentifier("99"), new ProviderConfigId("ip-1")]);
-        });
-
-        Assert.Null(result);
     }
 
     // ── Spec 049: the loop is global, templates are admin configuration ──────
@@ -1409,328 +1351,6 @@ public class AgentCodingPageComponentTests : BunitContext
         component.FindAll(".undo-snackbar").Should().BeEmpty();
     }
 
-    // ── Drawer prev/next page guards ──────────────────────────────────────────
-
-    [Fact]
-    public async Task DrawerPrevPage_WhenPage1_DoesNotDecrement()
-    {
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        // _drawerPage is 1 by default (no drawer open) — prev should be a no-op
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("DrawerPrevPage",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        // No error should be set; page stays at 1
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task DrawerNextPage_WhenNoMore_DoesNotIncrement()
-    {
-        var component = Render<AgentCoding>();
-
-        // _drawerHasMore is false (drawer is closed) — next should be a no-op
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("DrawerNextPage",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task DrawerToggleLabel_WhenNoTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        // _drawerTemplate is null — should return early without error
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("DrawerToggleLabel",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, ["bug"])!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task DrawerClearLabels_WhenNoTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("DrawerClearLabels",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    // ── PR Drawer guards ──────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task PrDrawerPrevPage_WhenPage1_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("PrDrawerPrevPage",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task PrDrawerNextPage_WhenNoTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("PrDrawerNextPage",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task PrDrawerToggleLabel_WhenNoTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("PrDrawerToggleLabel",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, ["agent:next"])!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task PrDrawerClearLabels_WhenNoTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("PrDrawerClearLabels",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    // ── Epic Drawer guards ────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task EpicDrawerPrevPage_WhenPage1_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("EpicDrawerPrevPage",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task EpicDrawerNextPage_WhenNoMore_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("EpicDrawerNextPage",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task EpicDrawerToggleLabel_WhenNoTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("EpicDrawerToggleLabel",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, ["epic"])!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task EpicDrawerClearLabels_WhenNoTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("EpicDrawerClearLabels",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    // ── Drawer load failures ──────────────────────────────────────────────────
-    // The page preselects the only enabled template on first render, so each handler loads its drawer
-    // through the template's provider. A provider failure must end up in the page's error message.
-
-    [Fact]
-    public async Task SwitchToIssueDrawer_WhenIssueLoadFails_SetsErrorMessage()
-    {
-        var component = RenderWithFailingProviders();
-
-        await InvokeDrawerHandlerAsync(component, "SwitchToIssueDrawer");
-
-        ErrorMessageOf(component).Should().Be("Failed to load issues: tracker unavailable");
-    }
-
-    [Fact]
-    public async Task SwitchToPrDrawer_WhenPullRequestLoadFails_SetsErrorMessage()
-    {
-        var component = RenderWithFailingProviders();
-
-        await InvokeDrawerHandlerAsync(component, "SwitchToPrDrawer");
-
-        ErrorMessageOf(component).Should().Be("Failed to load pull requests: repository unavailable");
-    }
-
-    [Fact]
-    public async Task SwitchToEpicDrawer_WhenEpicLoadFails_SetsErrorMessage()
-    {
-        var component = RenderWithFailingProviders();
-
-        await InvokeDrawerHandlerAsync(component, "SwitchToEpicDrawer");
-
-        ErrorMessageOf(component).Should().Be("Failed to load epics: tracker unavailable");
-    }
-
-    [Fact]
-    public async Task OpenDrawer_WhenIssueLoadFails_SetsErrorMessage()
-    {
-        var component = RenderWithFailingProviders();
-
-        await InvokeDrawerHandlerAsync(component, "OpenDrawer");
-
-        ErrorMessageOf(component).Should().Be("Failed to load issues: tracker unavailable");
-    }
-
-    [Fact]
-    public async Task OpenPrDrawer_WhenPullRequestLoadFails_SetsErrorMessage()
-    {
-        var component = RenderWithFailingProviders();
-
-        await InvokeDrawerHandlerAsync(component, "OpenPrDrawer");
-
-        ErrorMessageOf(component).Should().Be("Failed to load pull requests: repository unavailable");
-    }
-
-    [Fact]
-    public async Task OpenEpicDrawer_WhenEpicLoadFails_SetsErrorMessage()
-    {
-        var component = RenderWithFailingProviders();
-
-        await InvokeDrawerHandlerAsync(component, "OpenEpicDrawer");
-
-        ErrorMessageOf(component).Should().Be("Failed to load epics: tracker unavailable");
-    }
-
-    private IRenderedComponent<AgentCoding> RenderWithFailingProviders()
-    {
-        _mockIssueProvider.Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("tracker unavailable"));
-        _mockRepoProvider.Setup(r => r.ListOpenPullRequestsAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("repository unavailable"));
-        return Render<AgentCoding>();
-    }
-
-    private static async Task InvokeDrawerHandlerAsync(IRenderedComponent<AgentCoding> component, string handlerName)
-    {
-        var handler = typeof(AgentCoding).GetMethod(handlerName,
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        await component.InvokeAsync(() => (Task)handler.Invoke(component.Instance, null)!);
-    }
-
-    private static string? ErrorMessageOf(IRenderedComponent<AgentCoding> component) =>
-        (string?)typeof(AgentCoding).GetField("_errorMessage",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(component.Instance);
-
-    // ── CloseDrawer / ClosePrDrawer / CloseEpicDrawer ─────────────────────────
-
-    [Fact]
-    public async Task CloseDrawer_CallsPageService()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod("CloseDrawer",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            method?.Invoke(component.Instance, null);
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task ClosePrDrawer_CallsPageService()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod("ClosePrDrawer",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            method?.Invoke(component.Instance, null);
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task CloseEpicDrawer_CallsPageService()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod("CloseEpicDrawer",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            method?.Invoke(component.Instance, null);
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
     // ── StartLoop exception path ──────────────────────────────────────────────
 
     [Fact]
@@ -1754,59 +1374,6 @@ public class AgentCodingPageComponentTests : BunitContext
         });
 
         // Component must survive — error handled by catch block
-        Assert.NotNull(component.Markup);
-    }
-
-    // ── DispatchFromDrawer — exception path ───────────────────────────────────
-
-    [Fact]
-    public async Task DispatchFromDrawer_WhenDrawerDispatchThrows_SetsErrorMessage()
-    {
-        var component = Render<AgentCoding>();
-
-        // Inject exception path via reflection — simulate exception in the dispatch delegate
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("DispatchFromDrawer",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            // _drawerTemplate is null → service will return failure but not throw
-            await (Task)method!.Invoke(component.Instance,
-                [new IssueSummary { Identifier = "1", Title = "Test", Labels = Array.Empty<string>() }])!;
-        });
-
-        // Component must survive the dispatching=false reset
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task DispatchPrReviewFromDrawer_WhenDispatchThrows_SetsErrorMessage()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("DispatchPrReviewFromDrawer",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance,
-                [new PullRequestSummary { Number = 1, Title = "PR", Identifier = "1", Description = "", Labels = Array.Empty<string>(), BranchName = "branch", TargetBranch = "main", Url = "https://github.com/org/repo/pull/1", IsDraft = false }])!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task DispatchDecompositionFromDrawer_WhenDrawerDispatchThrows_SetsErrorMessage()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("DispatchDecompositionFromDrawer",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance,
-                [new IssueSummary { Identifier = "1", Title = "Epic", Labels = Array.Empty<string>() }])!;
-        });
-
         Assert.NotNull(component.Markup);
     }
 
