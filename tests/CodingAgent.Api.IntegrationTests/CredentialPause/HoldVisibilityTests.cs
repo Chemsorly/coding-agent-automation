@@ -3,12 +3,14 @@ using CodingAgent.Api.Dispatch;
 using CodingAgent.Api.IntegrationTests.AgentCapacity;
 using CodingAgent.Api.IntegrationTests.AgentRouting;
 using CodingAgent.Api.Ui;
+using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.TestUtilities;
 using k8s.Models;
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using Xunit;
 
@@ -263,5 +265,64 @@ public sealed class HoldVisibilityTests
 
         derived[0].HoldText.Should().Be(
             "Kiro paused — quota used up, since 2026-11-02 06:26 UTC; fallback Claude API key paused — quota used up, since 2026-11-02 06:26 UTC");
+    }
+
+    [Fact]
+    public async Task HoldSetAsync_TellsWhetherTheHoldChanged()
+    {
+        var id = Guid.NewGuid();
+        var runningId = Guid.NewGuid();
+        await using (var seed = _db.CreateDbContext())
+        {
+            seed.WorkItems.Add(new WorkItemEntity
+            {
+                Id = id,
+                Status = WorkItemStatus.Pending,
+                TaskType = WorkItemTaskType.Implementation,
+                IssueIdentifier = "1",
+                IssueProviderConfigId = "ip",
+                AgentSelector = "claude",
+                CreatedAt = Now,
+                TimeoutSeconds = 3600,
+            });
+            seed.WorkItems.Add(new WorkItemEntity
+            {
+                Id = runningId,
+                Status = WorkItemStatus.Running,
+                TaskType = WorkItemTaskType.Implementation,
+                IssueIdentifier = "2",
+                IssueProviderConfigId = "ip",
+                AgentSelector = "claude",
+                CreatedAt = Now,
+                TimeoutSeconds = 3600,
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var db = _db.CreateDbContext())
+            (await WorkItemHolds.SetAsync(db, id, HoldReasons.ConcurrencyLimit, HoldTexts.AgentsBusy, Now, CancellationToken.None))
+                .Should().BeTrue();
+        await using (var db = _db.CreateDbContext())
+            (await WorkItemHolds.SetAsync(db, id, HoldReasons.ConcurrencyLimit, HoldTexts.AgentsBusy, Now, CancellationToken.None))
+                .Should().BeFalse();
+        await using (var db = _db.CreateDbContext())
+            (await WorkItemHolds.SetAsync(db, id, HoldReasons.CredentialPaused, HoldTexts.AgentsBusy, Now, CancellationToken.None))
+                .Should().BeTrue();
+        await using (var db = _db.CreateDbContext())
+            (await WorkItemHolds.SetAsync(db, Guid.NewGuid(), HoldReasons.ConcurrencyLimit, HoldTexts.AgentsBusy, Now, CancellationToken.None))
+                .Should().BeFalse();
+        await using (var db = _db.CreateDbContext())
+            (await WorkItemHolds.SetAsync(db, runningId, HoldReasons.ConcurrencyLimit, HoldTexts.AgentsBusy, Now, CancellationToken.None))
+                .Should().BeFalse();
+        await using (var verify = _db.CreateDbContext())
+        {
+            var running = await verify.WorkItems.SingleAsync(w => w.Id == runningId);
+            running.HoldReason.Should().BeNull();
+            running.HoldText.Should().BeNull();
+        }
+        // NOTE [WARNING] No test enters the DbUpdateConcurrencyException catch branch in WorkItemHolds.SetAsync
+        // (DispatchRouter.cs:429-433), even though the new <returns> contract explicitly promises false there;
+        // deleting the catch or returning true from it would leave this test green. A stale-concurrency-token
+        // update case (using a context that still treats RowVersion as a concurrency token) asserting false is needed.
     }
 }
