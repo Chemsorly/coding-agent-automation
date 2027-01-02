@@ -376,17 +376,9 @@ internal sealed class TemplatePoller
                 return;
             }
 
-            // Poll for agent:epic issues (Phase 1 candidates)
-            var epicIssues = await FetchEpicIssuesAsync(decompProvider, AgentLabels.Epic, maxPagesToFetch, ct);
-            foreach (var epic in epicIssues)
-                decompositionQueues[template.Id].Add(new EpicCandidate(epic, PipelineRunType.DecompositionAnalysis, template.IssueProviderId));
+            decompositionQueues[template.Id].AddRange(await FetchEpicCandidatesAsync(decompProvider, template.IssueProviderId, maxPagesToFetch, ct));
 
-            // Poll for agent:epic-approved issues (Phase 2 candidates)
-            var approvedIssues = await FetchEpicIssuesAsync(decompProvider, AgentLabels.EpicApproved, maxPagesToFetch, ct);
-            foreach (var approved in approvedIssues)
-                decompositionQueues[template.Id].Add(new EpicCandidate(approved, PipelineRunType.Decomposition, template.IssueProviderId));
-
-            // Every decomposition queue is oldest first, across both phases
+            // Every decomposition queue is oldest first, across all phases
             decompositionQueues[template.Id].SortByCreatedAtFifo();
         }
         catch (OperationCanceledException) { throw; }
@@ -681,19 +673,7 @@ internal sealed class TemplatePoller
 
         try
         {
-            var projectEpics = new List<EpicCandidate>();
-
-            // Poll for agent:epic issues (Phase 1 candidates)
-            var epicIssues = await FetchEpicIssuesAsync(epicProvider, AgentLabels.Epic, maxPagesToFetch, ct);
-            foreach (var epic in epicIssues)
-                projectEpics.Add(new EpicCandidate(epic, PipelineRunType.DecompositionAnalysis, epicProviderId));
-
-            // Poll for agent:epic-approved issues (Phase 2 candidates)
-            var approvedIssues = await FetchEpicIssuesAsync(epicProvider, AgentLabels.EpicApproved, maxPagesToFetch, ct);
-            foreach (var approved in approvedIssues)
-                projectEpics.Add(new EpicCandidate(approved, PipelineRunType.Decomposition, epicProviderId));
-
-            executorQueue.AddRange(projectEpics);
+            executorQueue.AddRange(await FetchEpicCandidatesAsync(epicProvider, epicProviderId, maxPagesToFetch, ct));
             executorQueue.SortByCreatedAtFifo();
         }
         catch (OperationCanceledException) { throw; }
@@ -764,6 +744,64 @@ internal sealed class TemplatePoller
         pr.Labels.Contains(label, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The tracker's epics that wait for a run: <c>agent:epic</c> for phase 1, <c>agent:epic-approved</c> for phase 2, and
+    /// the <c>agent:state:epic</c> epics whose sub-issues are all closed for phase 3.
+    /// </summary>
+    private async Task<List<EpicCandidate>> FetchEpicCandidatesAsync(
+        IIssueProvider provider, string trackerId, int maxPages, CancellationToken ct)
+    {
+        var candidates = (await FetchEpicIssuesAsync(provider, AgentLabels.Epic, maxPages, ct))
+            .Select(epic => new EpicCandidate(epic, PipelineRunType.DecompositionAnalysis, trackerId)).ToList();
+        candidates.AddRange((await FetchEpicIssuesAsync(provider, AgentLabels.EpicApproved, maxPages, ct))
+            .Select(epic => new EpicCandidate(epic, PipelineRunType.Decomposition, trackerId)));
+
+        try
+        {
+            foreach (var epic in await FetchEpicIssuesAsync(provider, AgentLabels.EpicInProgress, maxPages, ct))
+            {
+                if (await AreAllPartsClosedAsync(provider, epic, ct))
+                    candidates.Add(new EpicCandidate(epic, PipelineRunType.EpicReview, trackerId));
+            }
+        }
+        catch (RateLimitExceededException ex)
+        {
+            // The epics found so far are kept; the waiting ones are asked for again on the next poll
+            _logger.Warning(ex, "Rate limited while looking for finished epics in tracker {IssueProviderId}", trackerId);
+        }
+
+        return candidates;
+    }
+
+    /// <summary>
+    /// Whether the epic has sub-issues and all of them are closed. A failed read means "not yet": the next poll asks
+    /// again, and the other candidates stay.
+    /// </summary>
+    private async Task<bool> AreAllPartsClosedAsync(IIssueProvider provider, IssueSummary epic, CancellationToken ct)
+    {
+        try
+        {
+            var parts = await provider.ListEpicPartsAsync(epic.Identifier, ct);
+            if (parts.Count == 0)
+            {
+                _logger.Information("Epic #{EpicIdentifier} carries {Label} but has no linked sub-issues; it is not reviewed",
+                    epic.Identifier, AgentLabels.EpicInProgress);
+                return false;
+            }
+
+            var open = parts.Count(p => !p.IsClosed);
+            if (open > 0)
+                _logger.Debug("Epic #{EpicIdentifier} waits for {OpenPartCount} of {EpicPartCount} sub-issues",
+                    epic.Identifier, open, parts.Count);
+            return open == 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not RateLimitExceededException)
+        {
+            _logger.Warning(ex, "Could not read the sub-issues of epic #{EpicIdentifier}; the next poll asks again", epic.Identifier);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Fetches epic issues with a specific label from a provider, applies eligibility filters,
     /// and orders by CreatedAt ascending (FIFO). Used for decomposition polling.
     /// </summary>
@@ -775,9 +813,9 @@ internal sealed class TemplatePoller
             maxPages, ct);
 
         // Apply eligibility filters based on the label type:
-        if (label == AgentLabels.Epic)
+        if (label == AgentLabels.Epic || label == AgentLabels.EpicInProgress)
         {
-            // Phase 1: skip if also has agent:state:review, agent:state:in-progress, agent:state:error, or agent:state:done
+            // Phase 1 and phase 3: skip if also has agent:state:review, agent:state:in-progress, agent:state:error, or agent:state:done
             result.RemoveAll(issue =>
                 issue.Labels.Contains(AgentLabels.Review) ||
                 issue.Labels.Contains(AgentLabels.InProgress) ||

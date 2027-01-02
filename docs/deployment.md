@@ -87,6 +87,8 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 
 ### Install
 
+> **Upgrading to the release with epic reviews:** a decomposition now ends with `agent:state:epic` instead of `agent:state:done`, and the finished epic is reviewed once, which starts one agent run. Epics that were decomposed earlier keep `agent:state:done`; replace it with `agent:state:epic` to have one reviewed. The label `agent:epic-check` is not used any more; delete it where it exists.
+
 > **Upgrading to the release with PR rework:** the label `agent:rework` is new. Added to a pull request, it has an agent make the changes that the comments ask for (see [PR Rework](pr-review.md#pr-rework)). The pipeline loop creates it in the code repository of each template with `ImplementationEnabled`. Create it there by hand only if the loop does not run or its token may not create labels.
 
 > **Upgrading to the release with `agent:state:*` labels:** the labels the pipeline sets have new names, and the former names are not recognized any more. Before the upgrade, pause the loop and wait until no run is queued or active. Then rename the labels in every issue tracker and code repository, so that issues and pull requests keep them: `agent:in-progress`, `agent:done`, `agent:error`, `agent:needs-refinement`, `agent:wont-do` and `agent:cancelled` get the prefix `agent:state:`, and `agent:epic-review` becomes `agent:state:review`. Where `agent:triage-review` exists, set `agent:state:review` on its open issues and delete it. Upgrade, then resume the loop. It creates the labels that are missing. A rollback needs the former names back.
