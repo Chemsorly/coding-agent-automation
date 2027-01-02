@@ -17,7 +17,7 @@ public interface IHubIssueOperations
 
     /// <summary>
     /// Posts a comment on the issue using the issue provider from the run's config.
-    /// Returns the comment URL if available. Non-fatal: returns null on failure.
+    /// Returns the comment URL if available. Throws a HubException when the comment was not posted, so that the agent does not go on as if it were there.
     /// </summary>
     Task<string?> PostCommentViaIssueProviderAsync(PipelineRun run, string body, CancellationToken ct = default);
 
