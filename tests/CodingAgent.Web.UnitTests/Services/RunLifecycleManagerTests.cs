@@ -203,6 +203,34 @@ public sealed class RunLifecycleManagerTests
     }
 
     [Fact]
+    public async Task FailRunAsync_RunWentBackToAnEarlierStep_KeepsTheStepItWasStoppedIn()
+    {
+        var run = CreateRun("run-stopped", PipelineRunType.Implementation);
+        run.HighWaterMark = PipelineStep.PreparingForPullRequest;
+        run.CurrentStep = PipelineStep.ReviewingCode;
+        _runService.AddRun(run);
+
+        var result = await _sut.FailRunAsync("run-stopped", "Timed out");
+
+        result.Should().NotBeNull();
+        result!.StoppedAtStep.Should().Be(PipelineStep.ReviewingCode);
+        result.ToSummary().StoppedAtStep.Should().Be(PipelineStep.ReviewingCode);
+    }
+
+    [Fact]
+    public async Task FailRunAsync_AgentHadReportedFailed_SetsNoStoppedAtStep()
+    {
+        var run = CreateRun("run-agent-failed", PipelineRunType.Implementation);
+        run.CurrentStep = PipelineStep.Failed;
+        _runService.AddRun(run);
+
+        var result = await _sut.FailRunAsync("run-agent-failed", "Agent failed");
+
+        result.Should().NotBeNull();
+        result!.StoppedAtStep.Should().BeNull();
+    }
+
+    [Fact]
     public async Task FailRunAsync_RunDoesNotExist_ReturnsNull()
     {
         // Act: no run was added with this ID

@@ -650,6 +650,7 @@ public class PipelineRunHashExtensionsPropertyTests
         ["RetryErrors"] = "Redis list run:{id}:retryerrors",
         ["CompletedAt"] = "deprecated shadow of CompletedAtOffset",
         ["PodLogTail"] = "set by RunLifecycleManager.FailRunAsync after RemoveRun",
+        ["StoppedAtStep"] = "set by RunLifecycleManager.FailRunAsync after RemoveRun",
         ["AnalysisContent"] = "set only in the agent process",
         ["CodeReviewSkipReason"] = "set only in the agent process",
         ["CodeReviewAllAgentsFailed"] = "set only in the agent process",
