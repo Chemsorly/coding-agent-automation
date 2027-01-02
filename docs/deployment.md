@@ -474,7 +474,7 @@ The Scheduler only needs leader-election Lease access; it reaches everything els
 
 ### Health Probe Endpoints
 
-All deployments expose `/healthz` (liveness) and `/readyz` (readiness) endpoints on port 8080. No authentication required. Liveness does not check dependencies; a Redis or database outage takes the API out of rotation through /readyz without restarting it.
+All deployments expose `/healthz` (liveness) and `/readyz` (readiness) endpoints on port 8080. No authentication required. Liveness does not check dependencies; a Redis or database outage takes the API out of rotation through /readyz without restarting it. The Pipeline API waits for the database at startup (10 attempts with a growing delay), and its startup probe allows 10 minutes for that and for the migrations.
 
 > **Note:** The Scheduler Dockerfile uses `/health` in its `HEALTHCHECK` instruction rather than `/healthz`. Both paths return the same response — the difference only affects the Docker-level health check, not the Kubernetes probes, for which the chart's Scheduler template uses `/healthz` and `/readyz`.
 
