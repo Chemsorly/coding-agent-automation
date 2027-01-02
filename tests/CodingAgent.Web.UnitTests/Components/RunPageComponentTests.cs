@@ -2,8 +2,10 @@ using CodingAgent.Web.Ui;
 using AwesomeAssertions;
 using CodingAgent.Web.Auth;
 using CodingAgent.Web.UnitTests.Auth;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using Bunit;
 using CodingAgent.Api.Client;
+using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -13,6 +15,7 @@ using CodingAgent.Web.Services;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace CodingAgent.Web.UnitTests.Components;
@@ -33,6 +36,7 @@ public class RunPageComponentTests : BunitContext
     {
         Services.AddTestAccess();
         Services.AddSingleton(_workItemActions.Object);
+        Services.AddPipelineNames();
     }
 
     // ── Shared scaffolding ────────────────────────────────────────────────
@@ -2571,6 +2575,158 @@ public class RunPageComponentTests : BunitContext
         detailLabels.Should().NotContain("Cache tokens");
     }
 
+    // ── Issue #5233 — pipeline on the run detail grid ──────────────────────
+
+    [Fact]
+    public void DetailGrid_ShowsThePipelineAndItsProject()
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "5233",
+            IssueTitle = "Pipeline detail test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            IssueProviderConfigId = "ip",
+            ProjectName = "Beta",
+        };
+        RegisterServices(summary);
+        Services.AddPipelineNames(new UiPipelineName("t1", "alpha-api", true, "Alpha", "ip", "rp"));
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        var item = cut.Find("[data-testid='run-pipeline']");
+        item.QuerySelector(".k")!.TextContent.Trim().Should().Be("Pipeline");
+        item.QuerySelector(".v")!.TextContent.Should().Contain("alpha-api");
+        item.QuerySelector(".pipeline-cell-project")!.TextContent.Should().Be("Beta");
+        var labels = cut.FindAll(".cockpit-detail-item .k").Select(e => e.TextContent.Trim()).ToList();
+        labels[0].Should().Be("Duration");
+        labels.IndexOf("Pipeline").Should().Be(labels.IndexOf("Initiated by") + 1);
+    }
+
+    [Fact]
+    public void DetailGrid_WithoutPipelineAndProject_HasNoPipelineItem()
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "5233",
+            IssueTitle = "No pipeline test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.FindAll("[data-testid='run-pipeline']").Should().BeEmpty();
+        cut.FindAll(".cockpit-detail-item .k").Select(e => e.TextContent.Trim())
+            .Should().NotContain("Pipeline");
+    }
+
+    [Fact]
+    public void DetailGrid_WithEmptyProjectNameAndNoPipeline_HasNoPipelineItem()
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "5233",
+            IssueTitle = "Empty project test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            ProjectName = "",
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.FindAll("[data-testid='run-pipeline']").Should().BeEmpty();
+        cut.FindAll(".cockpit-detail-item .k").Select(e => e.TextContent.Trim())
+            .Should().NotContain("Pipeline");
+    }
+
+    [Fact]
+    public async Task RunPage_LoadsPipelineNamesWithThePageCancellationToken()
+    {
+        CancellationToken? received = null;
+        var config = new Mock<IUiConfigClient>();
+        config.Setup(c => c.GetPipelineNamesAsync(It.IsAny<CancellationToken>()))
+            .Callback<CancellationToken>(ct => received = ct)
+            .ReturnsAsync(Array.Empty<UiPipelineName>());
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "5233",
+            IssueTitle = "Cancellation token test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+        };
+        RegisterServices(summary);
+        Services.AddSingleton(new PipelineNames(config.Object, NullLogger<PipelineNames>.Instance));
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        received.Should().NotBeNull();
+        received!.Value.IsCancellationRequested.Should().BeFalse();
+        await DisposeComponentsAsync();
+        received.Value.IsCancellationRequested.Should().BeTrue();
+    }
+
+    [Fact]
+    public void DetailGrid_WithPipelineButNoRunProject_ShowsThePipelinesProject()
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "5233",
+            IssueTitle = "Pipeline without run project",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            IssueProviderConfigId = "ip",
+        };
+        RegisterServices(summary);
+        Services.AddPipelineNames(new UiPipelineName("t1", "alpha-api", true, "Alpha", "ip", "rp"));
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        var item = cut.Find("[data-testid='run-pipeline']");
+        item.QuerySelector(".v")!.TextContent.Should().Contain("alpha-api");
+        item.QuerySelector(".pipeline-cell-project")!.TextContent.Should().Be("Alpha");
+    }
+
+    [Fact]
+    public void DetailGrid_WithProjectButNoPipeline_ShowsTheProjectAlone()
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "5233",
+            IssueTitle = "Project without pipeline",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            ProjectName = "Gamma",
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        var item = cut.Find("[data-testid='run-pipeline']");
+        item.QuerySelector(".v")!.TextContent.Trim().Should().Be("Gamma");
+        item.QuerySelector(".pipeline-cell-project").Should().BeNull();
+    }
+
     [Fact]
     public void ApplyQualityGateResult_SetsLatestReportAndAppendsHistory()
     {
@@ -2658,6 +2814,7 @@ public class RunPageReconnectTests : BunitContext
             c.GetPipelineSettingsAsync(It.IsAny<CancellationToken>()) == Task.FromResult(new CodingAgent.Contracts.Ui.UiPipelineSettings(3, 30))));
         Services.AddSingleton(Mock.Of<CodingAgent.Web.Ui.IUiTriageClient>());
         Services.AddSingleton(new CockpitState());
+        Services.AddPipelineNames();
         return mockRunHistory;
     }
 
@@ -2849,6 +3006,7 @@ public class RunPageReconnectTests : BunitContext
             c.GetPipelineSettingsAsync(It.IsAny<CancellationToken>()) == Task.FromResult(new CodingAgent.Contracts.Ui.UiPipelineSettings(3, 30))));
         Services.AddSingleton(Mock.Of<CodingAgent.Web.Ui.IUiTriageClient>());
         Services.AddSingleton(new CockpitState());
+        Services.AddPipelineNames();
 
         var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
 

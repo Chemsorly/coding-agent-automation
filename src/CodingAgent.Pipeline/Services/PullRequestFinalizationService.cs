@@ -381,6 +381,7 @@ public sealed class PullRequestFinalizationService
             try
             {
                 await repoProvider.UpdatePullRequestAsync(prNum, null, false, ct);
+                run.IsDraftPr = true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -478,11 +479,13 @@ public sealed class PullRequestFinalizationService
 
             if (stillDraft)
             {
+                run.IsDraftPr = true;
                 emitOutputLine($"⚠️ PR #{run.PullRequestNumber} is still a draft after marking it ready for review — mark it ready by hand");
                 _logger.Warning("Pipeline {RunId} PR {PrNumber} is still a draft after two mark-ready attempts", run.RunId, run.PullRequestNumber);
                 return;
             }
 
+            run.IsDraftPr = false;
             emitOutputLine($"✅ PR #{run.PullRequestNumber} marked ready for review");
             // Record the mark-ready timestamp so post-PR CI polling can use it as the
             // notBefore anchor (filters out push-event CI runs that completed before
@@ -500,6 +503,8 @@ public sealed class PullRequestFinalizationService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Mark-ready was not confirmed: keep the draft state so the API never treats the PR as final.
+            run.IsDraftPr = true;
             _logger.Warning(ex, "Pipeline {RunId} failed to mark PR ready for review, continuing", run.RunId);
         }
     }
@@ -548,6 +553,7 @@ public sealed class PullRequestFinalizationService
 
         await repoProvider.UpdatePullRequestAsync(prNum, body, false, ct);
         run.PullRequestBody = body;
+        run.IsDraftPr = true;
         // Read back the PR to verify the draft conversion actually took effect.
         // The GitHub provider swallows conversion failures and returns normally (non-fatal design),
         // so the only way to confirm the PR is actually a draft is to re-fetch its current state.

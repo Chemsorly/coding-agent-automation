@@ -7,7 +7,7 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Posts a summary comment on the epic issue listing created and failed sub-issues,
-/// then swaps the label to <c>agent:state:done</c> (partial/full success) or <c>agent:state:error</c>
+/// then swaps the label to <c>agent:state:epic</c> (partial/full success) or <c>agent:state:error</c>
 /// (all creations failed or zero sub-issues attempted).
 /// 
 /// Summary post failure is non-fatal: the step logs the error and proceeds with the label swap.
@@ -28,7 +28,7 @@ public sealed class PostDecompositionSummaryStep : IPipelineStep
 
         var results = context.Run.SubIssueResults;
 
-        // Determine outcome: zero attempted or all failed → error; otherwise → done
+        // Determine outcome: zero attempted or all failed → error; otherwise → epic
         // SkippedByCap entries are NOT counted as failures for outcome label logic.
         var attempted = results.Count(r => !r.SkippedByCap);
         var succeeded = results.Count(r => r.Success);
@@ -36,7 +36,7 @@ public sealed class PostDecompositionSummaryStep : IPipelineStep
         var skippedByCap = results.Count(r => r.SkippedByCap);
         var allFailed = attempted == 0 || succeeded == 0;
 
-        var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.Done;
+        var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.EpicInProgress;
 
         // Format summary comment
         var summaryBody = FormatSummaryComment(results, attempted, succeeded, failed, skippedByCap,
@@ -150,6 +150,12 @@ public sealed class PostDecompositionSummaryStep : IPipelineStep
 
             var sanitizedTitle = TextSanitizer.SanitizeMarkdown(result.Title);
             sb.AppendLine($"| {i + 1} | {MarkdownTableHelper.SanitizeTableCell(sanitizedTitle)} | {status} | {link} |");
+        }
+
+        if (succeeded > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"_When every sub-issue is closed, the epic is reviewed against its goals. To skip that, close the epic or replace `{AgentLabels.EpicInProgress}` with `{AgentLabels.Done}`._");
         }
 
         if (footer is not null)

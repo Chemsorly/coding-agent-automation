@@ -305,6 +305,43 @@ public class GitHubActionsPipelineProviderTests
         GitHubActionsPipelineProvider.AggregateState(runs).Should().Be(PipelineRunState.Failed);
     }
 
+    [Theory]
+    [InlineData(WorkflowRunConclusion.TimedOut)]
+    [InlineData(WorkflowRunConclusion.StartupFailure)]
+    [InlineData(WorkflowRunConclusion.ActionRequired)]
+    [InlineData(WorkflowRunConclusion.Stale)]
+    public void AggregateState_RunThatTestedNothing_ReturnsFailed(WorkflowRunConclusion conclusion)
+    {
+        var runs = new[]
+        {
+            CreateWorkflowRun(1, "a", WorkflowRunStatus.Completed, conclusion)
+        };
+        GitHubActionsPipelineProvider.AggregateState(runs).Should().Be(PipelineRunState.Failed);
+    }
+
+    [Theory]
+    [InlineData(WorkflowRunConclusion.Success)]
+    [InlineData(WorkflowRunConclusion.Neutral)]
+    [InlineData(WorkflowRunConclusion.Skipped)]
+    public void AggregateState_RunThatDidNotFail_ReturnsPassed(WorkflowRunConclusion conclusion)
+    {
+        var runs = new[]
+        {
+            CreateWorkflowRun(1, "a", WorkflowRunStatus.Completed, conclusion)
+        };
+        GitHubActionsPipelineProvider.AggregateState(runs).Should().Be(PipelineRunState.Passed);
+    }
+
+    [Fact]
+    public void AggregateState_CompletedRunWithNullConclusion_ReturnsFailed()
+    {
+        var runs = new[]
+        {
+            CreateWorkflowRun(1, "a", WorkflowRunStatus.Completed, null)
+        };
+        GitHubActionsPipelineProvider.AggregateState(runs).Should().Be(PipelineRunState.Failed);
+    }
+
     // TODO: Missing test coverage — the `hasPending && hasFailed` combined state is not tested.
     // The production code's early-return ("surface failures immediately even if other runs are still
     // in progress") is only tested for the hasFailed && hasRunning combination. A test with one
