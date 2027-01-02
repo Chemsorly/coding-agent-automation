@@ -541,7 +541,10 @@ public static partial class PromptBuilder
 
         sb.AppendLine();
 
-        if (!string.IsNullOrWhiteSpace(parsed.RequirementsSection))
+        // The description already holds the parsed sections, and every agent of a run reads this file;
+        // write a section only when the description does not contain its text.
+        if (!string.IsNullOrWhiteSpace(parsed.RequirementsSection)
+            && !description.Contains(parsed.RequirementsSection, StringComparison.Ordinal))
         {
             sb.AppendLine(ParsedSectionHeading(issue, descriptionIsReport,
                 "## Requirements", UnverifiedInputText.RequirementsHeading, UnverifiedInputText.ReportRequirementsHeading));
@@ -549,7 +552,8 @@ public static partial class PromptBuilder
             sb.AppendLine();
         }
 
-        if (parsed.AcceptanceCriteria.Count > 0)
+        if (parsed.AcceptanceCriteria.Count > 0
+            && parsed.AcceptanceCriteria.Any(c => c is null || !description.Contains(c, StringComparison.Ordinal)))
         {
             sb.AppendLine(ParsedSectionHeading(issue, descriptionIsReport,
                 "## Acceptance Criteria", UnverifiedInputText.CriteriaHeading, UnverifiedInputText.ReportCriteriaHeading));
