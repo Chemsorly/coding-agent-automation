@@ -1,3 +1,4 @@
+using System.Net;
 using NGitLab;
 using NGitLab.Models;
 using Serilog;
@@ -15,6 +16,7 @@ namespace CodingAgent.Infrastructure.GitLab;
 /// </summary>
 public class GitLabCiPipelineProvider : GitLabProviderBase, IPipelineProvider
 {
+    private const int MergedResultsSearchCount = 5;
     private readonly TimeSpan _pollInterval;
     private readonly ILogger _logger;
 
@@ -69,22 +71,10 @@ public class GitLabCiPipelineProvider : GitLabProviderBase, IPipelineProvider
     public async Task<PipelineRunStatus> GetRunStatusAsync(
         BranchName branchName, string? commitSha, CancellationToken ct)
     {
-        var query = new PipelineQuery
-        {
-            Ref = branchName,
-            Sha = commitSha,
-            OrderBy = PipelineOrderBy.id,
-            Sort = PipelineSort.desc,
-            PerPage = 1
-        };
+        var pipelines = await SearchPipelinesAsync(branchName, commitSha, 1, ct);
 
-        var pipelines = await ExecuteWithResilienceAsync(
-            client =>
-            {
-                var pipelineClient = client.GetPipelines(ProjectId);
-                return pipelineClient.Search(query).Take(1).ToList();
-            },
-            "GetRunStatus.SearchPipelines", ct);
+        if (pipelines.Count == 0 && commitSha is not null)
+            pipelines = await FindMergedResultsPipelineAsync(branchName, commitSha, ct);
 
         if (pipelines.Count == 0)
         {
@@ -114,6 +104,54 @@ public class GitLabCiPipelineProvider : GitLabProviderBase, IPipelineProvider
             CompletedAt = IsTerminalState(pipelineState) ? pipeline.UpdatedAt : null,
             CommitSha = commitSha ?? pipeline.Sha.ToString().ToLowerInvariant()
         };
+    }
+
+    private async Task<List<PipelineBasic>> SearchPipelinesAsync(
+        BranchName branchName, string? commitSha, int count, CancellationToken ct)
+    {
+        var query = new PipelineQuery
+        {
+            Ref = branchName,
+            Sha = commitSha,
+            OrderBy = PipelineOrderBy.id,
+            Sort = PipelineSort.desc,
+            PerPage = count
+        };
+
+        return await ExecuteWithResilienceAsync(
+            client =>
+            {
+                var pipelineClient = client.GetPipelines(ProjectId);
+                return pipelineClient.Search(query).Take(count).ToList();
+            },
+            "GetRunStatus.SearchPipelines", ct);
+    }
+
+    /// <summary>
+    /// The newest merged results pipeline of the commit. GitLab runs it on a temporary merge commit, so a search for the
+    /// branch's commit does not find it; the branch's commit is a parent of that merge commit.
+    /// </summary>
+    private async Task<List<PipelineBasic>> FindMergedResultsPipelineAsync(BranchName branchName, string commitSha, CancellationToken ct)
+    {
+        foreach (var pipeline in await SearchPipelinesAsync(branchName, commitSha: null, MergedResultsSearchCount, ct))
+        {
+            if (pipeline.Ref?.StartsWith("refs/merge-requests/", StringComparison.Ordinal) != true
+                || !pipeline.Ref.EndsWith("/merge", StringComparison.Ordinal))
+                continue;
+
+            try
+            {
+                var mergeCommit = await ExecuteWithResilienceAsync(
+                    client => client.GetCommits(ProjectId).GetCommit(pipeline.Sha.ToString()), "GetRunStatus.GetMergeCommit", ct);
+                if (mergeCommit.Parents?.Any(p => string.Equals(p.ToString(), commitSha, StringComparison.OrdinalIgnoreCase)) == true)
+                    return [pipeline];
+            }
+            catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                // GitLab removes old merge commits; such a pipeline is not the one of the current commit.
+            }
+        }
+        return [];
     }
 
     /// <inheritdoc />

@@ -848,17 +848,10 @@ else
     private async Task ClosePrDrawer() { PageService.ClosePrDrawer(); await InvokeAsync(StateHasChanged); }
     private async Task CloseEpicDrawer() { PageService.CloseEpicDrawer(); await InvokeAsync(StateHasChanged); }
 
-    private Task DrawerNextPage() => AfterIssuePageLoad(PageService.DrawerNextPageAsync());
-    private Task DrawerPrevPage() => AfterIssuePageLoad(PageService.DrawerPrevPageAsync());
-    private Task DrawerToggleLabel(string label) => AfterIssuePageLoad(PageService.DrawerToggleLabelAsync(label));
-    private Task DrawerClearLabels() => AfterIssuePageLoad(PageService.DrawerClearLabelsAsync());
-
-    // As on the Agent Coding page, the dependencies of the loaded page are checked in the background.
-    private async Task AfterIssuePageLoad(Task<string?> load)
-    {
-        if (await ShowLoadError(load))
-            _ = PageService.CheckDrawerDependenciesAsync(() => InvokeAsync(StateHasChanged));
-    }
+    private Task DrawerNextPage() => ShowLoadError(PageService.DrawerNextPageAsync(() => InvokeAsync(StateHasChanged)));
+    private Task DrawerPrevPage() => ShowLoadError(PageService.DrawerPrevPageAsync(() => InvokeAsync(StateHasChanged)));
+    private Task DrawerToggleLabel(string label) => ShowLoadError(PageService.DrawerToggleLabelAsync(label, () => InvokeAsync(StateHasChanged)));
+    private Task DrawerClearLabels() => ShowLoadError(PageService.DrawerClearLabelsAsync(() => InvokeAsync(StateHasChanged)));
 
     // Returns true when the page loaded.
     private async Task<bool> ShowLoadError(Task<string?> load)

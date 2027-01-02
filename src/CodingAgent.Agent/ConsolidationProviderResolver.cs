@@ -323,19 +323,20 @@ internal sealed class ConsolidationProviderResolver
     {
         var apiUrl = issueConfig.Settings.GetValueOrDefault(ProviderSettingKeys.ApiUrl, ProviderSettingKeys.DefaultGitLabApiUrl);
 
+        // The API hands GitLab connections to the agent with the token under 'token', as AgentProviderFactory expects.
         // Validate required settings through the shared helper (throws ArgumentException with all
         // missing keys in one message, consistent with ProviderFactory and AgentProviderFactory).
         ProviderFactory.ValidateRequiredSettings(issueConfig,
-            ProviderSettingKeys.AccessToken,
+            ProviderSettingKeys.Token,
             ProviderSettingKeys.ProjectId);
 
-        var accessToken = issueConfig.Settings[ProviderSettingKeys.AccessToken];
+        var token = issueConfig.Settings[ProviderSettingKeys.Token];
 
         // Parse projectId through the shared helper (throws ArgumentException, consistent with
         // ProviderFactory.ParseProjectId used by all other GitLab provider construction paths).
         var projectId = ProviderFactory.ParseProjectId(issueConfig);
 
-        return new GitLabIssueProvider(apiUrl, accessToken, projectId);
+        return new GitLabIssueProvider(apiUrl, token, projectId);
     }
 
     /// <summary>

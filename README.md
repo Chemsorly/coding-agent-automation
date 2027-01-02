@@ -97,7 +97,7 @@ flowchart TD
 ### Other Workflows
 
 - **PR review** — Label a PR `agent:next` and review agents post their findings as a PR review with inline comments. Read-only: they never change code. To have an agent make the changes that a PR's comments ask for, label it `agent:rework`: see [PR Rework](docs/pr-review.md#pr-rework).
-- **Epic decomposition** — An agent explores the codebase and posts a plan for human review; after approval (`agent:epic-approved`) it creates implementation-ready sub-issues. See [Epic Decomposition](docs/epic-decomposition.md).
+- **Epic decomposition** — An agent explores the codebase and posts a plan for human review; after approval (`agent:epic-approved`) it creates implementation-ready sub-issues. When all sub-issues are closed, a review compares the epic's goals with the code and proposes what is missing. See [Epic Decomposition](docs/epic-decomposition.md).
 - **Triage** — A problem report (from the Triage page or an `agent:triage` issue) becomes a root cause analysis with proposed issue drafts. See [Triage](docs/triage.md).
 - **Consolidation** — Runs, started by hand or automatically after a set number of runs or closed issues, that curate the brain repository and look for refactoring candidates. See [Feedback & Consolidation](docs/feedback-and-consolidation.md).
 - **Chat** — An interactive session with any agent profile, in its own pod.
@@ -185,7 +185,7 @@ Detailed documentation lives in the [`docs/`](docs/) folder:
 4. [Pipeline Orchestration](docs/pipeline-orchestration.md) — Core state machine, step descriptions, retry logic, error handling
 5. [Issue Workflows](docs/github-issue-workflows.md) — Label system, user flows, closed-loop mode
 6. [PR Review](docs/pr-review.md) — PR review pipeline, inline comments, configuration
-7. [Epic Decomposition](docs/epic-decomposition.md) — Two-phase workflow, label state machine, approval process
+7. [Epic Decomposition](docs/epic-decomposition.md) — Workflow, label state machine, approval process
 8. [Triage](docs/triage.md) — Problem reports turned into a root cause analysis and proposed issue drafts
 9. [Pipeline Projects](docs/projects.md) — Multi-repository grouping, project-level configuration
 10. [Feedback & Consolidation](docs/feedback-and-consolidation.md) — Agent feedback loops, brain consolidation

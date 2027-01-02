@@ -57,6 +57,7 @@ public sealed class RetentionSweepSchedulerService : BackgroundService
                 continue;
             }
 
+            using var linked = _leaderGate.LinkWithStopToken(stoppingToken);
             try
             {
                 // Resolve ISchedulerApiClient from a short-lived scope for this tick so each tick
@@ -65,7 +66,7 @@ public sealed class RetentionSweepSchedulerService : BackgroundService
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var apiClient = scope.ServiceProvider.GetRequiredService<ISchedulerApiClient>();
 
-                var result = await apiClient.TriggerRetentionSweepAsync(stoppingToken);
+                var result = await apiClient.TriggerRetentionSweepAsync(linked.Token);
                 _logger.Information(
                     "Retention sweep complete: staleWi={StaleWi}, staleRuns={StaleRuns}, " +
                     "retentionRuns={RetentionRuns}, retentionWi={RetentionWi}",
@@ -75,6 +76,10 @@ public sealed class RetentionSweepSchedulerService : BackgroundService
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+            {
+                _logger.Information("Retention sweep interrupted — will retry next interval");
             }
             catch (Exception ex)
             {

@@ -35,6 +35,9 @@ public interface IIssueProvider : IAsyncDisposable
     Task<PagedResult<IssueSummary>> ListOpenIssuesAsync(int page, int pageSize, CancellationToken ct)
         => ListOpenIssuesAsync(page, pageSize, labels: null, ct);
 
+    /// <summary>
+    /// The comments people and the pipeline wrote on the issue, oldest first.
+    /// </summary>
     Task<IReadOnlyList<IssueComment>> ListCommentsAsync(IssueIdentifier identifier, CancellationToken ct);
 
     /// <summary>

@@ -161,7 +161,7 @@ public static partial class PromptBuilder
         sb.AppendLine();
         sb.AppendLine($"Write your analysis to the file `{AgentWorkspacePaths.AnalysisFilePath}` in the workspace. Do NOT print the analysis to stdout — only write it to that file.");
         sb.AppendLine();
-        sb.AppendLine("Use sub-agents to cover more ground and provide a thorough analysis. For example, delegate parallel investigations to explore different parts of the codebase — one sub-agent could examine the data layer while another looks at the UI components, or one traces the call chain while another checks for test coverage gaps. This produces a more complete picture than a single-threaded read-through.");
+        sb.AppendLine("Match the effort to the issue. When it names the files to change, or touches only a few, investigate it yourself. Use sub-agents only when independent parts of the codebase have to be explored, for example the data layer and the UI.");
         sb.AppendLine();
 
         AppendIssueContext(sb, issue, parsed);
@@ -541,7 +541,10 @@ public static partial class PromptBuilder
 
         sb.AppendLine();
 
-        if (!string.IsNullOrWhiteSpace(parsed.RequirementsSection))
+        // The description already holds the parsed sections, and every agent of a run reads this file;
+        // write a section only when the description does not contain its text.
+        if (!string.IsNullOrWhiteSpace(parsed.RequirementsSection)
+            && !description.Contains(parsed.RequirementsSection, StringComparison.Ordinal))
         {
             sb.AppendLine(ParsedSectionHeading(issue, descriptionIsReport,
                 "## Requirements", UnverifiedInputText.RequirementsHeading, UnverifiedInputText.ReportRequirementsHeading));
@@ -549,7 +552,8 @@ public static partial class PromptBuilder
             sb.AppendLine();
         }
 
-        if (parsed.AcceptanceCriteria.Count > 0)
+        if (parsed.AcceptanceCriteria.Count > 0
+            && parsed.AcceptanceCriteria.Any(c => c is null || !description.Contains(c, StringComparison.Ordinal)))
         {
             sb.AppendLine(ParsedSectionHeading(issue, descriptionIsReport,
                 "## Acceptance Criteria", UnverifiedInputText.CriteriaHeading, UnverifiedInputText.ReportCriteriaHeading));
@@ -977,6 +981,7 @@ public static partial class PromptBuilder
         sb.AppendLine($"Refer to `{AgentWorkspacePaths.IssueContextFilePath}` for the full issue description and comments.");
         sb.AppendLine();
         sb.AppendLine(PipelineConstants.GitRestrictionShort);
+        sb.AppendLine(PipelineConstants.GateIntegrityRule);
 
         return sb.ToString().TrimEnd();
     }
@@ -1015,6 +1020,7 @@ public static partial class PromptBuilder
             - Follow the conventions of the code around your change. Update or add tests when the behaviour changes.
             - If a request is unclear, contradicts another one or would break something, leave the code as it is and say why in the summary.
             - Check that the code compiles and the affected tests pass.
+            - Fix the cause, not the check. Unless a comment asks for exactly that, do not add or widen exclusions, suppressions or ignore rules, do not skip, disable or delete tests, and do not change the expected value of an existing test to match new output. If a check cannot pass without this, leave it failing and say why in the summary.
             - {PipelineConstants.GitRestrictionShort}
 
             ## Summary
