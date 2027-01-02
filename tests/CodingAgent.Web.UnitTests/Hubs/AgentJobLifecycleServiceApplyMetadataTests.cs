@@ -288,6 +288,52 @@ public class AgentJobLifecycleServiceApplyMetadataTests
         run.PullRequestUrl.Should().BeNull("PullRequestUrl must remain null when not present in metadata");
     }
 
+    [Fact]
+    public void ApplyStepMetadata_PullRequestNumber_ValidNumber_SetsProperty()
+    {
+        var run = MakeRun();
+        Apply(run, new() { ["PullRequestNumber"] = "42" });
+        run.PullRequestNumber.Should().Be("42");
+    }
+
+    [Fact]
+    public void ApplyStepMetadata_PullRequestNumber_EmptyString_PreservesExistingValue()
+    {
+        var run = MakeRun();
+        run.PullRequestNumber = "7";
+        Apply(run, new() { ["PullRequestNumber"] = "" });
+        run.PullRequestNumber.Should().Be("7", "an empty PullRequestNumber must not overwrite the stored number");
+    }
+
+    [Theory]
+    [InlineData("True", true)]
+    [InlineData("False", false)]
+    public void ApplyStepMetadata_IsDraftPr_ParsesBoolean(string rawValue, bool expected)
+    {
+        var run = MakeRun();
+        run.IsDraftPr = !expected;
+        Apply(run, new() { ["IsDraftPr"] = rawValue });
+        run.IsDraftPr.Should().Be(expected);
+    }
+
+    [Fact]
+    public void ApplyStepMetadata_IsDraftPr_FalseReplacesDraftState()
+    {
+        var run = MakeRun();
+        run.IsDraftPr = true;
+        Apply(run, new() { ["IsDraftPr"] = "False" });
+        run.IsDraftPr.Should().BeFalse("a PR marked ready must replace the draft state");
+    }
+
+    [Fact]
+    public void ApplyStepMetadata_IsDraftPr_InvalidValue_PreservesExistingState()
+    {
+        var run = MakeRun();
+        run.IsDraftPr = true;
+        Apply(run, new() { ["IsDraftPr"] = "not-a-bool" });
+        run.IsDraftPr.Should().BeTrue("invalid boolean must not flip a draft PR to final");
+    }
+
     // ── CodeReviewAgentsRun ───────────────────────────────────────────────────
 
     [Fact]

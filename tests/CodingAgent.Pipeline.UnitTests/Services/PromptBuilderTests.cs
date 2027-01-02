@@ -571,6 +571,43 @@ public class PromptBuilderTests
         result.Should().Contain(AgentWorkspacePaths.IssueContextFilePath);
     }
 
+    [Fact]
+    public void BuildReworkPrompt_ContainsGateIntegrityRule()
+    {
+        var comments = new[]
+        {
+            new PullRequestReviewComment
+            {
+                Id = "1", Body = "Fix this null check", Author = "reviewer1",
+                CreatedAt = DateTime.UtcNow, Path = "src/Service.cs"
+            }
+        };
+
+        var withConflictFiles = PromptBuilder.BuildReworkPrompt(
+            new[] { "src/Foo.cs" },
+            Array.Empty<PullRequestReviewComment>());
+        var withReviewComments = PromptBuilder.BuildReworkPrompt(
+            Array.Empty<string>(),
+            comments);
+        var withDraft = PromptBuilder.BuildReworkPrompt(
+            Array.Empty<string>(),
+            Array.Empty<PullRequestReviewComment>(),
+            isDraft: true);
+        var withForceResolved = PromptBuilder.BuildReworkPrompt(
+            new[] { "src/Foo.cs" },
+            Array.Empty<PullRequestReviewComment>(),
+            forceResolved: true);
+
+        withConflictFiles.Should().NotBeNull();
+        withConflictFiles!.Should().Contain(PipelineConstants.GateIntegrityRule);
+        withReviewComments.Should().NotBeNull();
+        withReviewComments!.Should().Contain(PipelineConstants.GateIntegrityRule);
+        withDraft.Should().NotBeNull();
+        withDraft!.Should().Contain(PipelineConstants.GateIntegrityRule);
+        withForceResolved.Should().NotBeNull();
+        withForceResolved!.Should().Contain(PipelineConstants.GateIntegrityRule);
+    }
+
     #endregion
 
     #region BuildIssueContextFileContent
@@ -1244,6 +1281,7 @@ public class PromptBuilderTests
             - Follow the conventions of the code around your change. Update or add tests when the behaviour changes.
             - If a request is unclear, contradicts another one or would break something, leave the code as it is and say why in the summary.
             - Check that the code compiles and the affected tests pass.
+            - Fix the cause, not the check. Unless a comment asks for exactly that, do not add or widen exclusions, suppressions or ignore rules, do not skip, disable or delete tests, and do not change the expected value of an existing test to match new output. If a check cannot pass without this, leave it failing and say why in the summary.
             - {PipelineConstants.GitRestrictionShort}
 
             ## Summary

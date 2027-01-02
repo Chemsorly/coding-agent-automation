@@ -282,10 +282,10 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
     /// <summary>
     /// Phase 2 on the real worker: the approved plan is found, the agent's sub-issue files are parsed, the sub-issues
     /// are created in file order (the second names the first as its dependency), the summary is posted and the epic
-    /// ends <c>agent:state:done</c>.
+    /// ends <c>agent:state:epic</c>.
     /// </summary>
     [Fact]
-    public async Task WhenPhase2Runs_ShouldCreateIssuesInOrderAndPostSummaryAndSetDone()
+    public async Task WhenPhase2Runs_ShouldCreateIssuesInOrderAndPostSummaryAndSetEpicState()
     {
         const string issueId = "7601";
         await SeedRepoEpicAsync(issueId, AgentLabels.EpicApproved);
@@ -316,7 +316,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
         Fixture.IssueProvider.PostedComments.Count(c => c.Identifier == issueId).Should().Be(1,
             "the summary is the only comment Phase 2 posts on the epic");
 
-        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+        await AssertAgentLabelsAsync(issueId, AgentLabels.EpicInProgress);
     }
 
     /// <summary>Phase 2 links each created sub-issue to the epic as a native sub-issue, in creation order.</summary>
@@ -339,12 +339,12 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
             ("7608", "https://github.com/test/repo/issues/2"),
             ("7608", "https://github.com/test/repo/issues/3"));
 
-        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+        await AssertAgentLabelsAsync(issueId, AgentLabels.EpicInProgress);
     }
 
     /// <summary>A failed native sub-issue link is logged and swallowed: the issues are still created and the epic done.</summary>
     [Fact]
-    public async Task WhenSubIssueLinkFails_ShouldStillCreateIssuesAndSetDone()
+    public async Task WhenSubIssueLinkFails_ShouldStillCreateIssuesAndSetEpicState()
     {
         const string issueId = "7609";
         await SeedRepoEpicAsync(issueId, AgentLabels.EpicApproved);
@@ -365,7 +365,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
         summaries.Should().ContainSingle();
         summaries[0].Should().Contain("**Created:** 2/2 sub-issues");
 
-        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+        await AssertAgentLabelsAsync(issueId, AgentLabels.EpicInProgress);
     }
 
     /// <summary>Phase 2 without a plan comment on the epic fails before any agent call and creates nothing.</summary>
@@ -388,10 +388,10 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
 
     /// <summary>
     /// One of two sub-issues cannot be created. The step does not retry the error, the other sub-issue is created,
-    /// the summary reports both counts, and a partial result is still <c>agent:state:done</c>.
+    /// the summary reports both counts, and a partial result is still <c>agent:state:epic</c>.
     /// </summary>
     [Fact]
-    public async Task WhenOneSubIssueCreateFails_ShouldReportPartialAndSetDone()
+    public async Task WhenOneSubIssueCreateFails_ShouldReportPartialAndSetEpicState()
     {
         const string issueId = "7603";
         await SeedRepoEpicAsync(issueId, AgentLabels.EpicApproved);
@@ -410,7 +410,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
         summaries[0].Should().Contain("**Created:** 1/2 sub-issues");
         summaries[0].Should().Contain("**Failed:** 1/2 sub-issues");
 
-        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+        await AssertAgentLabelsAsync(issueId, AgentLabels.EpicInProgress);
     }
 
     /// <summary>
@@ -495,7 +495,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
 
         SummaryComments(issueId).Should().ContainSingle();
 
-        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+        await AssertAgentLabelsAsync(issueId, AgentLabels.EpicInProgress);
     }
 
     /// <summary>
@@ -558,5 +558,130 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
         Fixture.IssueProvider.PostedComments
             .Where(c => c.Identifier == issueId)
             .Should().NotContain(c => c.Body.Contains(CommentMarkers.DecompositionPlan));
+    }
+
+    // ── D6: Phase 3 (epic review) ───────────────────────────────────────────────────
+
+    private void SeedClosedEpicPart(string issueId)
+    {
+        Fixture.IssueProvider.EpicParts[issueId] =
+        [
+            new EpicPart
+            {
+                Identifier = "2",
+                Title = "Built part",
+                Url = "https://github.com/test/repo/issues/2",
+                IsClosed = true,
+                IsAuthorVerified = true
+            }
+        ];
+    }
+
+    private static string ReviewResultJson(string summary, string goalState, string description, string? missingTitle = null)
+    {
+        var result = new
+        {
+            summary,
+            goals = new[]
+            {
+                new { goal = description, state = goalState, explanation = "Checked in the code", evidence = "src/Example.cs:1" }
+            },
+            missingParts = missingTitle is null
+                ? Array.Empty<object>()
+                : new object[]
+                {
+                    new
+                    {
+                        title = missingTitle,
+                        scope = "Add the missing feature",
+                        dependencies = "None",
+                        verification = "The feature test passes",
+                        repository = ""
+                    }
+                }
+        };
+        return System.Text.Json.JsonSerializer.Serialize(result);
+    }
+
+    /// <summary>Every goal is met: the review is posted and the epic ends <c>agent:state:done</c>.</summary>
+    [Fact]
+    public async Task WhenEveryGoalIsMet_ShouldPostTheReview_AndSetDone()
+    {
+        const string issueId = "7610";
+        await SeedRepoEpicAsync(issueId, AgentLabels.EpicInProgress);
+        SeedClosedEpicPart(issueId);
+        Fixture.AgentProvider
+            .EnqueueFile(AgentWorkspacePaths.EpicReviewResultFilePath, ReviewResultJson("All delivered.", "met", "The feature works"))
+            .EnqueueFile(AgentWorkspacePaths.EpicReviewFindingsFilePath, "No issues found");
+
+        var workItemId = await RunWorkerAsync(issueId, PipelineRunType.EpicReview, DefaultProject);
+
+        await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Succeeded, TimeSpan.FromSeconds(10));
+        Fixture.IssueProvider.PostedComments
+            .Where(c => c.Identifier == issueId)
+            .Should().Contain(c => c.Body.Contains(CommentMarkers.EpicReview));
+        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+    }
+
+    /// <summary>A goal is missing: the review proposes a sub-issue, and phase 2 creates it from the review's plan.</summary>
+    [Fact]
+    public async Task WhenAGoalIsMissing_ShouldProposeSubIssues_AndPhase2CreatesThem()
+    {
+        const string issueId = "7611";
+        const string firstPlanText = "First plan sentinel that phase 2 must not read";
+        await SeedRepoEpicAsync(issueId, AgentLabels.EpicInProgress);
+        SeedClosedEpicPart(issueId);
+        Fixture.IssueProvider.SeedComment(issueId, 901, $"{CommentMarkers.DecompositionPlan}\n{firstPlanText}", "agent-bot", DateTime.UtcNow.AddMinutes(-10));
+        Fixture.AgentProvider
+            .EnqueueFile(AgentWorkspacePaths.EpicReviewResultFilePath,
+                ReviewResultJson("A feature is missing.", "missing", "The missing goal", "Add missing feature"))
+            .EnqueueFile(AgentWorkspacePaths.EpicReviewFindingsFilePath, "No issues found");
+
+        var reviewWorkItemId = await RunWorkerAsync(issueId, PipelineRunType.EpicReview, DefaultProject);
+        await WaitForWorkItemStatusAsync(reviewWorkItemId, WorkItemStatus.Succeeded, TimeSpan.FromSeconds(10));
+
+        var reviewComment = Fixture.IssueProvider.PostedComments
+            .Single(c => c.Identifier == issueId && c.Body.Contains(CommentMarkers.EpicReview));
+        reviewComment.Body.Should().Contain(CommentMarkers.DecompositionPlan);
+        reviewComment.Body.Should().Contain("Add missing feature");
+        await AssertAgentLabelsAsync(issueId, AgentLabels.Review);
+
+        var phase2Script = new ContextCapturingSubIssuesScript
+        {
+            Title = "Add missing feature",
+            Body = "Implement the missing feature.\n\n## Acceptance Criteria\n\n- [ ] The feature test passes"
+        };
+        Fixture.AgentProvider.Enqueue(phase2Script);
+
+        var phase2WorkItemId = await RunWorkerAsync(issueId, PipelineRunType.Decomposition, DefaultProject);
+        await WaitForWorkItemStatusAsync(phase2WorkItemId, WorkItemStatus.Succeeded, TimeSpan.FromSeconds(10));
+
+        phase2Script.Context.Should().NotBeNull();
+        phase2Script.Context.Should().Contain("Add missing feature");
+        phase2Script.Context.Should().NotContain(firstPlanText);
+        Fixture.IssueProvider.CreatedIssues.Select(c => c.Title).Should().Contain("Add missing feature");
+        await AssertAgentLabelsAsync(issueId, AgentLabels.EpicInProgress);
+    }
+
+    private sealed class ContextCapturingSubIssuesScript : AgentScript
+    {
+        public required string Title { get; init; }
+        public required string Body { get; init; }
+        public string? Context { get; private set; }
+
+        public override void Execute(string workspacePath)
+        {
+            Context = File.ReadAllText(Path.Combine(workspacePath, AgentWorkspacePaths.IssueContextFilePath));
+            var dir = Path.Combine(workspacePath, AgentWorkspacePaths.SubIssuesDirectory);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "01-missing-feature.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    title = Title,
+                    body = Body,
+                    dependencies = Array.Empty<string>(),
+                    labels = Array.Empty<string>()
+                }));
+        }
     }
 }

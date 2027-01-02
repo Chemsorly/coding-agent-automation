@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -541,6 +542,255 @@ public class QualityGateExecutorPostPrCiTests
             new GateOutcome(TwoGateReports.ApiGate, true),
             new GateOutcome(TwoGateReports.UiGate, true),
             new GateOutcome("External CI", false));
+    }
+
+    // ── Issue #5249: post-PR CI result is stored in the run's quality reports ──
+
+    /// <summary>
+    /// When CI fails after the PR is marked ready and no retries are left, the post-PR report
+    /// must become the run's latest report, be appended to the history once, and be sent to the API.
+    /// </summary>
+    [Fact]
+    public async Task WhenPostPrCiFails_RecordsFailedReportInLatestHistoryAndCallback()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupNoChangesToCommit();
+        var recorder = SetupPostPrReportCapture();
+
+        SetupCiAppearsRunning();
+        // Call #1: initial pre-PR CI passes. Call #2: post-PR CI fails.
+        SetupCiCompletionSequence(CiPassed, CiFailed);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(), CancellationToken.None);
+
+        var postPrReport = AssertOneNewPostPrReportRecorded(recorder);
+        postPrReport.ExternalCi!.Passed.Should().BeFalse();
+        postPrReport.ExternalCi.GateName.Should().Be("External CI");
+    }
+
+    /// <summary>
+    /// When CI never starts after the PR is marked ready, the infrastructure-failure report
+    /// must still become the latest quality report and be recorded once in history and the API callback.
+    /// </summary>
+    [Fact]
+    public async Task WhenPostPrCiNeverStarts_RecordsInfrastructureFailureAsLatestReport()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupNoChangesToCommit();
+        var prFinalized = false;
+        var recorder = SetupPostPrReportCapture(() => prFinalized = true);
+
+        _mockPipelineProvider
+            .Setup(p => p.GetRunStatusAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => prFinalized
+                ? new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = [] }
+                : new PipelineRunStatus { State = PipelineRunState.Running, Jobs = [new() { Name = "build", State = PipelineRunState.Running }] });
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiPassed);
+
+        var context = BuildContext(
+            ciNotStartedMaxRetries: 0,
+            ciNotStartedTimeout: TimeSpan.FromMilliseconds(20),
+            externalCiPollInterval: TimeSpan.FromMilliseconds(5));
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        prFinalized.Should().BeTrue("the post-PR CI wait only runs after FinalizePullRequest(false)");
+        _mockCallbacks.Verify(c => c.FinalizePullRequest(_run, false, It.IsAny<CancellationToken>()), Times.Once);
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the pre-PR CI completes once; the post-PR CI never starts so it never reaches WaitForCompletionAsync");
+
+        var postPrReport = AssertOneNewPostPrReportRecorded(recorder);
+        postPrReport.ExternalCi!.Passed.Should().BeFalse();
+        postPrReport.ExternalCi.IsInfrastructureFailure.Should().BeTrue();
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+    }
+
+    /// <summary>
+    /// A passing post-PR CI result must also be recorded, not only failures.
+    /// </summary>
+    [Fact]
+    public async Task WhenPostPrCiPasses_RecordsPassingReportInLatestHistoryAndCallback()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupNoChangesToCommit();
+        var recorder = SetupPostPrReportCapture();
+
+        SetupCiAppearsRunning();
+        SetupCiCompletionSequence(CiPassed, CiPassed);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(), CancellationToken.None);
+
+        var postPrReport = AssertOneNewPostPrReportRecorded(recorder);
+        postPrReport.ExternalCi!.Passed.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Without a pipeline provider there is no post-PR CI wait and nothing new to record.
+    /// </summary>
+    [Fact]
+    public async Task WhenNoPipelineProvider_PostPrCiWait_RecordsNothingExtra()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupNoChangesToCommit();
+        var recorder = SetupPostPrReportCapture(SeedPendingBrainEvidence);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(useRealProvider: false), CancellationToken.None);
+
+        AssertNoExtraPostPrReportRecorded(recorder);
+        AssertPendingBrainEvidenceUntouched();
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    /// <summary>
+    /// With a pipeline provider but an empty branch name there is no post-PR CI wait and nothing
+    /// new to record (the same-reference early return in WaitForPostPrCiAsync).
+    /// </summary>
+    [Fact]
+    public async Task WhenEmptyBranchName_PostPrCiWait_RecordsNothingExtra()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupNoChangesToCommit();
+        var recorder = SetupPostPrReportCapture(() =>
+        {
+            _run.BranchName = string.Empty;
+            SeedPendingBrainEvidence();
+        });
+
+        SetupCiAppearsRunning();
+        SetupCiCompletionSequence(CiPassed, CiPassed);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(), CancellationToken.None);
+
+        _run.BranchName.Should().BeEmpty();
+        AssertNoExtraPostPrReportRecorded(recorder);
+        AssertPendingBrainEvidenceUntouched();
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Once,
+            "only the pre-PR CI completes; the empty branch skips the post-PR wait");
+    }
+
+    /// <summary>
+    /// A conflict restart ends the run during the post-PR wait; no report, history entry, callback
+    /// or brain-evidence attempt may be recorded for that wait.
+    /// </summary>
+    [Fact]
+    public async Task WhenPostPrCiWaitEndsInConflictRestart_RecordsNothingExtra()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupNoChangesToCommit();
+        var recorder = SetupPostPrReportCapture();
+
+        SetupCiAppearsRunning();
+        // Call #1: initial pre-PR CI passes. Call #2: post-PR wait ends in ConflictRestart.
+        SetupCiCompletionSequence(CiPassed, new PipelineRunStatus { State = PipelineRunState.ConflictRestart, Jobs = [] });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(), CancellationToken.None);
+
+        _run.CurrentStep.Should().Be(PipelineStep.ConflictRestart,
+            "the post-PR wait must have ended in a conflict restart");
+        AssertNoExtraPostPrReportRecorded(recorder);
+        (_run.BrainEvidence?.Attempts.Count ?? 0).Should().Be(recorder.BaselineBrainAttempts,
+            "the conflict restart exit must not add a brain-evidence attempt");
+    }
+
+    private sealed class PostPrReportRecorder
+    {
+        public List<QualityGateReport> Reported { get; } = [];
+        public int BaselineHistoryCount { get; private set; } = -1;
+        public int BaselineCallbackCount { get; private set; } = -1;
+        public int BaselineBrainAttempts { get; private set; } = -1;
+        public QualityGateReport? BaselineLatest { get; private set; }
+
+        public void Capture(PipelineRun run)
+        {
+            BaselineHistoryCount = run.QualityGateHistory.Count;
+            BaselineCallbackCount = Reported.Count;
+            BaselineLatest = run.LatestQualityReport;
+            BaselineBrainAttempts = run.BrainEvidence?.Attempts.Count ?? 0;
+        }
+    }
+
+    private PostPrReportRecorder SetupPostPrReportCapture(Action? onFinalized = null)
+    {
+        var recorder = new PostPrReportRecorder();
+        _mockCallbacks.Setup(c => c.ReportQualityGateResult(It.IsAny<QualityGateReport>()))
+            .Callback<QualityGateReport>(recorder.Reported.Add);
+        _mockCallbacks
+            .Setup(c => c.FinalizePullRequest(_run, false, It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                onFinalized?.Invoke();
+                recorder.Capture(_run);
+            })
+            .Returns(Task.CompletedTask);
+        return recorder;
+    }
+
+    private void SetupCiAppearsRunning()
+    {
+        _mockPipelineProvider
+            .Setup(p => p.GetRunStatusAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Running, Jobs = [new() { Name = "build", State = PipelineRunState.Running }] });
+    }
+
+    private void SetupCiCompletionSequence(params PipelineRunStatus[] statuses)
+    {
+        var sequence = _mockPipelineProvider.SetupSequence(p => p.WaitForCompletionAsync(
+            It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()));
+        foreach (var status in statuses)
+            sequence.ReturnsAsync(status);
+    }
+
+    private QualityGateReport AssertOneNewPostPrReportRecorded(PostPrReportRecorder recorder)
+    {
+        recorder.BaselineHistoryCount.Should().BeGreaterThan(0,
+            "FinalizePullRequest(false) must have run before the post-PR wait");
+        _run.QualityGateHistory.Count.Should().Be(recorder.BaselineHistoryCount + 1,
+            "the post-PR CI report must add exactly one history entry");
+        var postPrReport = _run.QualityGateHistory.Last();
+        _run.LatestQualityReport.Should().BeSameAs(postPrReport);
+        postPrReport.ExternalCi.Should().NotBeNull();
+
+        recorder.Reported.Skip(recorder.BaselineCallbackCount).Should().ContainSingle()
+            .Which.Should().BeSameAs(postPrReport,
+                "ReportQualityGateResult must receive the post-PR report exactly once");
+        return postPrReport;
+    }
+
+    private void AssertNoExtraPostPrReportRecorded(PostPrReportRecorder recorder)
+    {
+        recorder.BaselineHistoryCount.Should().BeGreaterThan(0);
+        _run.QualityGateHistory.Count.Should().Be(recorder.BaselineHistoryCount,
+            "the post-PR exit must not add a report to history");
+        _run.LatestQualityReport.Should().BeSameAs(recorder.BaselineLatest,
+            "the post-PR exit must not replace the latest report");
+        recorder.Reported.Count.Should().Be(recorder.BaselineCallbackCount,
+            "the post-PR exit must not report a quality gate result again");
+    }
+
+    private void SeedPendingBrainEvidence()
+    {
+        _run.BrainEvidence ??= new BrainEvidence();
+        _run.BrainEvidence.Pending.CommitSha = "pending-sha";
+        _run.BrainEvidence.Pending.Classification = "code";
+        _run.BrainEvidence.Pending.CiFailedTests.Add("Pending.Test");
+    }
+
+    private void AssertPendingBrainEvidenceUntouched()
+    {
+        _run.BrainEvidence.Should().NotBeNull();
+        _run.BrainEvidence!.Pending.CommitSha.Should().Be("pending-sha",
+            "the skipped report must not clear pending brain evidence");
+        _run.BrainEvidence.Pending.Classification.Should().Be("code",
+            "the skipped report must not clear pending brain evidence");
+        _run.BrainEvidence.Pending.CiFailedTests.Should().Equal(["Pending.Test"],
+            "the skipped report must not clear pending brain evidence");
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────

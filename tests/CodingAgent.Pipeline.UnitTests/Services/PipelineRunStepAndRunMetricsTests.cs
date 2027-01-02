@@ -353,16 +353,10 @@ public sealed class PipelineRunStepAndRunMetricsTests
         try
         {
             // Simulate metadata arriving with sub-issue counts
-            // TODO: [WARNING] Metadata keys are hard-coded strings here. If StepMetadataApplier.Apply
-            // is ever refactored to use different key names, this test will silently stop applying
-            // metadata (Apply will parse 0 for both fields) and the assertion will fail as a false
-            // negative. If these keys are defined as constants in production code, reference them
-            // symbolically here to create a compile-time binding. See review findings [WARNING]
-            // TestQualityReviewer L241.
             var metadata = new Dictionary<string, string>
             {
-                ["DecompositionSubIssuesCreated"] = "5",
-                ["DecompositionSubIssuesAttempted"] = "7"
+                [StepMetadataKeys.DecompositionSubIssuesCreated] = "5",
+                [StepMetadataKeys.DecompositionSubIssuesAttempted] = "7"
             };
 
             _sut.HandleStepTransition(jobId, PipelineStep.GeneratingCode, DateTimeOffset.UtcNow.AddSeconds(-5), metadata);

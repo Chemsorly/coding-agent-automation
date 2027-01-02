@@ -226,7 +226,7 @@ public class GitHubActionsPipelineProvider : GitHubProviderBase, IPipelineProvid
 
     /// <summary>
     /// Classifies a single workflow run into a <see cref="PipelineRunState"/>.
-    /// Returns <c>null</c>-equivalent (Passed) for completed runs with a success conclusion.
+    /// A completed run passes only with the conclusion success, neutral or skipped.
     /// </summary>
     private static PipelineRunState ClassifyRun(WorkflowRun run)
     {
@@ -236,12 +236,13 @@ public class GitHubActionsPipelineProvider : GitHubProviderBase, IPipelineProvid
         if (run.Status.Value is WorkflowRunStatus.Queued or WorkflowRunStatus.Requested or WorkflowRunStatus.Pending)
             return PipelineRunState.Pending;
 
-        if (run.Status.Value == WorkflowRunStatus.Completed)
+        return run.Conclusion?.Value switch
         {
-            if (run.Conclusion?.Value == WorkflowRunConclusion.Failure) return PipelineRunState.Failed;
-            if (run.Conclusion?.Value == WorkflowRunConclusion.Cancelled) return PipelineRunState.Cancelled;
-        }
-
-        return PipelineRunState.Passed;
+            // Neutral and skipped runs did not fail, as for jobs in MapJobState.
+            WorkflowRunConclusion.Success or WorkflowRunConclusion.Neutral or WorkflowRunConclusion.Skipped => PipelineRunState.Passed,
+            WorkflowRunConclusion.Cancelled => PipelineRunState.Cancelled,
+            // Also runs that timed out, could not start, went stale or wait for an approval: none of them tested the change.
+            _ => PipelineRunState.Failed
+        };
     }
 }

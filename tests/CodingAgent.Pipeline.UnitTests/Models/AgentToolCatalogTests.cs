@@ -48,6 +48,24 @@ public class AgentToolCatalogTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("auto")]
+    [InlineData("AUTO")]
+    [InlineData(" auto ")]
+    [InlineData("\tauto\n")]
+    public void IsAutoOrBlank_AutoOrBlank_ReturnsTrue(string? value)
+        => AgentToolCatalog.IsAutoOrBlank(value).Should().BeTrue();
+
+    [Theory]
+    [InlineData("claude-opus-5-5")]
+    [InlineData("high")]
+    [InlineData("auto-model")]
+    public void IsAutoOrBlank_RealName_ReturnsFalse(string value)
+        => AgentToolCatalog.IsAutoOrBlank(value).Should().BeFalse();
+
+    [Theory]
     [InlineData("auto", true)]
     [InlineData("high", true)]
     [InlineData("xhigh", false)]

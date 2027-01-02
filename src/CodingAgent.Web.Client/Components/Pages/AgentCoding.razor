@@ -136,7 +136,7 @@
 <!-- Dispatch Drawers -->
 <IssueDispatchDrawer IsOpen="_drawerOpen" Template="_drawerTemplate" CanDispatch="CanDispatchFrom(_drawerTemplate)"
     Issues="_drawerIssues" IsLoading="_drawerLoading" HasMore="_drawerHasMore" Page="_drawerPage"
-    IsDispatching="_drawerDispatching" GetProcessingStatus="@(id => _drawerTemplate?.IssueProviderId is { } pid ? IsIssueActive(id, pid) : null)"
+    IsDispatching="_drawerDispatching" GetProcessingStatus="@PageService.GetIssueProcessingStatus"
     Readiness="_drawerReadiness"
     AvailableLabels="_drawerLabels" SelectedLabels="_drawerSelectedLabels"
     OnToggleLabel="DrawerToggleLabel" OnClearLabels="DrawerClearLabels"
@@ -158,7 +158,7 @@
 
 <PrDispatchDrawer IsOpen="_prDrawerOpen" Template="_prDrawerTemplate" CanDispatch="CanDispatchFrom(_prDrawerTemplate)"
     PullRequests="_prDrawerPrs" IsLoading="_prDrawerLoading" HasMore="_prDrawerHasMore" Page="_prDrawerPage"
-    IsDispatching="_prDrawerDispatching" GetProcessingStatus="@(id => _prDrawerTemplate?.RepoProviderId is { } pid ? IsIssueActive(id, pid) : null)"
+    IsDispatching="_prDrawerDispatching" GetProcessingStatus="@PageService.GetPrProcessingStatus"
     AvailableLabels="_prDrawerLabels" SelectedLabels="_prDrawerSelectedLabels"
     OnToggleLabel="PrDrawerToggleLabel" OnClearLabels="PrDrawerClearLabels"
     OnClose="ClosePrDrawer" OnNextPage="PrDrawerNextPage" OnPrevPage="PrDrawerPrevPage" OnDispatch="DispatchPrReviewFromDrawer" OnDispatchRework="DispatchPrReworkFromDrawer">
@@ -176,7 +176,7 @@
 
 <EpicDispatchDrawer IsOpen="_epicDrawerOpen" Template="_epicDrawerTemplate" CanDispatch="CanDispatchFrom(_epicDrawerTemplate)"
     Issues="_epicDrawerIssues" IsLoading="_epicDrawerLoading" HasMore="_epicDrawerHasMore" Page="_epicDrawerPage"
-    IsDispatching="_epicDrawerDispatching" GetProcessingStatus="@(id => _epicDrawerTemplate?.IssueProviderId is { } pid ? IsIssueActive(id, pid) : null)"
+    IsDispatching="_epicDrawerDispatching" GetProcessingStatus="@PageService.GetEpicProcessingStatus"
     AvailableLabels="_epicDrawerLabels" SelectedLabels="_epicDrawerSelectedLabels"
     OnToggleLabel="EpicDrawerToggleLabel" OnClearLabels="EpicDrawerClearLabels"
     OnClose="CloseEpicDrawer" OnNextPage="EpicDrawerNextPage" OnPrevPage="EpicDrawerPrevPage" OnDispatch="DispatchDecompositionFromDrawer">

@@ -283,19 +283,14 @@ public abstract class GitHubProviderBase : IAsyncDisposable
                         new KeyValuePair<string, object?>(OutcomeTag, "not_found"));
                     throw;
                 }
-                catch (Octokit.RateLimitExceededException)
+                catch (Exception ex) when (ResiliencePipelineFactory.IsGitHubRateLimit(ex))
                 {
-                    // Octokit keeps the headers of a refused call too, so the gauge shows the used-up quota.
-                    CaptureRateLimitInfo(client, isGraphQL);
+                    if (ex is Octokit.RateLimitExceededException)
+                    {
+                        // Octokit keeps the headers of a refused call too, so the gauge shows the used-up quota.
+                        CaptureRateLimitInfo(client, isGraphQL);
+                    }
 
-                    // Retried by Polly — emitted once per attempt.
-                    GitHubTelemetry.ApiRequests.Add(1,
-                        new KeyValuePair<string, object?>("operation", operationName),
-                        new KeyValuePair<string, object?>(OutcomeTag, "rate_limited"));
-                    throw;
-                }
-                catch (AbuseException)
-                {
                     // Retried by Polly — emitted once per attempt.
                     GitHubTelemetry.ApiRequests.Add(1,
                         new KeyValuePair<string, object?>("operation", operationName),
@@ -313,16 +308,9 @@ public abstract class GitHubProviderBase : IAsyncDisposable
                 }
             }, context);
         }
-        catch (Octokit.RateLimitExceededException ex)
+        catch (Exception ex) when (ResiliencePipelineFactory.IsGitHubRateLimit(ex))
         {
-            Log.Warning(ex, RateLimitLogMessage, ex.Reset);
-            throw new PipelineRateLimitExceededException(ex.Reset, ex);
-        }
-        catch (AbuseException ex)
-        {
-            var resetAt = ex.RetryAfterSeconds.HasValue
-                ? _timeProvider.GetUtcNow().AddSeconds(ex.RetryAfterSeconds.Value)
-                : _timeProvider.GetUtcNow().Add(DefaultRateLimitWait);
+            var resetAt = GetRateLimitResetAt(ex);
             Log.Warning(ex, RateLimitLogMessage, resetAt);
             throw new PipelineRateLimitExceededException(resetAt, ex);
         }
@@ -330,6 +318,30 @@ public abstract class GitHubProviderBase : IAsyncDisposable
         {
             ResilienceContextPool.Shared.Return(context);
         }
+    }
+
+    private DateTimeOffset GetRateLimitResetAt(Exception exception)
+    {
+        if (exception is Octokit.RateLimitExceededException rateLimitEx)
+            return rateLimitEx.Reset;
+
+        var now = _timeProvider.GetUtcNow();
+        if (exception is AbuseException abuseEx)
+        {
+            return abuseEx.RetryAfterSeconds.HasValue
+                ? now.AddSeconds(abuseEx.RetryAfterSeconds.Value)
+                : now.Add(DefaultRateLimitWait);
+        }
+
+        var retryAfter = ResiliencePipelineFactory.GetRetryAfterFromHeaders(exception, now);
+        if (retryAfter.HasValue)
+            return now.Add(retryAfter.Value);
+
+        var headerReset = ResiliencePipelineFactory.GetRateLimitResetFromHeaders(exception, now);
+        if (headerReset.HasValue)
+            return headerReset.Value;
+
+        return now.Add(DefaultRateLimitWait);
     }
 
     /// <summary>
@@ -356,56 +368,6 @@ public abstract class GitHubProviderBase : IAsyncDisposable
         var remaining = client.GetLastApiInfo()?.RateLimit?.Remaining;
         if (remaining.HasValue)
             GitHubTelemetry.UpdateRateLimit(isGraphQL ? "graphql" : "core", remaining.Value);
-    }
-
-    /// <summary>
-    /// Executes an Octokit API call with consistent rate limit exception handling.
-    /// Catches <see cref="Octokit.RateLimitExceededException"/> and <see cref="AbuseException"/>,
-    /// wrapping them in <see cref="PipelineRateLimitExceededException"/>.
-    /// </summary>
-    protected async Task<T> ExecuteWithRateLimitHandlingAsync<T>(Func<Task<T>> apiCall)
-    {
-        try
-        {
-            return await apiCall();
-        }
-        catch (Octokit.RateLimitExceededException ex)
-        {
-            Log.Warning(ex, RateLimitLogMessage, ex.Reset);
-            throw new PipelineRateLimitExceededException(ex.Reset, ex);
-        }
-        catch (AbuseException ex)
-        {
-            var resetAt = ex.RetryAfterSeconds.HasValue
-                ? _timeProvider.GetUtcNow().AddSeconds(ex.RetryAfterSeconds.Value)
-                : _timeProvider.GetUtcNow().Add(DefaultRateLimitWait);
-            Log.Warning(ex, RateLimitLogMessage, resetAt);
-            throw new PipelineRateLimitExceededException(resetAt, ex);
-        }
-    }
-
-    /// <summary>
-    /// Executes a void-returning Octokit API call with consistent rate limit exception handling.
-    /// </summary>
-    protected async Task ExecuteWithRateLimitHandlingAsync(Func<Task> apiCall)
-    {
-        try
-        {
-            await apiCall();
-        }
-        catch (Octokit.RateLimitExceededException ex)
-        {
-            Log.Warning(ex, RateLimitLogMessage, ex.Reset);
-            throw new PipelineRateLimitExceededException(ex.Reset, ex);
-        }
-        catch (AbuseException ex)
-        {
-            var resetAt = ex.RetryAfterSeconds.HasValue
-                ? _timeProvider.GetUtcNow().AddSeconds(ex.RetryAfterSeconds.Value)
-                : _timeProvider.GetUtcNow().Add(DefaultRateLimitWait);
-            Log.Warning(ex, RateLimitLogMessage, resetAt);
-            throw new PipelineRateLimitExceededException(resetAt, ex);
-        }
     }
 
     /// <inheritdoc />

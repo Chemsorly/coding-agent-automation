@@ -491,6 +491,14 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** auto-approval after a clean review (possible later); fully autonomous decomposition; a limit of 5 (fragments the work) or 20 and more (no evidence).
 **Revisit when:** outcomes from 50 or more sub-issues show errors rising with file count, or auto-approval is built.
 
+### Epic review: the third phase of the epic flow, when all sub-issues are closed
+<!-- 2026-12-28 -->
+**Rule:** Phase 2 ends with `agent:state:epic`. The loop reads the sub-issues of such epics on each poll and starts one review when all are closed. It judges the merged code against the epic's goals. The outcome follows from the goals, not from the agent's word: all met gives `agent:state:done`, anything else `agent:state:review`. With missing sub-issues, the review's comment is the new plan, and `agent:epic-approved` creates them. `DecompositionEnabled` is the only switch. The platform never closes the epic.
+**Why:** Finished sub-issues do not add up to a finished epic, and nobody looks at what lies between them. The label only remembers that the epic was not reviewed since, so waiting costs no model call. The epic flow already has the plan, the human gate and the issue creation.
+**Accepting:** a sub-issue closed without being built counts as closed; its goal then shows as missing. A person sets a state label for an epic split by hand.
+**Not:** a mode of the triage run (built first and removed: another feature's switch, page and result); a review of the pull requests one by one; a schedule; a setting; sub-issues read from the epic's text.
+**Revisit when:** most reviews find nothing.
+
 ### Sub-issues are linked to their epic natively where the platform supports it
 <!-- 2026-12-11; GitLab links 2026-12-27 -->
 **Rule:** After phase 2 creates a sub-issue, the hub links it to the epic: as a native sub-issue on GitHub, as an issue link on GitLab, also across repositories. The link is best-effort: a failure is logged and never fails or repeats the creation. Only decomposition runs link. An epic's parts are read from these links alone. On GitLab, whose links have no direction, a part is a linked issue with `agent:generated`, and the epic is the only linked issue without it.

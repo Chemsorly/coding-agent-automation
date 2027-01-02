@@ -448,6 +448,20 @@ public class KiroCliAgentProviderTests
     [Theory]
     [InlineData(null, null)]
     [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData("auto", null)]
+    [InlineData("AUTO", null)]
+    [InlineData(" auto ", null)]
+    [InlineData(" claude-sonnet-4.6 ", "claude-sonnet-4.6")]
+    public void CreateRunConfiguration_PassesOnlyAModelTheOperatorChose(string? model, string? expected)
+    {
+        KiroCliAgentProvider.CreateRunConfiguration("/usr/bin/fake-kiro-cli", model, null)
+            .Model.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
     [InlineData("default", null)] // the provider form's old pre-fill: kiro-cli 2.29 knows no such agent
     [InlineData(" Default ", null)]
     [InlineData(" reviewer ", "reviewer")]

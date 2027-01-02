@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace CodingAgent.Pipeline.Models;
 
 /// <summary>
@@ -29,6 +31,13 @@ public static class AgentToolCatalog
 {
     /// <summary>The model or effort value that leaves the choice to the tool.</summary>
     public const string Auto = "auto";
+
+    /// <summary>
+    /// True when <paramref name="value"/> is null, blank, or <see cref="Auto"/>, ignoring surrounding whitespace and case.
+    /// </summary>
+    public static bool IsAutoOrBlank([NotNullWhen(false)] string? value) =>
+        string.IsNullOrWhiteSpace(value)
+        || string.Equals(value.Trim(), Auto, StringComparison.OrdinalIgnoreCase);
 
     public static readonly AgentTool Kiro = new(
         JobTemplateProviderType.Kiro,
