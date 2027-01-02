@@ -10,6 +10,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using ILogger = Serilog.ILogger;
 
 namespace CodingAgent.Web.UnitTests.Services;
@@ -130,7 +133,101 @@ public sealed class RunLifecycleManagerDbTransitionTests
         item.CompletedAt.Should().NotBeNull();
     }
 
+    // ── CompleteRunAsync transition logging ───────────────────────────────
+
+    [Fact]
+    public async Task CompleteRunAsync_ItemAlreadySucceeded_LogsNoWarning()
+    {
+        var sink = new CollectingSink();
+        var manager = CreateManagerWithSink(sink);
+        var runId = Guid.NewGuid();
+        await SeedWorkItemAndRunAsync(runId, WorkItemStatus.Succeeded);
+
+        await manager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded);
+
+        var debugEvents = sink.Events
+            .Where(e => e.Level == LogEventLevel.Debug && e.Properties.ContainsKey("Status"))
+            .ToList();
+        debugEvents.Should().ContainSingle();
+        var status = debugEvents[0].Properties["Status"].Should().BeOfType<ScalarValue>().Subject;
+        status.Value!.ToString().Should().Be("Succeeded");
+        sink.Events.Where(e => e.Level == LogEventLevel.Warning).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CompleteRunAsync_ItemAlreadyCancelled_WarnsWithTheRealStatus()
+    {
+        var sink = new CollectingSink();
+        var manager = CreateManagerWithSink(sink);
+        var runId = Guid.NewGuid();
+        await SeedWorkItemAndRunAsync(runId, WorkItemStatus.Cancelled);
+
+        await manager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded);
+
+        var warningsWithCurrentStatus = sink.Events
+            .Where(e => e.Level == LogEventLevel.Warning && e.Properties.ContainsKey("CurrentStatus"))
+            .ToList();
+        warningsWithCurrentStatus.Should().ContainSingle();
+        var currentStatus = warningsWithCurrentStatus[0].Properties["CurrentStatus"].Should().BeOfType<ScalarValue>().Subject;
+        currentStatus.Value.Should().NotBeNull();
+        currentStatus.Value!.ToString().Should().Be("Cancelled");
+    }
+
+    private RunLifecycleManager CreateManagerWithSink(CollectingSink sink)
+    {
+        var logger = new LoggerConfiguration()
+            .MinimumLevel.Debug()
+            .WriteTo.Sink(sink)
+            .CreateLogger();
+        var fallbackService = new WorkItemFallbackTransitionService(
+            _transitionService, NullLogger<WorkItemFallbackTransitionService>.Instance);
+
+        return new RunLifecycleManager(new RunLifecycleManagerDependencies(
+            _runService,
+            _mockHistoryService.Object,
+            _registry,
+            _mockLabelService.Object,
+            logger,
+            WorkItemFallbackTransition: fallbackService));
+    }
+
+    private async Task SeedWorkItemAndRunAsync(Guid runId, WorkItemStatus status)
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.WorkItems.Add(new WorkItemEntity
+            {
+                Id = runId,
+                IssueIdentifier = "owner/repo#1",
+                IssueProviderConfigId = "ip-1",
+                Status = status,
+                TaskType = WorkItemTaskType.Implementation,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var run = new PipelineRun
+        {
+            RunId = runId.ToString(),
+            IssueIdentifier = "owner/repo#1",
+            IssueTitle = "Test completed transition logging",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            RunType = PipelineRunType.Implementation,
+            CurrentStep = PipelineStep.Completed
+        };
+        _runService.AddRun(run);
+    }
+
     // ── Test infrastructure ───────────────────────────────────────────────
+
+    private sealed class CollectingSink : ILogEventSink
+    {
+        public List<LogEvent> Events { get; } = new();
+
+        public void Emit(LogEvent logEvent) => Events.Add(logEvent);
+    }
 
     private sealed class InMemoryPipelineDbContext : PipelineDbContext
     {

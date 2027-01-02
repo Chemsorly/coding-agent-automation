@@ -518,10 +518,13 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
             if (result)
                 return status;
 
-            _logger.Warning(
-                "RunLifecycleManager: WorkItem {WorkItemId} transition to {Status} rejected (may already be terminal)",
-                workItemId, status);
             var current = await _workItemFallbackTransition.GetCurrentStatusAsync(workItemId, ct);
+            if (current == status)
+                _logger.Debug("RunLifecycleManager: WorkItem {WorkItemId} is already {Status}", workItemId, status);
+            else
+                _logger.Warning(
+                    "RunLifecycleManager: WorkItem {WorkItemId} transition to {Status} rejected, it is {CurrentStatus}",
+                    workItemId, status, current);
             return current is WorkItemStatus.Succeeded or WorkItemStatus.Failed or WorkItemStatus.Cancelled
                 ? current.Value
                 : status;
