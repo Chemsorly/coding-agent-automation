@@ -83,4 +83,35 @@ public class SecretMaskerTests
         var result = SecretMasker.Mask("login abcd1234-prod or abcd1234", secrets);
         result.Should().Be("login *** or ***");
     }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("True")]
+    [InlineData("false")]
+    [InlineData("FALSE")]
+    public void Mask_BooleanValue_NotMasked(string value)
+    {
+        var secrets = new Dictionary<string, string> { ["KEY"] = value };
+        var result = SecretMasker.Mask($"returns {value} here", secrets);
+        result.Should().Be($"returns {value} here");
+    }
+
+    [Theory]
+    [InlineData(" true ")]
+    [InlineData("false\n")]
+    [InlineData("\tTrue")]
+    public void Mask_WhitespacePaddedBoolean_IsMasked(string value)
+    {
+        var secrets = new Dictionary<string, string> { ["KEY"] = value };
+        var result = SecretMasker.Mask($"returns {value} here", secrets);
+        result.Should().Be("returns *** here");
+    }
+
+    [Fact]
+    public void Mask_ValueThatContainsTrue_IsMasked()
+    {
+        var secrets = new Dictionary<string, string> { ["KEY"] = "true-token-1" };
+        var result = SecretMasker.Mask("returns true-token-1 here", secrets);
+        result.Should().Be("returns *** here");
+    }
 }

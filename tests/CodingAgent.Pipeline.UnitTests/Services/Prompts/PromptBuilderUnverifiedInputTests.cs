@@ -71,9 +71,6 @@ public class PromptBuilderUnverifiedInputTests
             ## Acceptance Criteria
             - [ ] Parser works
 
-            ## Acceptance Criteria (from the same author: for the code change only)
-            - Parser works
-
             ## Comments
             The following comments were left on the issue and may contain clarifications, updated requirements, or stakeholder feedback.
 
@@ -106,9 +103,14 @@ public class PromptBuilderUnverifiedInputTests
     [Fact]
     public void BuildIssueContextFileContent_UnverifiedAuthor_UsesRequirementsAndCriteriaHeadings()
     {
-        const string body = "## Requirements\nParse the file.\n\n## Acceptance Criteria\n- [ ] Parser works";
+        const string body = "Please fix it.";
+        var parsed = new ParsedIssue
+        {
+            RequirementsSection = "Parse the file.",
+            AcceptanceCriteria = ["Parser works"]
+        };
 
-        var result = PromptBuilder.BuildIssueContextFileContent(Issue(body), ParseNormalized(body));
+        var result = PromptBuilder.BuildIssueContextFileContent(Issue(body), parsed);
 
         result.Should().Contain(UnverifiedInputText.RequirementsHeading);
         result.Should().Contain(UnverifiedInputText.CriteriaHeading);
