@@ -18,9 +18,10 @@
 @inject NavigationManager Nav
 @inject CurrentAccess Access
 @inject IAccessGuard Guard
+@inject PipelineNames Pipelines
 
 @*
-    Run Page — the deep-linkable run detail (see docs/frontend-redesign-handoff.md).
+    Run Page — the deep-linkable run detail.
     Data: IUiRunClient.GetRunAsync(Guid) → UiRunDetail (the run and the agent profile, model and effort it ran with).
     Every field shown is a real property on the summary (tokens, cost, cache, phase
     breakdown, review findings, feedback). This page replaced the old run-detail modal and
@@ -173,6 +174,13 @@
                     }
                 </div>
                 <div class="cockpit-detail-item"><div class="k">Initiated by</div><div class="v">@InitiatedByConstants.ToDisplayString(run.InitiatedBy, run.RunMode)</div></div>
+                @if (Pipelines.ForRun(run) is not null || !string.IsNullOrEmpty(run.ProjectName))
+                {
+                    <div class="cockpit-detail-item" data-testid="run-pipeline">
+                        <div class="k">Pipeline</div>
+                        <div class="v"><PipelineLabel Pipeline="Pipelines.ForRun(run)" ProjectName="@run.ProjectName" ShowProject="true" /></div>
+                    </div>
+                }
                 @{
                     var _runUsage = RunUsage.From(run);
                 }
@@ -628,7 +636,7 @@
     {
         var model = run.ModelName ?? _agent?.Model;
         if (_agent?.ProfileName is { } profile)
-            return $"{profile} · {model ?? "auto"} · effort {_agent.Effort ?? "auto"}";
+            return $"{profile} · {model ?? AgentToolCatalog.Auto} · effort {_agent.Effort ?? AgentToolCatalog.Auto}";
         return model is null ? "—" : $"— · {model}";
     }
 
@@ -699,6 +707,7 @@
         try
         {
             await LoadRunDetailAsync(id);
+            await Pipelines.LoadAsync(_cts.Token);
             await LoadMaxRetriesAsync();
             await LoadDiagnosisAsync();
         }

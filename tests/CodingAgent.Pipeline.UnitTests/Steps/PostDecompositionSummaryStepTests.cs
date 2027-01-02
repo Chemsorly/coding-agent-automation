@@ -9,7 +9,7 @@ namespace CodingAgent.Pipeline.UnitTests.Steps;
 
 /// <summary>
 /// Unit tests for <see cref="PostDecompositionSummaryStep"/>.
-/// Tests all-failed → error, partial → done, zero attempted → error, and summary post failure handling.
+/// Tests all-failed → error, partial → epic, zero attempted → error, and summary post failure handling.
 /// Feature: 027-epic-decomposition-pipeline, Requirements: 10.3, 10.4, 10.6
 /// </summary>
 public class PostDecompositionSummaryStepTests
@@ -54,7 +54,7 @@ public class PostDecompositionSummaryStepTests
     };
 
     [Fact]
-    public async Task ExecuteAsync_AllSucceeded_SwapsLabelToDone()
+    public async Task ExecuteAsync_AllSucceeded_SwapsLabelToEpic()
     {
         var results = new List<SubIssueCreationResult>
         {
@@ -74,7 +74,7 @@ public class PostDecompositionSummaryStepTests
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
         result.Should().Be(StepResult.Continue);
-        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.Done, It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.EpicInProgress, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public class PostDecompositionSummaryStepTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_PartialSuccess_SwapsLabelToDone()
+    public async Task ExecuteAsync_PartialSuccess_SwapsLabelToEpic()
     {
         var results = new List<SubIssueCreationResult>
         {
@@ -143,7 +143,7 @@ public class PostDecompositionSummaryStepTests
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
         result.Should().Be(StepResult.Continue);
-        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.Done, It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.EpicInProgress, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -167,7 +167,7 @@ public class PostDecompositionSummaryStepTests
 
         // Should still succeed (non-fatal) and swap label
         result.Should().Be(StepResult.Continue);
-        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.Done, It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.EpicInProgress, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -266,9 +266,9 @@ public class PostDecompositionSummaryStepTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_WithSkippedByCap_OutcomeLabelIsDone_NotError()
+    public async Task ExecuteAsync_WithSkippedByCap_OutcomeLabelIsEpic_NotError()
     {
-        // One created, two skipped by cap → outcome should be Done (not Error)
+        // One created, two skipped by cap → outcome should be Epic (not Error)
         var results = new List<SubIssueCreationResult>
         {
             new() { Title = "Issue 1", Success = true, Identifier = "101", Url = "https://github.com/test/101" },
@@ -288,8 +288,8 @@ public class PostDecompositionSummaryStepTests
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
         result.Should().Be(StepResult.Continue);
-        // Label should be Done, not Error — skipped-by-cap does not trigger error
-        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.Done, It.IsAny<CancellationToken>()), Times.Once);
+        // Label should be Epic, not Error — skipped-by-cap does not trigger error
+        _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.EpicInProgress, It.IsAny<CancellationToken>()), Times.Once);
         _issueOps.Verify(x => x.SwapLabelAsync("50", AgentLabels.Error, It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -343,6 +343,35 @@ public class PostDecompositionSummaryStepTests
         capturedBody.Should().NotBeNull();
         capturedBody.Should().Contain("⏭️ Not created (cap)");
         capturedBody.Should().Contain("Issue 2");
+    }
+
+    [Fact]
+    public void Summary_SaysThatAReviewFollows_OnlyWhenSomethingWasCreated()
+    {
+        var created = new List<SubIssueCreationResult>
+        {
+            new() { Title = "Issue 1", Success = true, Identifier = "101", Url = "https://github.com/test/101" }
+        };
+        var failed = new List<SubIssueCreationResult>
+        {
+            new() { Title = "Issue 1", Success = false, FailureReason = "API error" }
+        };
+        var mixed = new List<SubIssueCreationResult>
+        {
+            new() { Title = "Issue 1", Success = true, Identifier = "101", Url = "https://github.com/test/101" },
+            new() { Title = "Issue 2", Success = false, FailureReason = "API error" }
+        };
+
+        var withCreation = PostDecompositionSummaryStep.FormatSummaryComment(created, 1, 1, 0);
+        var partialCreation = PostDecompositionSummaryStep.FormatSummaryComment(mixed, 2, 1, 1);
+        var withoutCreation = PostDecompositionSummaryStep.FormatSummaryComment(failed, 1, 0, 1);
+        var zeroAttempted = PostDecompositionSummaryStep.FormatSummaryComment([], 0, 0, 0);
+        const string sentence = "_When every sub-issue is closed, the epic is reviewed against its goals. To skip that, close the epic or replace `agent:state:epic` with `agent:state:done`._";
+
+        withCreation.Should().Contain(sentence);
+        partialCreation.Should().Contain(sentence);
+        withoutCreation.Should().NotContain(sentence);
+        zeroAttempted.Should().NotContain(sentence);
     }
 
     // ── Cell escaping ─────────────────────────────────────────────────────

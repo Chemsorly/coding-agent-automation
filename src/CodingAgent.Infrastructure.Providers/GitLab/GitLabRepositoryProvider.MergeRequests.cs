@@ -845,7 +845,7 @@ public partial class GitLabRepositoryProvider
     }
 
     /// <summary>
-    /// Retrieves review comments from MR discussions, filtering out pipeline-generated comments.
+    /// Retrieves review comments from MR discussions, filtering out pipeline-generated comments and system notes.
     /// Returns up to 50 comments ordered by creation date, via <see cref="SharedPrOperations.FinalizeReviewComments"/>.
     /// </summary>
     private async Task<IReadOnlyList<PullRequestReviewComment>> GetMergeRequestReviewCommentsAsync(
@@ -863,7 +863,7 @@ public partial class GitLabRepositoryProvider
 
             var verifier = new AuthorVerifier(this);
             var projected = new List<PullRequestReviewComment>();
-            foreach (var n in discussions.SelectMany(d => d.Notes ?? Enumerable.Empty<MergeRequestComment>()))
+            foreach (var n in discussions.SelectMany(d => d.Notes ?? Enumerable.Empty<MergeRequestComment>()).Where(n => !n.System))
             {
                 projected.Add(new PullRequestReviewComment
                 {
