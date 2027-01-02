@@ -12,6 +12,7 @@
 @inject BlockedIssuesService BlockedIssues
 @inject CockpitState State
 @inject NavigationManager Nav
+@inject PipelineNames Pipelines
 
 @*
     Attention — things that may need a human (see docs/frontend-redesign-handoff.md).
@@ -112,7 +113,7 @@
                     <div class="cockpit-run-row" data-testid="attention-row-@r.IssueIdentifier" @onclick="() => OpenRun(r.RunId)">
                         <div style="min-width: 0;">
                             <div style="font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@FormatRunTitle(r)</div>
-                            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">@sec.Subline(r)</div>
+                            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">@Pipelines.PrefixFor(r)@sec.Subline(r)</div>
                         </div>
                         <span style="display: inline-flex; align-items: center; gap: 12px; flex-shrink: 0;">
                             @if (!string.IsNullOrEmpty(r.IssueUrl))
@@ -212,7 +213,7 @@
 
     protected override void OnInitialized() => State.OnProjectChanged += HandleProjectChanged;
 
-    protected override async Task OnInitializedAsync() => await LoadAsync();
+    protected override async Task OnInitializedAsync() => await Task.WhenAll(LoadAsync(), Pipelines.LoadAsync(_cts.Token));
 
     // Kick off the blocked-issues query only after the run-based sections have rendered, so the live
     // provider calls never delay the page's first paint.

@@ -5,6 +5,7 @@ using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.Ui;
 using CodingAgent.Web.UnitTests.Auth;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
@@ -42,6 +43,7 @@ public class AttentionMcpSectionComponentTests : BunitContext
         Services.AddSingleton<CockpitState>();
 
         Services.AddSingleton(_mockRunHistory.Object);
+        Services.AddPipelineNames();
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
