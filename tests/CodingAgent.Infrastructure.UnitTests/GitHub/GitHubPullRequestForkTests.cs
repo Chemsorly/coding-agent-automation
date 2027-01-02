@@ -18,7 +18,6 @@ public class GitHubPullRequestForkTests : WireMockTestBase
     private const long ForkRepoId = 2;
 
     private static string PullPath(int number) => ApiPath($"/repos/{Owner}/{Repo}/pulls/{number}");
-    private static string IssuesPath => ApiPath($"/repos/{Owner}/{Repo}/issues");
 
     private GitHubRepositoryProvider CreateProvider() =>
         new(new GitHubConnectionInfo(Server.Url!, Owner, Repo), Token, "main");
