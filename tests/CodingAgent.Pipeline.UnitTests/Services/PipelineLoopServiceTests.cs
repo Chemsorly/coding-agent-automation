@@ -2273,6 +2273,25 @@ public class PipelineLoopServiceTests : IAsyncDisposable
             Times.Never);
     }
 
+    [Fact]
+    public async Task Cycle_WaitsForAFreshPoll_ForAWaitingItemCreatedJustNow()
+    {
+        SetupImplementationOnlyTemplateWithAReworkPr();
+        // PR 7 is absent from the poll, but its item was queued "now": only the next cycle's poll may judge it.
+        var young = PendingRework("7") with { CreatedAt = DateTimeOffset.UtcNow };
+        var sweep = new Mock<IWorkItemSweepClient>();
+        sweep.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([young]);
+        sweep.Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _loopService = CreateSweepingService(sweep.Object);
+
+        await RunOneCycleAsync(_loopService);
+
+        sweep.Verify(c => c.PostStatusAsync(young.Id, It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            Times.Never, "the cycle's poll must not judge an item created just before it");
+    }
+
     [Theory]
     [InlineData(true, true, false)]
     [InlineData(true, false, true)]
@@ -2309,7 +2328,7 @@ public class PipelineLoopServiceTests : IAsyncDisposable
         IssueIdentifier = prNumber,
         IssueProviderConfigId = ReworkRepoId,
         TaskType = WorkItemTaskType.Rework,
-        CreatedAt = DateTimeOffset.UtcNow,
+        CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
         AgentSelector = "",
         RetryCount = 0,
         TimeoutSeconds = 3600
