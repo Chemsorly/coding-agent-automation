@@ -1,5 +1,7 @@
 using CodingAgent.Web.Auth;
+using CodingAgent.Contracts.Ui;
 using CodingAgent.Web.UnitTests.Auth;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using AwesomeAssertions;
 using Bunit;
 using CodingAgent.Api.Client;
@@ -8,6 +10,7 @@ using CodingAgent.Web.Ui;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 using Moq;
 
@@ -57,6 +60,7 @@ public class OverviewComponentTests : BunitContext
         Services.AddSingleton(mockWorkItems.Object);
         Services.AddSingleton<CodingAgent.Web.Ui.IUiLoopClient>(new CodingAgent.Web.UnitTests.TestUtilities.FakeUiLoopClient());
         Services.AddSingleton(new CockpitState());
+        Services.AddPipelineNames();
         // IJSRuntime is required by RefreshBar (injected via @inject IJSRuntime JS).
         Services.AddSingleton(Mock.Of<IJSRuntime>());
     }
@@ -501,6 +505,66 @@ public class OverviewComponentTests : BunitContext
         var cut = Render<Overview>();
 
         GetStatValue(cut, "Queue").Should().Be("100+");
+    }
+
+    // ── Issue #5233 — pipeline names on the run lists ──────────────────────
+
+    [Fact]
+    public void RunLists_NameThePipelineOfEachRun()
+    {
+        var active = new PipelineRunSummary
+        {
+            RunId = "active-run",
+            IssueIdentifier = "1",
+            IssueTitle = "Active issue",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = PipelineStep.GeneratingCode,
+            StartedAtOffset = DateTimeOffset.UtcNow,
+            AgentId = "agent-a",
+            IssueProviderConfigId = "ip-a",
+        };
+        var recent = new PipelineRunSummary
+        {
+            RunId = "recent-run",
+            IssueIdentifier = "2",
+            IssueTitle = "Recent issue",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = PipelineStep.Completed,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-10),
+            CompletedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            AgentId = "agent-b",
+            IssueProviderConfigId = "ip-b",
+        };
+        RegisterOverviewServices(EmptyAgentsMock(), HistoryMock([active, recent]));
+        Services.AddPipelineNames(
+            new UiPipelineName("t-a", "alpha-api", true, "Alpha", "ip-a", "rp-a"),
+            new UiPipelineName("t-b", "beta-api", true, "Beta", "ip-b", "rp-b"));
+
+        var cut = Render<Overview>();
+
+        var activeRow = cut.FindAll(".cockpit-run-row").Single(r => r.TextContent.Contains("Active issue"));
+        activeRow.QuerySelector(".mono")!.TextContent.Should().Be("alpha-api · agent-a · Generating Code");
+        var recentRow = cut.FindAll(".cockpit-run-row").Single(r => r.TextContent.Contains("Recent issue"));
+        recentRow.QuerySelector(".mono")!.TextContent.Should().Be("beta-api · agent-b");
+    }
+
+    [Fact]
+    public async Task Overview_LoadsPipelineNamesWithThePageCancellationToken()
+    {
+        CancellationToken? received = null;
+        var config = new Mock<IUiConfigClient>();
+        config.Setup(c => c.GetPipelineNamesAsync(It.IsAny<CancellationToken>()))
+            .Callback<CancellationToken>(ct => received = ct)
+            .ReturnsAsync(Array.Empty<UiPipelineName>());
+        RegisterOverviewServices(EmptyAgentsMock());
+        Services.AddSingleton(new PipelineNames(config.Object, NullLogger<PipelineNames>.Instance));
+
+        var cut = Render<Overview>();
+
+        received.Should().NotBeNull();
+        received!.Value.IsCancellationRequested.Should().BeFalse();
+        await DisposeComponentsAsync();
+        received.Value.IsCancellationRequested.Should().BeTrue();
     }
 
     // ── helpers ────────────────────────────────────────────────────────────
