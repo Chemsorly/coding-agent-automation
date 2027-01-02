@@ -293,6 +293,37 @@ public class ConsolidationProviderResolverTests
         await act.Should().ThrowAsync<ArgumentException>().WithMessage("*projectId*");
     }
 
+    [Fact]
+    public async Task ResolveRefactoring_GitLabIssueProvider_WithToken_ConstructsProvider()
+    {
+        using var gitHubStub = StartGitHubStubReturningNotFound();
+        var resolver = CreateResolver();
+        var repoConfig = CreateProviderConfig(ProviderKind.Repository, "GitHub", RepositoryRole.Work,
+            new Dictionary<string, string>
+            {
+                [ProviderSettingKeys.ApiUrl] = gitHubStub.Url!,
+                [ProviderSettingKeys.Owner] = "test",
+                [ProviderSettingKeys.Repo] = "work",
+                [ProviderSettingKeys.BaseBranch] = "main",
+                [ProviderSettingKeys.Token] = "fake"
+            });
+        var agentConfig = CreateProviderConfig(ProviderKind.Agent, "KiroCli");
+        var issueConfig = CreateProviderConfig(ProviderKind.Issue, "GitLab", settings:
+            new Dictionary<string, string>
+            {
+                [ProviderSettingKeys.Token] = "glpat-fake",
+                [ProviderSettingKeys.ProjectId] = "123"
+            });
+        var job = CreateJob(ConsolidationRunType.RefactoringDetection, [repoConfig, agentConfig, issueConfig]);
+
+        var act = () => resolver.ResolveRefactoringProvidersAsync(job, CancellationToken.None);
+        var ex = await Record.ExceptionAsync(act);
+
+        ex.Should().NotBeNull("the stubbed repository validation fails after the issue provider is constructed");
+        ex.Should().NotBeAssignableTo<ArgumentException>(
+            "a token under 'token' must satisfy the GitLab issue provider configuration");
+    }
+
     // ── Refactoring — Proxy-based token refresh (issue #2620) ────────────
 
     /// <summary>
