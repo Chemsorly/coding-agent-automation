@@ -541,7 +541,10 @@ public static partial class PromptBuilder
 
         sb.AppendLine();
 
-        if (!string.IsNullOrWhiteSpace(parsed.RequirementsSection))
+        // The description already holds the parsed sections, and every agent of a run reads this file;
+        // write a section only when the description does not contain its text.
+        if (!string.IsNullOrWhiteSpace(parsed.RequirementsSection)
+            && !description.Contains(parsed.RequirementsSection, StringComparison.Ordinal))
         {
             sb.AppendLine(ParsedSectionHeading(issue, descriptionIsReport,
                 "## Requirements", UnverifiedInputText.RequirementsHeading, UnverifiedInputText.ReportRequirementsHeading));
@@ -549,7 +552,8 @@ public static partial class PromptBuilder
             sb.AppendLine();
         }
 
-        if (parsed.AcceptanceCriteria.Count > 0)
+        if (parsed.AcceptanceCriteria.Count > 0
+            && parsed.AcceptanceCriteria.Any(c => c is null || !description.Contains(c, StringComparison.Ordinal)))
         {
             sb.AppendLine(ParsedSectionHeading(issue, descriptionIsReport,
                 "## Acceptance Criteria", UnverifiedInputText.CriteriaHeading, UnverifiedInputText.ReportCriteriaHeading));
@@ -977,6 +981,7 @@ public static partial class PromptBuilder
         sb.AppendLine($"Refer to `{AgentWorkspacePaths.IssueContextFilePath}` for the full issue description and comments.");
         sb.AppendLine();
         sb.AppendLine(PipelineConstants.GitRestrictionShort);
+        sb.AppendLine(PipelineConstants.GateIntegrityRule);
 
         return sb.ToString().TrimEnd();
     }
@@ -1015,6 +1020,7 @@ public static partial class PromptBuilder
             - Follow the conventions of the code around your change. Update or add tests when the behaviour changes.
             - If a request is unclear, contradicts another one or would break something, leave the code as it is and say why in the summary.
             - Check that the code compiles and the affected tests pass.
+            - Fix the cause, not the check. Unless a comment asks for exactly that, do not add or widen exclusions, suppressions or ignore rules, do not skip, disable or delete tests, and do not change the expected value of an existing test to match new output. If a check cannot pass without this, leave it failing and say why in the summary.
             - {PipelineConstants.GitRestrictionShort}
 
             ## Summary

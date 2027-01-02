@@ -8,7 +8,7 @@ See also: [Pipeline Orchestration](pipeline-orchestration.md) for the internal s
 
 You add some `agent:*` labels to start or approve work. The pipeline sets the others:
 
-- **`agent:state:*`** shows where the work stands. Only the pipeline sets these labels. You remove one when you want to start again.
+- **`agent:state:*`** shows where the work stands. Only the pipeline sets these labels, except `agent:state:epic`, which a person may also set on an epic split by hand or to have an epic reviewed again. You remove one when you want to start again.
 - **`agent:generated`** marks an issue the pipeline created. It stays on the issue next to the other labels.
 
 **Labels you add:**
@@ -26,7 +26,7 @@ You add some `agent:*` labels to start or approve work. The pipeline sets the ot
 | Label | Color | Meaning | Terminal? |
 |-------|-------|---------|-----------|
 | `agent:state:in-progress` | 🔵 Blue | Pipeline is actively working on this issue | No |
-| `agent:state:epic` | 🟣 Purple | The epic's sub-issues are being built | No |
+| `agent:state:epic` | 🟣 Purple | The epic's sub-issues are being built. When all are closed, the epic is reviewed. The only state label you may set yourself: on an epic you split by hand, or to have an epic reviewed again. Replace the other status label with it | No |
 | `agent:state:review` | 🟡 Yellow | The result waits for you: a decomposition plan to approve, or a root cause analysis with issue drafts to review in the app. The latest comment says which, and which label to set next | Yes |
 | `agent:state:done` | 🔵 Blue | Pipeline completed, PR awaiting review | Yes |
 | `agent:state:error` | 🔴 Red | Pipeline failed (build errors, timeout, etc.) | Yes |
@@ -130,9 +130,12 @@ If the user wants a fresh run instead of rework, they close the existing PR firs
 6. **User** reviews the proposed sub-issues on GitHub
 7. **User** approves by swapping label to `agent:epic-approved`, OR requests changes by posting a comment and swapping back to `agent:epic`
 8. **Pipeline** picks up the approved epic, generates full sub-issue descriptions, creates GitHub issues sequentially with dependency resolution
-9. **Pipeline** posts a summary comment listing created sub-issues, swaps label to `agent:state:done`
+9. **Pipeline** posts a summary comment listing created sub-issues, swaps label to `agent:state:epic`
+10. **Pipeline** waits until every linked sub-issue is closed, then reviews the merged code against the epic's goals
+11. **Pipeline** posts the review comment and swaps label to `agent:state:done` when every goal is met, otherwise to `agent:state:review` with proposed missing sub-issues
+12. **User** can approve the proposed missing sub-issues with `agent:epic-approved` (they are created and the epic returns to `agent:state:epic`), or request another review by commenting and replacing the status label with `agent:state:epic`
 
-If either phase fails, the label is swapped to `agent:state:error`. The user can retry by removing `agent:state:error` and adding `agent:epic` (re-runs Phase 1) or `agent:epic-approved` (re-runs Phase 2 only).
+If any phase fails, the label is swapped to `agent:state:error`. The user can retry by removing `agent:state:error` and adding `agent:epic` (re-runs Phase 1), `agent:epic-approved` (re-runs Phase 2 only) or `agent:state:epic` (re-runs Phase 3).
 
 ### Cross-Repository Epic Decomposition
 
@@ -195,7 +198,7 @@ When the pipeline loop is active, it polls for `agent:next` issues automatically
 - Issues with `agent:state:error` or `agent:state:needs-refinement` are **skipped** (even if they also have `agent:next`)
 - Runs execute in parallel, each in its own Kubernetes Job. Each poll cycle dispatches up to `closedLoopMaxRunsPerCycle` items (0 = no limit). How many run at once is capped by the agent limits, per job template and for all agents, set in the Helm chart and lowered under Settings → Agents → Capacity (see [Configuration — Agent Capacity](configuration.md#agent-capacity)), and by the available credential PVCs; chats count toward the limits too. Decomposition is additionally capped by `MaxConcurrentDecompositions`. Work beyond that capacity waits in the queue (Work page) until a slot frees up
 - Configurable poll interval and max runs per cycle. When every enabled template has failed `closedLoopMaxConsecutivePollFailures` polls in a row (default 5), the loop pauses for `closedLoopCircuitBreakerCooldown` (default 5 minutes) or until someone resumes it
-- To take queued work back out, remove the label that queued it: `agent:next` from the issue or pull request, `agent:epic` or `agent:epic-approved` from an epic, `agent:triage` from a triage issue. The label is checked right before the run starts. When it is gone, the work leaves the queue, no agent starts, the run shows as cancelled with the reason in the run history, and the pipeline changes no label. A review whose pull request was closed leaves the queue the same way. Put the label back to queue the work again; the loop takes it once five minutes have passed since it left the queue. Work queued by hand (dispatch drawers, Work backlog, re-dispatch) needs no label: remove it on the Work page
-- When `DecompositionEnabled` is true on a template, the loop also polls for `agent:epic` and `agent:epic-approved` issues and dispatches them for decomposition
+- To take queued work back out, remove the label that queued it: `agent:next` from the issue or pull request, `agent:epic`, `agent:epic-approved` or `agent:state:epic` from an epic, `agent:triage` from a triage issue. The label is checked right before the run starts. When it is gone, the work leaves the queue, no agent starts, the run shows as cancelled with the reason in the run history, and the pipeline changes no label. A review whose pull request was closed leaves the queue the same way. Put the label back to queue the work again; the loop takes it once five minutes have passed since it left the queue. Work queued by hand (dispatch drawers, Work backlog, re-dispatch) needs no label: remove it on the Work page
+- When `DecompositionEnabled` is true on a template, the loop also polls for `agent:epic` and `agent:epic-approved` issues and dispatches them for decomposition, and polls for `agent:state:epic` epics whose sub-issues are all closed and dispatches them for review
 - When a project has an `EpicIssueProviderId` configured, the loop also polls that provider for epics and queues them with the project's first decomposition-enabled template, oldest first, in the same round-robin (see [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-epics-and-project-epics))
 - When `TriageEnabled` is true on a template, the loop also polls its tracker for `agent:triage` issues; a project's epic tracker is polled for them too, run by the project's first triage-enabled template. By default, triage is dispatched before all other work types (before Review, Decomposition, and Implementation; the order is the `dispatchOrder` setting, see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)), with no concurrency cap of its own; triage runs count toward the job template and all-agents limits (see [Triage](triage.md))

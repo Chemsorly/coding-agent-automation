@@ -367,63 +367,33 @@ public partial class AgentCoding : IDisposable
 
     private async Task DrawerPrevPage()
     {
-        if (_drawerPage > 1 && _drawerTemplate != null)
-        {
-            var error = await PageService.LoadDrawerIssuesAsync(_drawerTemplate, _drawerPage - 1);
-            if (error != null) _errorMessage = error;
-            else _ = CheckDrawerDependenciesInBackground(_drawerTemplate);
-        }
+        var error = await PageService.DrawerPrevPageAsync(() => InvokeAsync(StateHasChanged));
+        if (error != null) _errorMessage = error;
     }
 
     private async Task DrawerNextPage()
     {
-        if (_drawerHasMore && _drawerTemplate != null)
-        {
-            var error = await PageService.LoadDrawerIssuesAsync(_drawerTemplate, _drawerPage + 1);
-            if (error != null) _errorMessage = error;
-            else _ = CheckDrawerDependenciesInBackground(_drawerTemplate);
-        }
+        var error = await PageService.DrawerNextPageAsync(() => InvokeAsync(StateHasChanged));
+        if (error != null) _errorMessage = error;
     }
 
     private async Task DrawerToggleLabel(string label)
     {
-        if (_drawerTemplate == null) return;
-        PageService.IssueDrawer.ToggleLabel(label);
-        var error = await PageService.LoadDrawerIssuesAsync(_drawerTemplate, 1);
+        var error = await PageService.DrawerToggleLabelAsync(label, () => InvokeAsync(StateHasChanged));
         if (error != null) _errorMessage = error;
-        else _ = CheckDrawerDependenciesInBackground(_drawerTemplate);
     }
 
     private async Task DrawerClearLabels()
     {
-        if (_drawerTemplate == null) return;
-        PageService.IssueDrawer.ClearLabelFilter();
-        var error = await PageService.LoadDrawerIssuesAsync(_drawerTemplate, 1);
+        var error = await PageService.DrawerClearLabelsAsync(() => InvokeAsync(StateHasChanged));
         if (error != null) _errorMessage = error;
-        else _ = CheckDrawerDependenciesInBackground(_drawerTemplate);
-    }
-
-    private async Task CheckDrawerDependenciesInBackground(PipelineJobTemplate template)
-    {
-        try
-        {
-            await PageService.CheckDrawerDependenciesAsync(
-                template, () => InvokeAsync(StateHasChanged), PageService.IssueDrawer.CancellationToken);
-            await InvokeAsync(StateHasChanged);
-        }
-        catch (OperationCanceledException) { /* expected on drawer close */ }
     }
 
     private async Task DispatchFromDrawer(IssueSummary issue)
     {
-        PageService.IssueDrawerDispatching = true;
-        try
-        {
-            var (success, error, successMessage) = await PageService.DispatchFromIssueDrawerAsync(issue);
-            if (success) { _successMessage = successMessage; _ = ClearSuccessAfterDelay(); }
-            else _errorMessage = error;
-        }
-        catch (Exception ex) { _errorMessage = $"Dispatch failed: {ex.Message}"; }
+        var (success, error, successMessage) = await PageService.DispatchFromIssueDrawerAsync(issue);
+        if (success) { _successMessage = successMessage; _ = ClearSuccessAfterDelay(); }
+        else _errorMessage = error;
     }
 
     // ── PR Drawer ──
@@ -443,55 +413,40 @@ public partial class AgentCoding : IDisposable
 
     private async Task PrDrawerNextPage()
     {
-        if (_prDrawerTemplate != null)
-        {
-            var error = await PageService.LoadPrDrawerPageAsync(_prDrawerTemplate, _prDrawerPage + 1);
-            if (error != null) _errorMessage = error;
-        }
+        var error = await PageService.PrDrawerNextPageAsync();
+        if (error != null) _errorMessage = error;
     }
 
     private async Task PrDrawerPrevPage()
     {
-        if (_prDrawerPage > 1 && _prDrawerTemplate != null)
-        {
-            var error = await PageService.LoadPrDrawerPageAsync(_prDrawerTemplate, _prDrawerPage - 1);
-            if (error != null) _errorMessage = error;
-        }
+        var error = await PageService.PrDrawerPrevPageAsync();
+        if (error != null) _errorMessage = error;
     }
 
     private async Task PrDrawerToggleLabel(string label)
     {
-        if (_prDrawerTemplate == null) return;
-        PageService.PrDrawer.ToggleLabel(label);
-        var error = await PageService.LoadPrDrawerPageAsync(_prDrawerTemplate, 1);
+        var error = await PageService.PrDrawerToggleLabelAsync(label);
         if (error != null) _errorMessage = error;
     }
 
     private async Task PrDrawerClearLabels()
     {
-        if (_prDrawerTemplate == null) return;
-        PageService.PrDrawer.ClearLabelFilter();
-        var error = await PageService.LoadPrDrawerPageAsync(_prDrawerTemplate, 1);
+        var error = await PageService.PrDrawerClearLabelsAsync();
         if (error != null) _errorMessage = error;
     }
 
     private Task DispatchPrReviewFromDrawer(PullRequestSummary pr) =>
-        DispatchPrFromDrawer(() => PageService.DispatchFromPrDrawerAsync(pr), "review");
+        DispatchPrFromDrawer(() => PageService.DispatchFromPrDrawerAsync(pr));
 
     private Task DispatchPrReworkFromDrawer(PullRequestSummary pr) =>
-        DispatchPrFromDrawer(() => PageService.DispatchReworkFromPrDrawerAsync(pr), "rework");
+        DispatchPrFromDrawer(() => PageService.DispatchReworkFromPrDrawerAsync(pr));
 
     private async Task DispatchPrFromDrawer(
-        Func<Task<(bool Success, string? Error, string? SuccessMessage)>> dispatch, string kind)
+        Func<Task<(bool Success, string? Error, string? SuccessMessage)>> dispatch)
     {
-        PageService.PrDrawerDispatching = true;
-        try
-        {
-            var (success, error, successMessage) = await dispatch();
-            if (success) { _successMessage = successMessage; _ = ClearSuccessAfterDelay(); }
-            else _errorMessage = error;
-        }
-        catch (Exception ex) { _errorMessage = $"Failed to dispatch PR {kind}: {ex.Message}"; }
+        var (success, error, successMessage) = await dispatch();
+        if (success) { _successMessage = successMessage; _ = ClearSuccessAfterDelay(); }
+        else _errorMessage = error;
     }
 
     // ── Epic Drawer ──
@@ -511,59 +466,36 @@ public partial class AgentCoding : IDisposable
 
     private async Task EpicDrawerNextPage()
     {
-        if (_epicDrawerHasMore && _epicDrawerTemplate != null)
-        {
-            var error = await PageService.LoadEpicDrawerIssuesAsync(_epicDrawerTemplate, _epicDrawerPage + 1);
-            if (error != null) _errorMessage = error;
-        }
+        var error = await PageService.EpicDrawerNextPageAsync();
+        if (error != null) _errorMessage = error;
     }
 
     private async Task EpicDrawerPrevPage()
     {
-        if (_epicDrawerPage > 1 && _epicDrawerTemplate != null)
-        {
-            var error = await PageService.LoadEpicDrawerIssuesAsync(_epicDrawerTemplate, _epicDrawerPage - 1);
-            if (error != null) _errorMessage = error;
-        }
+        var error = await PageService.EpicDrawerPrevPageAsync();
+        if (error != null) _errorMessage = error;
     }
 
     private async Task EpicDrawerToggleLabel(string label)
     {
-        if (_epicDrawerTemplate == null) return;
-        PageService.EpicDrawer.ToggleLabel(label);
-        var error = await PageService.LoadEpicDrawerIssuesAsync(_epicDrawerTemplate, 1);
+        var error = await PageService.EpicDrawerToggleLabelAsync(label);
         if (error != null) _errorMessage = error;
     }
 
     private async Task EpicDrawerClearLabels()
     {
-        if (_epicDrawerTemplate == null) return;
-        PageService.EpicDrawer.ClearLabelFilter();
-        var error = await PageService.LoadEpicDrawerIssuesAsync(_epicDrawerTemplate, 1);
+        var error = await PageService.EpicDrawerClearLabelsAsync();
         if (error != null) _errorMessage = error;
     }
 
     private async Task DispatchDecompositionFromDrawer(IssueSummary issue)
     {
-        PageService.EpicDrawerDispatching = true;
-        try
-        {
-            var (success, error, successMessage) = await PageService.DispatchFromEpicDrawerAsync(issue);
-            if (success) { _successMessage = successMessage; _ = ClearSuccessAfterDelay(); }
-            else _errorMessage = error;
-        }
-        catch (Exception ex) { _errorMessage = $"Dispatch failed: {ex.Message}"; }
+        var (success, error, successMessage) = await PageService.DispatchFromEpicDrawerAsync(issue);
+        if (success) { _successMessage = successMessage; _ = ClearSuccessAfterDelay(); }
+        else _errorMessage = error;
     }
 
     // ── Helpers ──
-
-    /// <summary>
-    /// Synchronous check against the preloaded active issues map.
-    /// Used by drawer component <c>GetProcessingStatus</c> parameter (Func&lt;string, WorkItemStatus?&gt;).
-    /// Returns Pending (Queued), Running (Running/Dispatched), or null (not active).
-    /// </summary>
-    private WorkItemStatus? IsIssueActive(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId)
-        => PageService.GetIssueWorkItemStatus(issueIdentifier, issueProviderConfigId);
 
     private async Task ClearRecentlyToggledAfterDelay(string templateId)
     {

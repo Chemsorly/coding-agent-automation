@@ -48,7 +48,7 @@ public sealed record DecompositionDispatchOrchestrationRequest
     /// <summary>Epic issue title.</summary>
     public required string EpicTitle { get; init; }
 
-    /// <summary>Decomposition phase type (DecompositionAnalysis or Decomposition).</summary>
+    /// <summary>Decomposition phase type (DecompositionAnalysis, Decomposition or EpicReview).</summary>
     public required PipelineRunType PhaseType { get; init; }
 
     /// <summary>

@@ -45,4 +45,11 @@ public sealed class PipelineNames(IUiConfigClient config, ILogger<PipelineNames>
             _ => null,
         };
     }
+
+    /// <summary>The pipeline of a run, else its project, followed by " · "; empty when neither is known.</summary>
+    public string PrefixFor(PipelineRunSummary run)
+    {
+        var name = ForRun(run)?.Name ?? run.ProjectName;
+        return string.IsNullOrEmpty(name) ? "" : $"{name} · ";
+    }
 }

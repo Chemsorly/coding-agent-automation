@@ -519,7 +519,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         // Store the branch in the DB as soon as the agent reports it, so housekeeping's
         // active-branch guard skips it while the run is active (issue #3109). Done before the
         // in-memory lookup: the replica holding the agent's connection may not hold the run.
-        if (metadata is not null && metadata.TryGetValue("BranchName", out var branchName)
+        if (metadata is not null && metadata.TryGetValue(StepMetadataKeys.BranchName, out var branchName)
             && !string.IsNullOrEmpty(branchName))
             _ = _facade.RecordBranchNameAsync(jobId, branchName, CancellationToken.None);
 

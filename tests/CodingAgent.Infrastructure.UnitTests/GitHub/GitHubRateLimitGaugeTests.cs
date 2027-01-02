@@ -219,6 +219,39 @@ public class GitHubRateLimitGaugeTests : IDisposable
         _gaugeMeasurements.Should().ContainSingle().Which.Should().Be(("graphql", 0d));
     }
 
+    // ── Secondary/429 must not overwrite the gauge ────────────────────────────
+
+    [Theory]
+    [InlineData(403, GitHubRateLimitTestHelper.SecondaryRateLimitMessage)]
+    [InlineData(429, GitHubRateLimitTestHelper.TooManyRequestsMessage)]
+    public async Task WhenSecondaryOr429RateLimited_GaugeKeepsPriorRemainingValue(int statusCode, string message)
+    {
+        await CreateProviderWithRateLimit(4950).InvokeWithResilienceAsync(
+            _ => Task.FromResult("ok"), "TestOp", CancellationToken.None);
+        using var server = WireMockServer.Start();
+        GitHubRateLimitTestHelper.StubGet(
+            server,
+            GitHubRateLimitTestHelper.RepositoryPath,
+            statusCode,
+            message,
+            GitHubRateLimitTestHelper.Headers(
+                ("Retry-After", "0"),
+                ("X-RateLimit-Limit", "5000"),
+                ("X-RateLimit-Remaining", "0"),
+                ("X-RateLimit-Reset", DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds().ToString())));
+        var provider = new TestableGaugeProvider(GitHubRateLimitTestHelper.CreateClient(server));
+        var act = () => provider.InvokeWithResilienceAsync(
+            client => client.Repository.Get(
+                GitHubRateLimitTestHelper.Owner, GitHubRateLimitTestHelper.Repo),
+            "TestOp2", CancellationToken.None);
+
+        await act.Should().ThrowAsync<CodingAgent.Pipeline.Models.RateLimitExceededException>();
+        _listener.RecordObservableInstruments();
+        _gaugeMeasurements.Where(m => m.Resource == "core")
+            .Should().ContainSingle()
+            .Which.Value.Should().Be(4950d);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static IResponseBuilder JsonWithRemaining(int remaining, string body) =>

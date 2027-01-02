@@ -142,9 +142,6 @@ public static class ApiInfrastructureServiceExtensions
             sp.GetRequiredService<CodingAgent.Api.Triage.TriageTrackerOperations>(),
             Serilog.Log.Logger));
 
-        // ── IDatabaseProbe (no-op — real DB connectivity is handled by DatabaseStartupService) ─
-        services.AddSingleton<IDatabaseProbe, NoOpDatabaseProbe>();
-
         // ── DatabaseHealthState + DatabaseReadinessMonitor ──────────────────
         // Registers the singleton health state that /readyz reads, and the background monitor
         // that probes DB every 5s and updates it. Connection string resolved from configuration.
@@ -165,13 +162,4 @@ public static class ApiInfrastructureServiceExtensions
 
         return services;
     }
-}
-
-/// <summary>
-/// No-op database probe for integration test environments and the API service,
-/// where the startup service manages DB connectivity independently.
-/// </summary>
-public sealed class NoOpDatabaseProbe : IDatabaseProbe
-{
-    public Task ProbeAsync(CancellationToken ct) => Task.CompletedTask;
 }
