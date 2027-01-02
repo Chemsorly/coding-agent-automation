@@ -121,7 +121,7 @@ public static class RunDiagnoser
         if (run.FailureCategory != FailureReason.Timeout)
             return null;
 
-        var stepName = run.LastActiveStep?.ToDisplayName();
+        var stepName = (run.StoppedAtStep ?? run.LastActiveStep)?.ToDisplayName();
         var explanation = stepName is not null
             ? $"The run was stopped during \"{stepName}\"."
             : "The run was stopped before it finished.";
