@@ -636,7 +636,7 @@
     {
         var model = run.ModelName ?? _agent?.Model;
         if (_agent?.ProfileName is { } profile)
-            return $"{profile} · {model ?? "auto"} · effort {_agent.Effort ?? "auto"}";
+            return $"{profile} · {model ?? AgentToolCatalog.Auto} · effort {_agent.Effort ?? AgentToolCatalog.Auto}";
         return model is null ? "—" : $"— · {model}";
     }
 

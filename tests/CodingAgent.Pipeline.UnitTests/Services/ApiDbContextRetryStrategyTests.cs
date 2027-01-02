@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using CodingAgent.Api;
+using CodingAgent.Infrastructure;
 using CodingAgent.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,5 +62,13 @@ public sealed class ApiDbContextRetryStrategyTests
         strategyTypeName.Should().Be("NpgsqlRetryingExecutionStrategy",
             "EnableRetryOnFailure must configure NpgsqlRetryingExecutionStrategy on the pooled factory " +
             "(Issue #2576 — transient Postgres blips must be retried at the ORM layer)");
+    }
+
+    [Fact]
+    public void ApiServices_RegisterNoDatabaseProbe()
+    {
+        var services = new ServiceCollection();
+        services.AddApiInfrastructure("Host=localhost;Database=test;Username=test;Password=test");
+        services.Should().NotContain(d => d.ServiceType == typeof(IDatabaseProbe));
     }
 }

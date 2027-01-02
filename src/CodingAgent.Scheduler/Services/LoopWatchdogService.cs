@@ -94,11 +94,18 @@ public sealed class LoopWatchdogService : BackgroundService
         _logger.Information("LoopWatchdogService started — checking every {Interval}", _interval);
 
         using var timer = new PeriodicTimer(_interval);
-        do
+        try
         {
-            await TickAsync(stoppingToken);
+            do
+            {
+                await TickAsync(stoppingToken);
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken));
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Host is stopping — exit cleanly.
+        }
     }
 
     /// <summary>
@@ -114,15 +121,33 @@ public sealed class LoopWatchdogService : BackgroundService
             return;
         }
 
-        // Resolve both clients from a single short-lived scope so each tick gets a fresh
-        // HttpClient. The scope is disposed after the tick completes, returning the client
-        // to the IHttpClientFactory pool for connection recycling (90s PooledConnectionLifetime).
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var configClient = scope.ServiceProvider.GetRequiredService<IPipelineApiConfigClient>();
-        var statusClient = scope.ServiceProvider.GetRequiredService<ISchedulerApiClient>();
+        using var linked = _leaderGate.LinkWithStopToken(ct);
+        var tickCt = linked.Token;
 
-        await ReconcileAsync(configClient, ct);
-        await PushStatusAsync(statusClient, ct);
+        try
+        {
+            // Resolve both clients from a single short-lived scope so each tick gets a fresh
+            // HttpClient. The scope is disposed after the tick completes, returning the client
+            // to the IHttpClientFactory pool for connection recycling (90s PooledConnectionLifetime).
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var configClient = scope.ServiceProvider.GetRequiredService<IPipelineApiConfigClient>();
+            var statusClient = scope.ServiceProvider.GetRequiredService<ISchedulerApiClient>();
+
+            await ReconcileAsync(configClient, tickCt);
+            tickCt.ThrowIfCancellationRequested();
+            await PushStatusAsync(statusClient, tickCt);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Host is stopping — let ExecuteAsync end cleanly.
+            throw;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Push at once if this pod leads again: the interrupted tick may have been half sent.
+            _pushedStatus = null;
+            _logger.Information("LoopWatchdogService: tick interrupted — will retry every {Interval}", _interval);
+        }
     }
 
     private async Task ReconcileAsync(IPipelineApiConfigClient configClient, CancellationToken ct)
@@ -130,6 +155,7 @@ public sealed class LoopWatchdogService : BackgroundService
         try
         {
             var config = await configClient.GetPipelineConfigAsync(ct);
+            ct.ThrowIfCancellationRequested();
             _reconcileFailing = false;
 
             ApplyResumeRequest(config.LoopResumeRequestedAt);
@@ -139,9 +165,9 @@ public sealed class LoopWatchdogService : BackgroundService
             else if (!config.ClosedLoopAutoStart && _loopService.IsLoopActive)
                 _loopService.StopLoop();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            // Host is stopping — exit silently.
+            throw;
         }
         catch (Exception ex)
         {
@@ -200,6 +226,8 @@ public sealed class LoopWatchdogService : BackgroundService
 
     private async Task PushStatusAsync(ISchedulerApiClient statusClient, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+
         var status = BuildStatus(_loopService);
         var serialized = JsonSerializer.Serialize(status, PipelineJsonOptions.Default);
         var now = _time.GetUtcNow();
@@ -213,9 +241,9 @@ public sealed class LoopWatchdogService : BackgroundService
             _pushedAt = now;
             _pushFailing = false;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            // Host is stopping — exit silently.
+            throw;
         }
         catch (Exception ex)
         {

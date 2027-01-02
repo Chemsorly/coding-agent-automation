@@ -1917,6 +1917,36 @@ public class LocalPipelineExecutorTests : IDisposable
             "BranchName must be included when newStep is logically after CreatingBranch");
     }
 
+    [Fact]
+    public void BuildStepMetadata_WithPullRequest_IncludesUrlNumberAndDraftState()
+    {
+        var run = CreateMinimalRun();
+        run.PullRequestUrl = "https://github.com/org/repo/pull/47";
+        run.PullRequestNumber = "47";
+        run.IsDraftPr = true;
+
+        var metadata = PipelineSignalRReporter.BuildStepMetadata(run, PipelineStep.FinalizingPullRequest);
+
+        metadata.Should().NotBeNull();
+        metadata!["PullRequestUrl"].Should().Be("https://github.com/org/repo/pull/47");
+        metadata["PullRequestNumber"].Should().Be("47");
+        metadata["IsDraftPr"].Should().Be("True");
+    }
+
+    [Fact]
+    public void BuildStepMetadata_WithoutPullRequest_OmitsPullRequestKeys()
+    {
+        var run = CreateMinimalRun();
+        run.BranchName = "feature/no-pr";
+
+        var metadata = PipelineSignalRReporter.BuildStepMetadata(run, PipelineStep.Completed);
+
+        metadata.Should().NotBeNull();
+        metadata!.Should().NotContainKey("PullRequestUrl");
+        metadata.Should().NotContainKey("PullRequestNumber");
+        metadata.Should().NotContainKey("IsDraftPr");
+    }
+
     private static PipelineRun CreateMinimalRun(PipelineRunType runType = PipelineRunType.Implementation) => new()
     {
         RunType = runType,
@@ -1937,11 +1967,65 @@ public class LocalPipelineExecutorTests : IDisposable
     // ordinal (29) triggering the old raw-ordinal path, to ensure FilesChangedCount, OpenIssuesDownloaded,
     // and DecompositionSubIssuesAttempted are NOT included before their respective logical thresholds.
 
-    // TODO(#1776): Add test for PipelineSignalRReporter.ReportStepTransitionAsync — verify it updates
-    // run.CurrentStep and swallows SignalR failures (awaited path used during PR creation).
-
     // TODO(#1776): Add test for PipelineSignalRReporter.ReportBrainSyncResultAsync — verify it correctly
     // forwards parameters and swallows exceptions on connection failure.
+
+    [Fact]
+    public async Task ReportStepTransitionAsync_SendsPullRequestMetadata()
+    {
+        var run = CreateMinimalRun();
+        run.PullRequestUrl = "https://github.com/org/repo/pull/47";
+        run.PullRequestNumber = "47";
+        run.IsDraftPr = false;
+        await using var connection = new RecordingHubConnection();
+        await using var batcher = new OutputBatcher();
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
+
+        await reporter.ReportStepTransitionAsync(PipelineStep.ReflectingOnRun, CancellationToken.None);
+
+        var invocation = connection.Invocations
+            .Should().ContainSingle(i => i.MethodName == HubMethodNames.ReportStepTransition).Subject;
+        var metadata = (Dictionary<string, string>)invocation.Args[3]!;
+        metadata["PullRequestUrl"].Should().Be("https://github.com/org/repo/pull/47");
+        metadata["PullRequestNumber"].Should().Be("47");
+        metadata["IsDraftPr"].Should().Be("False");
+        run.CurrentStep.Should().Be(PipelineStep.ReflectingOnRun);
+    }
+
+    [Fact]
+    public async Task ReportStepTransitionAsync_WithoutPullRequest_SendsNoPullRequestKeys()
+    {
+        var run = CreateMinimalRun();
+        run.BranchName = "feature/x";
+        run.HighWaterMark = PipelineStep.AnalyzingCode;
+        await using var connection = new RecordingHubConnection();
+        await using var batcher = new OutputBatcher();
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
+
+        await reporter.ReportStepTransitionAsync(PipelineStep.ReflectingOnRun, CancellationToken.None);
+
+        var invocation = connection.Invocations
+            .Should().ContainSingle(i => i.MethodName == HubMethodNames.ReportStepTransition).Subject;
+        var metadata = (Dictionary<string, string>)invocation.Args[3]!;
+        metadata["BranchName"].Should().Be("feature/x");
+        metadata.Should().NotContainKey("PullRequestUrl");
+        metadata.Should().NotContainKey("PullRequestNumber");
+        metadata.Should().NotContainKey("IsDraftPr");
+    }
+
+    [Fact]
+    public async Task ReportStepTransitionAsync_SignalRFailure_DoesNotThrowAndUpdatesStep()
+    {
+        var run = CreateMinimalRun();
+        await using var connection = new RecordingHubConnection { InvokeException = new InvalidOperationException("boom") };
+        await using var batcher = new OutputBatcher();
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
+
+        var act = () => reporter.ReportStepTransitionAsync(PipelineStep.FinalizingPullRequest, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        run.CurrentStep.Should().Be(PipelineStep.FinalizingPullRequest);
+    }
 
     [Fact]
     public async Task TransitionToInternalAsync_UpdatesCurrentStepAndHighWaterMark()
@@ -2864,11 +2948,11 @@ public class LocalPipelineExecutorTests : IDisposable
     /// <summary>
     /// Covers the CompletedOutcome branch for PipelineRunType.Decomposition.
     /// Pre-creates a sub-issue JSON file and returns a successful CreateIssueAsync response
-    /// from the fake hub so PostDecompositionSummaryStep sets FinalLabel = Done.
+    /// from the fake hub so PostDecompositionSummaryStep sets FinalLabel = EpicInProgress.
     /// Requires a fake connected hub.
     /// </summary>
     [Fact]
-    public async Task ExecuteAsync_DecompositionRunType_CompletedOutcome_SetsCompletedStepAndDoneLabel()
+    public async Task ExecuteAsync_DecompositionRunType_CompletedOutcome_SetsCompletedStepAndTheEpicStateLabel()
     {
         // Arrange
         var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
@@ -2886,7 +2970,7 @@ public class LocalPipelineExecutorTests : IDisposable
 
         // DecompositionStep reads the sub-issues directory for informational output, and
         // CreateSubIssuesStep parses .agent/sub-issues/*.json. Pre-create a valid sub-issue
-        // file so CreateSubIssuesStep creates one issue (succeeded=1 → FinalLabel=Done).
+        // file so CreateSubIssuesStep creates one issue (succeeded=1 → FinalLabel=EpicInProgress).
         var subIssuesDir = Path.Combine(workspaceDir, AgentWorkspacePaths.MetadataDirectory, "sub-issues");
         Directory.CreateDirectory(subIssuesDir);
         await File.WriteAllTextAsync(Path.Combine(subIssuesDir, "01-test-issue.json"),
@@ -2925,9 +3009,9 @@ public class LocalPipelineExecutorTests : IDisposable
             // Assert
             result.FinalStep.Should().Be(PipelineStep.Completed,
                 "CompletedOutcome handler must set run.CurrentStep = Completed for Decomposition runs");
-            // PostDecompositionSummaryStep sets FinalLabel = Done when succeeded > 0.
-            result.FinalLabel.Should().Be(AgentLabels.Done,
-                "With one successful sub-issue creation, PostDecompositionSummaryStep sets FinalLabel = Done");
+            // PostDecompositionSummaryStep sets FinalLabel = EpicInProgress when succeeded > 0.
+            result.FinalLabel.Should().Be(AgentLabels.EpicInProgress,
+                "With one successful sub-issue creation, PostDecompositionSummaryStep sets FinalLabel = agent:state:epic");
         }
         finally
         {

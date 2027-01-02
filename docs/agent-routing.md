@@ -235,7 +235,7 @@ credential that is still paused stays behind until it is reached.
 When an agent claims the work, the API checks the pinned route again: a profile deleted since, or a job template that
 changed, refuses the claim with the reason, and the work item fails instead of running on something else.
 
-Epic decomposition runs both phases on the Decomposition route. A refactoring scan, and the review of a brain that a
+Epic decomposition and epic review run all three phases on the Decomposition route. A refactoring scan, and the review of a brain that a
 project owns, run on the Consolidation route of the repository that triggered them. The review of a global brain runs on
 the global Consolidation row (else the default route), whichever repository it was started from.
 A refactoring scan runs its Phase 2a scoring and Phase 2b aggregation calls at effort `high` whatever the route's
@@ -261,7 +261,7 @@ profile's Auth Mode, and for OpenCode the backend of the route's model:
 A credential is **paused** when an agent reports that its quota is used up or its login was rejected (the pause lasts
 until the reset time the provider names, or until resumed), or when an operator pauses it. OpenCode names a reset time only in some quota messages (for example "Your limit resets at 2026-12-17T10:06:25Z"); without one the pause lasts until a person resumes it. Kiro names no reset time, so its quota pause ends at 00:00 UTC on the 1st of the next month, when Kiro's monthly credits renew. The run that hit the limit
 ends, its issue goes back to its queue label (`agent:next` for implementation, on the pull request for a review; `agent:rework`
-on the pull request for a PR rework; `agent:epic` or `agent:epic-approved` for the two decomposition phases, `agent:triage`
+on the pull request for a PR rework; `agent:epic` or `agent:epic-approved` for the first two decomposition phases, `agent:state:epic` for the epic review, `agent:triage`
 for a triage; a consolidation has no label), and
 the same work is queued again as a new work item that waits for the credential or runs on the row's
 [fallback](#fallback-routes); no draft PR is opened. A run whose fallback is on the same job template (Claude Code, or

@@ -153,7 +153,7 @@ Do NOT build the project or run tests. The pipeline is building and testing this
 
 Write your analysis to the file `.agent/analysis.md` in the workspace. Do NOT print the analysis to stdout — only write it to that file.
 
-Use sub-agents to cover more ground and provide a thorough analysis. For example, delegate parallel investigations to explore different parts of the codebase — one sub-agent could examine the data layer while another looks at the UI components, or one traces the call chain while another checks for test coverage gaps. This produces a more complete picture than a single-threaded read-through.
+Match the effort to the issue. When it names the files to change, or touches only a few, investigate it yourself. Use sub-agents only when independent parts of the codebase have to be explored, for example the data layer and the UI.
 
 # Issue #1: Test Issue
 

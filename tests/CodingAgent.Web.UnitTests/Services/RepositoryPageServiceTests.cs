@@ -538,6 +538,8 @@ public class RepositoryPageServiceTests
             .ReturnsAsync((string?)null);
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        _issueDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _issueDrawer.Object.DrawerState.HasMore = true;
 
         var error = await svc.DrawerNextPageAsync();
 
@@ -553,11 +555,13 @@ public class RepositoryPageServiceTests
             .ReturnsAsync((string?)null);
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        _issueDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _issueDrawer.Object.DrawerState.Page = 2;
 
         var error = await svc.DrawerPrevPageAsync();
 
-        // Page starts at 1; Math.Max(1, 0) = 1
         Assert.Null(error);
+        _issueDrawer.Verify(d => d.LoadDrawerIssuesPageAsync(It.IsAny<PipelineJobTemplate>(), 1), Times.Once);
     }
 
     [Fact]
@@ -568,6 +572,8 @@ public class RepositoryPageServiceTests
             .ReturnsAsync((string?)null);
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        _prDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _prDrawer.Object.DrawerState.HasMore = true;
 
         var error = await svc.PrDrawerNextPageAsync();
 
@@ -582,10 +588,13 @@ public class RepositoryPageServiceTests
             .ReturnsAsync((string?)null);
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        _prDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _prDrawer.Object.DrawerState.Page = 2;
 
         var error = await svc.PrDrawerPrevPageAsync();
 
         Assert.Null(error);
+        _prDrawer.Verify(d => d.LoadPrDrawerPageAsync(It.IsAny<PipelineJobTemplate>(), 1), Times.Once);
     }
 
     [Fact]
@@ -608,6 +617,8 @@ public class RepositoryPageServiceTests
             .ReturnsAsync((string?)null);
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        _epicDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _epicDrawer.Object.DrawerState.HasMore = true;
 
         var error = await svc.EpicDrawerNextPageAsync();
 
@@ -622,10 +633,13 @@ public class RepositoryPageServiceTests
             .ReturnsAsync((string?)null);
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        _epicDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _epicDrawer.Object.DrawerState.Page = 2;
 
         var error = await svc.EpicDrawerPrevPageAsync();
 
         Assert.Null(error);
+        _epicDrawer.Verify(d => d.LoadEpicDrawerIssuesAsync(It.IsAny<PipelineJobTemplate>(), 1), Times.Once);
     }
 
     [Fact]
@@ -1733,6 +1747,9 @@ public class RepositoryPageServiceTests
         _epicDrawer.Setup(d => d.LoadEpicDrawerIssuesAsync(It.IsAny<PipelineJobTemplate>(), 1)).ReturnsAsync("epics failed");
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        _issueDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _prDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _epicDrawer.Object.DrawerState.Template = DefaultTemplate;
 
         var error = await ChangeLabels(svc, method);
 
@@ -1829,6 +1846,245 @@ public class RepositoryPageServiceTests
         Assert.Throws<ArgumentNullException>(() => svc.GetEpicProcessingStatus(null!));
     }
 
+    [Fact]
+    public async Task OpenDrawer_DoesNotHideTheOtherDrawers()
+    {
+        SetupPage();
+        _issueDrawer.Setup(d => d.OpenIssueDrawerAsync(
+            It.IsAny<TemplateId>(), It.IsAny<IReadOnlyList<PipelineJobTemplate>>(), It.IsAny<Func<Task>>()))
+            .ReturnsAsync((string?)null);
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        await svc.OpenIssueDrawerAsync(() => Task.CompletedTask);
+
+        _prDrawer.Verify(d => d.Hide(), Times.Never);
+        _epicDrawer.Verify(d => d.Hide(), Times.Never);
+    }
+
+    [Fact]
+    public async Task Paging_UsesTheDrawersTemplateRatherThanThePages()
+    {
+        SetupPage();
+        var drawerTemplate = DefaultTemplate with { Id = "other-template" };
+        _issueDrawer.Object.DrawerState.Template = drawerTemplate;
+        _issueDrawer.Object.DrawerState.HasMore = true;
+        _issueDrawer.Setup(d => d.LoadDrawerIssuesPageAsync(drawerTemplate, 2)).ReturnsAsync((string?)null);
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        await svc.DrawerNextPageAsync();
+
+        _issueDrawer.Verify(d => d.LoadDrawerIssuesPageAsync(drawerTemplate, 2), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("issue-next")]
+    [InlineData("issue-prev")]
+    [InlineData("issue-toggle")]
+    [InlineData("issue-clear")]
+    [InlineData("pr-next")]
+    [InlineData("pr-prev")]
+    [InlineData("pr-toggle")]
+    [InlineData("pr-clear")]
+    [InlineData("epic-next")]
+    [InlineData("epic-prev")]
+    [InlineData("epic-toggle")]
+    [InlineData("epic-clear")]
+    public async Task PagingAndLabels_UseTheDrawersTemplate(string action)
+    {
+        SetupPage();
+        var drawerTemplate = DefaultTemplate with { Id = "other-template" };
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+        if (action.StartsWith("issue", StringComparison.Ordinal))
+        {
+            _issueDrawer.Object.DrawerState.Template = drawerTemplate;
+            _issueDrawer.Object.DrawerState.HasMore = true;
+            _issueDrawer.Object.DrawerState.Page = action == "issue-prev" ? 2 : 1;
+            _issueDrawer.Setup(d => d.LoadDrawerIssuesPageAsync(drawerTemplate, It.IsAny<int>())).ReturnsAsync((string?)null);
+            if (action == "issue-next") await svc.DrawerNextPageAsync();
+            else if (action == "issue-prev") await svc.DrawerPrevPageAsync();
+            else if (action == "issue-toggle") await svc.DrawerToggleLabelAsync("bug");
+            else await svc.DrawerClearLabelsAsync();
+            _issueDrawer.Verify(d => d.LoadDrawerIssuesPageAsync(drawerTemplate, It.IsAny<int>()), Times.Once);
+        }
+        else if (action.StartsWith("pr", StringComparison.Ordinal))
+        {
+            _prDrawer.Object.DrawerState.Template = drawerTemplate;
+            _prDrawer.Object.DrawerState.HasMore = true;
+            _prDrawer.Object.DrawerState.Page = action == "pr-prev" ? 2 : 1;
+            _prDrawer.Setup(d => d.LoadPrDrawerPageAsync(drawerTemplate, It.IsAny<int>())).ReturnsAsync((string?)null);
+            if (action == "pr-next") await svc.PrDrawerNextPageAsync();
+            else if (action == "pr-prev") await svc.PrDrawerPrevPageAsync();
+            else if (action == "pr-toggle") await svc.PrDrawerToggleLabelAsync("bug");
+            else await svc.PrDrawerClearLabelsAsync();
+            _prDrawer.Verify(d => d.LoadPrDrawerPageAsync(drawerTemplate, It.IsAny<int>()), Times.Once);
+        }
+        else
+        {
+            _epicDrawer.Object.DrawerState.Template = drawerTemplate;
+            _epicDrawer.Object.DrawerState.HasMore = true;
+            _epicDrawer.Object.DrawerState.Page = action == "epic-prev" ? 2 : 1;
+            _epicDrawer.Setup(d => d.LoadEpicDrawerIssuesAsync(drawerTemplate, It.IsAny<int>())).ReturnsAsync((string?)null);
+            if (action == "epic-next") await svc.EpicDrawerNextPageAsync();
+            else if (action == "epic-prev") await svc.EpicDrawerPrevPageAsync();
+            else if (action == "epic-toggle") await svc.EpicDrawerToggleLabelAsync("bug");
+            else await svc.EpicDrawerClearLabelsAsync();
+            _epicDrawer.Verify(d => d.LoadEpicDrawerIssuesAsync(drawerTemplate, It.IsAny<int>()), Times.Once);
+        }
+    }
+
+    [Theory]
+    [InlineData("issue")]
+    [InlineData("pr")]
+    [InlineData("epic")]
+    public async Task NextAndPrevAtTheListEnds_LoadNothing(string drawer)
+    {
+        SetupPage();
+        _issueDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _issueDrawer.Object.DrawerState.HasMore = false;
+        _prDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _prDrawer.Object.DrawerState.HasMore = false;
+        _epicDrawer.Object.DrawerState.Template = DefaultTemplate;
+        _epicDrawer.Object.DrawerState.HasMore = false;
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        if (drawer == "issue")
+        {
+            (await svc.DrawerNextPageAsync()).Should().BeNull();
+            (await svc.DrawerPrevPageAsync()).Should().BeNull();
+            _issueDrawer.Verify(d => d.LoadDrawerIssuesPageAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        }
+        else if (drawer == "pr")
+        {
+            (await svc.PrDrawerNextPageAsync()).Should().BeNull();
+            (await svc.PrDrawerPrevPageAsync()).Should().BeNull();
+            _prDrawer.Verify(d => d.LoadPrDrawerPageAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        }
+        else
+        {
+            (await svc.EpicDrawerNextPageAsync()).Should().BeNull();
+            (await svc.EpicDrawerPrevPageAsync()).Should().BeNull();
+            _epicDrawer.Verify(d => d.LoadEpicDrawerIssuesAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        }
+    }
+
+    // ── Dispatch access and failures of the shared coordinator ──
+
+    private static IssueSummary DispatchIssue() => new() { Identifier = "42", Title = "Test", Labels = [] };
+
+    private static PullRequestSummary DispatchPr() => new()
+    {
+        Identifier = "5",
+        Number = 5,
+        Title = "PR",
+        Description = "",
+        Labels = [],
+        BranchName = "feat/x",
+        TargetBranch = "main",
+        Url = "http://x",
+        IsDraft = false,
+    };
+
+    [Theory]
+    [InlineData(AccessRole.ReadOnly, false)]
+    [InlineData(AccessRole.Operator, true)]
+    public async Task DispatchFromIssueDrawer_NeedsOperatorOnTheProjectsTemplate(AccessRole role, bool allowed)
+    {
+        SetupPage();
+        _issueDrawer.Setup(d => d.DispatchFromIssueDrawerAsync(It.IsAny<IssueSummary>()))
+            .ReturnsAsync((true, null, "Dispatched."));
+        var svc = CreateService(TestAccess.Scoped((ProjectId, role)));
+        await svc.InitializeAsync(TemplateId);
+
+        var (success, error, message) = await svc.DispatchFromIssueDrawerAsync(DispatchIssue());
+
+        success.Should().Be(allowed);
+        error.Should().Be(allowed ? null : AccessDeniedException.UserMessage);
+        message.Should().Be(allowed ? "Dispatched." : null);
+        _issueDrawer.Verify(d => d.DispatchFromIssueDrawerAsync(It.IsAny<IssueSummary>()), allowed ? Times.Once() : Times.Never());
+    }
+
+    [Theory]
+    [InlineData(AccessRole.ReadOnly, false)]
+    [InlineData(AccessRole.Operator, true)]
+    public async Task DispatchFromPrAndEpicDrawers_NeedOperatorOnTheProjectsTemplate(AccessRole role, bool allowed)
+    {
+        SetupPage();
+        _prDrawer.Setup(d => d.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()))
+            .ReturnsAsync((true, null, "PR dispatched."));
+        _prDrawer.Setup(d => d.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()))
+            .ReturnsAsync((true, null, "Rework dispatched."));
+        _epicDrawer.Setup(d => d.DispatchFromEpicDrawerAsync(It.IsAny<IssueSummary>()))
+            .ReturnsAsync((true, null, "Epic dispatched."));
+        var svc = CreateService(TestAccess.Scoped((ProjectId, role)));
+        await svc.InitializeAsync(TemplateId);
+
+        var review = await svc.DispatchFromPrDrawerAsync(DispatchPr());
+        var rework = await svc.DispatchReworkFromPrDrawerAsync(DispatchPr());
+        var epic = await svc.DispatchFromEpicDrawerAsync(DispatchIssue());
+
+        review.Success.Should().Be(allowed);
+        rework.Success.Should().Be(allowed);
+        epic.Success.Should().Be(allowed);
+        if (!allowed)
+        {
+            review.Error.Should().Be(AccessDeniedException.UserMessage);
+            rework.Error.Should().Be(AccessDeniedException.UserMessage);
+            epic.Error.Should().Be(AccessDeniedException.UserMessage);
+        }
+        _prDrawer.Verify(d => d.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), allowed ? Times.Once() : Times.Never());
+        _prDrawer.Verify(d => d.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), allowed ? Times.Once() : Times.Never());
+        _epicDrawer.Verify(d => d.DispatchFromEpicDrawerAsync(It.IsAny<IssueSummary>()), allowed ? Times.Once() : Times.Never());
+    }
+
+    [Theory]
+    [InlineData("issue", "Dispatch failed: boom")]
+    [InlineData("review", "Failed to dispatch PR review: boom")]
+    [InlineData("rework", "Failed to dispatch PR rework: boom")]
+    [InlineData("epic", "Dispatch failed: boom")]
+    public async Task AnUnexpectedDispatchException_ReturnsThePagesMessage(string action, string expected)
+    {
+        SetupPage();
+        var boom = new InvalidOperationException("boom");
+        _issueDrawer.Setup(d => d.DispatchFromIssueDrawerAsync(It.IsAny<IssueSummary>())).ThrowsAsync(boom);
+        _prDrawer.Setup(d => d.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>())).ThrowsAsync(boom);
+        _prDrawer.Setup(d => d.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>())).ThrowsAsync(boom);
+        _epicDrawer.Setup(d => d.DispatchFromEpicDrawerAsync(It.IsAny<IssueSummary>())).ThrowsAsync(boom);
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        var (success, error, message) = action switch
+        {
+            "issue" => await svc.DispatchFromIssueDrawerAsync(DispatchIssue()),
+            "review" => await svc.DispatchFromPrDrawerAsync(DispatchPr()),
+            "rework" => await svc.DispatchReworkFromPrDrawerAsync(DispatchPr()),
+            _ => await svc.DispatchFromEpicDrawerAsync(DispatchIssue()),
+        };
+
+        success.Should().BeFalse();
+        error.Should().Be(expected);
+        message.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null, "ip-1")]
+    [InlineData("", "ip-1")]
+    [InlineData("ip-epic", "ip-epic")]
+    public async Task EpicBadge_UsesTheProjectsEpicTrackerOtherwiseTheTemplatesOwn(string? projectTracker, string expectedProvider)
+    {
+        SetupPage(project: DefaultProject with { EpicIssueProviderId = projectTracker });
+        _epicDrawer.Object.DrawerState.Template = DefaultTemplate;
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        svc.GetEpicProcessingStatus("7");
+
+        _issueDrawer.Verify(d => d.GetIssueWorkItemStatus((IssueIdentifier)"7", (ProviderConfigId)expectedProvider), Times.Once);
+    }
+
     // ── Refresh of the active items before a drawer opens ─────────────────
 
     [Theory]
@@ -1897,7 +2153,7 @@ public class RepositoryPageServiceTests
     }
 
     [Fact]
-    public async Task OpenIssueDrawerAsync_LeavesTheRefreshToTheIssueDrawerService()
+    public async Task OpenIssueDrawerAsync_RefreshesTheActiveItemsBeforeItOpens()
     {
         SetupPage();
         var svc = CreateService();
@@ -1905,7 +2161,7 @@ public class RepositoryPageServiceTests
 
         await svc.OpenIssueDrawerAsync(() => Task.CompletedTask);
 
-        _issueDrawer.Verify(d => d.RefreshActiveIssuesAsync(It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Never);
+        _issueDrawer.Verify(d => d.RefreshActiveIssuesAsync(It.Is<TemplateId>(t => t.Value == TemplateId), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private static Task<string?> ChangeLabels(RepositoryPageService svc, string method) => method switch
