@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Net.Sockets;
 using LibGit2Sharp;
 using Microsoft.AspNetCore.SignalR;
@@ -19,6 +21,13 @@ public static class ResiliencePipelineFactory
 {
     private const int DefaultMaxRetryAttempts = 3;
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Largest <c>Retry-After</c>/<c>X-RateLimit-Reset</c> delay honoured from response headers.
+    /// Kept below <see cref="Task.Delay(TimeSpan)"/>'s ~49.7 day limit so an extreme header falls
+    /// back to the default backoff instead of throwing <see cref="ArgumentOutOfRangeException"/>.
+    /// </summary>
+    internal static readonly TimeSpan MaxHeaderRetryDelay = TimeSpan.FromDays(49);
     internal static readonly TimeSpan DefaultOuterTimeout = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan GitNetworkTimeout = TimeSpan.FromSeconds(120);
     internal static readonly TimeSpan GitNetworkOuterTimeout = TimeSpan.FromMinutes(5);
@@ -66,9 +75,7 @@ public static class ResiliencePipelineFactory
                     .Handle<TaskCanceledException>(ex => ex.InnerException is TimeoutException)
                     .Handle<TimeoutRejectedException>()
                     .Handle<Octokit.AuthorizationException>()
-                    .Handle<ApiException>(ex => IsRetryableApiException(ex))
-                    .Handle<Octokit.RateLimitExceededException>()
-                    .Handle<AbuseException>(),
+                    .Handle<ApiException>(ex => IsRetryableApiException(ex) || IsGitHubRateLimit(ex)),
                 DelayGenerator = args => GetRateLimitDelay(args),
                 OnRetry = args =>
                 {
@@ -99,11 +106,9 @@ public static class ResiliencePipelineFactory
                     .Handle<TaskCanceledException>(ex => ex.InnerException is TimeoutException)
                     .Handle<TimeoutRejectedException>()
                     .Handle<Octokit.AuthorizationException>()
-                    .Handle<ApiException>(ex => IsRetryableApiException(ex))
+                    .Handle<ApiException>(ex => IsRetryableApiException(ex) || IsGitHubRateLimit(ex))
                     .Handle<Octokit.NotFoundException>(ex =>
-                        ex.Message.Contains("BlobNotFound", StringComparison.OrdinalIgnoreCase))
-                    .Handle<Octokit.RateLimitExceededException>()
-                    .Handle<AbuseException>(),
+                        ex.Message.Contains("BlobNotFound", StringComparison.OrdinalIgnoreCase)),
                 OnRetry = args =>
                 {
                     RecordRetryEvent(args, logger, "GitHubActionsLogs", DefaultMaxRetryAttempts);
@@ -383,6 +388,103 @@ public static class ResiliencePipelineFactory
     }
 
     /// <summary>
+    /// Determines whether an exception represents a GitHub rate limit: primary, secondary,
+    /// abuse detection or HTTP 429.
+    /// </summary>
+    internal static bool IsGitHubRateLimit(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+
+        return exception is Octokit.RateLimitExceededException
+            or Octokit.SecondaryRateLimitExceededException
+            or AbuseException
+            || (exception is ApiException apiException
+                && apiException.StatusCode == HttpStatusCode.TooManyRequests);
+    }
+
+    /// <summary>
+    /// Reads the <c>Retry-After</c> response header as a delay, supporting both delta-seconds
+    /// and HTTP-date values. Returns null for missing, malformed, negative, past or
+    /// excessively large values.
+    /// </summary>
+    internal static TimeSpan? GetRetryAfterFromHeaders(Exception exception, DateTimeOffset now)
+    {
+        var value = GetResponseHeader(exception, "Retry-After");
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var trimmed = value.Trim();
+        if (long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds))
+        {
+            if (seconds < 0 || seconds > (long)MaxHeaderRetryDelay.TotalSeconds)
+                return null;
+
+            var delay = TimeSpan.FromSeconds(seconds);
+            return delay <= DateTimeOffset.MaxValue - now ? delay : null;
+        }
+
+        if (DateTimeOffset.TryParse(
+                trimmed,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var retryAt))
+        {
+            var delay = retryAt - now;
+            return delay > TimeSpan.Zero && delay <= MaxHeaderRetryDelay ? delay : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Reads the absolute reset time from <c>X-RateLimit-Reset</c> when
+    /// <c>X-RateLimit-Remaining</c> is zero. Returns null when the headers are missing,
+    /// malformed, out of range or too far in the future.
+    /// </summary>
+    internal static DateTimeOffset? GetRateLimitResetFromHeaders(Exception exception, DateTimeOffset now)
+    {
+        var remainingValue = GetResponseHeader(exception, "X-RateLimit-Remaining");
+        if (string.IsNullOrWhiteSpace(remainingValue)
+            || !long.TryParse(remainingValue.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var remaining)
+            || remaining != 0)
+        {
+            return null;
+        }
+
+        var resetValue = GetResponseHeader(exception, "X-RateLimit-Reset");
+        if (string.IsNullOrWhiteSpace(resetValue)
+            || !long.TryParse(resetValue.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var resetSeconds)
+            || resetSeconds < DateTimeOffset.MinValue.ToUnixTimeSeconds()
+            || resetSeconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        {
+            return null;
+        }
+
+        var reset = DateTimeOffset.FromUnixTimeSeconds(resetSeconds);
+        return reset - now <= MaxHeaderRetryDelay ? reset : null;
+    }
+
+    private static string? GetResponseHeader(Exception exception, string headerName)
+    {
+        if (exception is not ApiException apiException
+            || apiException.HttpResponse?.Headers is not { } headers)
+        {
+            return null;
+        }
+
+        if (headers.TryGetValue(headerName, out var exactValue))
+            return exactValue;
+
+        foreach (var pair in headers)
+        {
+            if (string.Equals(pair.Key, headerName, StringComparison.OrdinalIgnoreCase))
+                return pair.Value;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Determines if a <see cref="LibGit2SharpException"/> is a transient network error.
     /// Non-retryable: branch protection, conflict, auth failures.
     /// </summary>
@@ -432,6 +534,25 @@ public static class ResiliencePipelineFactory
         if (args.Outcome.Exception is AbuseException abuseEx && abuseEx.RetryAfterSeconds.HasValue)
         {
             return new ValueTask<TimeSpan?>(TimeSpan.FromSeconds(abuseEx.RetryAfterSeconds.Value));
+        }
+
+        if (args.Outcome.Exception is { } exception
+            && exception is not Octokit.RateLimitExceededException
+            && exception is not AbuseException
+            && IsGitHubRateLimit(exception))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var retryAfter = GetRetryAfterFromHeaders(exception, now);
+            if (retryAfter.HasValue)
+                return new ValueTask<TimeSpan?>(retryAfter.Value);
+
+            var reset = GetRateLimitResetFromHeaders(exception, now);
+            if (reset.HasValue)
+            {
+                var delay = reset.Value - now;
+                if (delay > TimeSpan.Zero)
+                    return new ValueTask<TimeSpan?>(delay);
+            }
         }
 
         // Use default exponential backoff

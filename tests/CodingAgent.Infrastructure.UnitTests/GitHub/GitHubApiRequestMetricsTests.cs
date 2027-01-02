@@ -5,6 +5,7 @@ using AwesomeAssertions;
 using Moq;
 using Octokit;
 using CodingAgent.Infrastructure.GitHub;
+using WireMock.Server;
 using PipelineRateLimitExceededException = CodingAgent.Pipeline.Models.RateLimitExceededException;
 
 namespace CodingAgent.Infrastructure.UnitTests.GitHub;
@@ -184,6 +185,54 @@ public class GitHubApiRequestMetricsTests : IDisposable
         rateLimitedMeasurements.Should().HaveCount(4,
             "AbuseException is retried 3 times (1 initial + 3 retries), each emitting outcome=rate_limited");
         rateLimitedMeasurements.Should().AllSatisfy(m => m.Value.Should().Be(1L));
+    }
+
+    // ── WireMock-backed rate-limit responses ──────────────────────────────────
+
+    [Theory]
+    [InlineData(403, GitHubRateLimitTestHelper.SecondaryRateLimitMessage, typeof(SecondaryRateLimitExceededException))]
+    [InlineData(429, GitHubRateLimitTestHelper.TooManyRequestsMessage, typeof(ApiException))]
+    public async Task WhenRateLimitResponse_ExhaustsRetries_EmitsRateLimitedOutcomePerAttempt(
+        int statusCode, string message, Type innerExceptionType)
+    {
+        using var server = WireMockServer.Start();
+        GitHubRateLimitTestHelper.StubGet(
+            server,
+            GitHubRateLimitTestHelper.RepositoryPath,
+            statusCode,
+            message,
+            GitHubRateLimitTestHelper.Headers(("Retry-After", "0")));
+        var provider = new TestableResilienceProvider(GitHubRateLimitTestHelper.CreateClient(server));
+        var act = () => provider.InvokeWithResilienceAsync(
+            client => client.Repository.Get(GitHubRateLimitTestHelper.Owner, GitHubRateLimitTestHelper.Repo),
+            TestOperation, CancellationToken.None);
+
+        var thrown = await act.Should().ThrowAsync<PipelineRateLimitExceededException>();
+        thrown.Which.InnerException.Should().BeOfType(innerExceptionType);
+
+        ApiRequestMeasurements(TestOperation, "rate_limited").Should().HaveCount(4);
+        ApiRequestMeasurements(TestOperation, "error").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhenForbiddenWithoutRateLimit_EmitsErrorOutcomeOnceAndDoesNotRetry()
+    {
+        using var server = WireMockServer.Start();
+        GitHubRateLimitTestHelper.StubGet(
+            server,
+            GitHubRateLimitTestHelper.RepositoryPath,
+            403,
+            GitHubRateLimitTestHelper.PlainForbiddenMessage);
+        var provider = new TestableResilienceProvider(GitHubRateLimitTestHelper.CreateClient(server));
+        var act = () => provider.InvokeWithResilienceAsync(
+            client => client.Repository.Get(GitHubRateLimitTestHelper.Owner, GitHubRateLimitTestHelper.Repo),
+            TestOperation, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ForbiddenException>();
+
+        server.LogEntries.Should().ContainSingle();
+        ApiRequestMeasurements(TestOperation, "error").Should().ContainSingle();
+        ApiRequestMeasurements(TestOperation, "rate_limited").Should().BeEmpty();
     }
 
     // ── AuthorizationException ────────────────────────────────────────────────

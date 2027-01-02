@@ -469,7 +469,82 @@ public class DecompositionPromptBuilderTests
         first.Should().Be(second);
     }
 
+    // ── Cross-repo phase texts ───────────────────────────────────────────
+
+    [Fact]
+    public void BuildAnalysisPrompt_WithProjectContext_UsesPlanRepositoryColumnRules()
+    {
+        var context = CreateTestProjectContext();
+        var prompt = DecompositionPromptBuilder.BuildAnalysisPrompt(5, 12, context)
+            .ReplaceLineEndings("\n");
+
+        prompt.Should().NotContain("targetRepository");
+        AssertContainsInOrder(prompt,
+            "- Add a column `Repository` to the sub-issue table, after Scope. Write EXACTLY one of the template names from the project context (case-sensitive) into it.",
+            "- If a sub-issue requires changes in multiple repositories, assign it to the PRIMARY repository and name the others in its scope.",
+            "- If you cannot determine the appropriate repository, leave the cell empty (the issue will be created in the default repository).",
+            "- Do NOT route sub-issues to repositories marked as unavailable in the project context.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildAnalysisPrompt_WithProjectContextAndUnverifiedFlag_UsesPlanRepositoryColumnRules(bool hasUnverifiedComments)
+    {
+        var context = CreateTestProjectContext();
+        var prompt = DecompositionPromptBuilder.BuildAnalysisPrompt(5, 12, context, hasUnverifiedComments)
+            .ReplaceLineEndings("\n");
+
+        prompt.Should().NotContain("targetRepository");
+        AssertContainsInOrder(prompt,
+            "- Add a column `Repository` to the sub-issue table, after Scope. Write EXACTLY one of the template names from the project context (case-sensitive) into it.",
+            "- If a sub-issue requires changes in multiple repositories, assign it to the PRIMARY repository and name the others in its scope.",
+            "- If you cannot determine the appropriate repository, leave the cell empty (the issue will be created in the default repository).",
+            "- Do NOT route sub-issues to repositories marked as unavailable in the project context.");
+    }
+
+    [Fact]
+    public void BuildDecompositionPrompt_WithProjectContext_KeepsTargetRepositoryRulesAndAddsApprovedPlanRuleSecond()
+    {
+        var context = CreateTestProjectContext();
+        var prompt = DecompositionPromptBuilder.BuildDecompositionPrompt(5, 12, context)
+            .ReplaceLineEndings("\n");
+
+        prompt.Should().Contain("targetRepository");
+        AssertContainsInOrder(prompt,
+            "- For each sub-issue JSON file, include a `targetRepository` field matching EXACTLY one of the template names from the project context (case-sensitive).",
+            "- When the approved plan names a repository for a sub-issue, use that one.",
+            "- If a sub-issue requires changes in multiple repositories, assign it to the PRIMARY repository and note cross-cutting dependencies in the issue body.",
+            "- If you cannot determine the appropriate repository, omit the `targetRepository` field (the issue will be created in the default repository).",
+            "- Do NOT route sub-issues to repositories marked as unavailable in the project context.");
+    }
+
+    [Fact]
+    public void BuildReviewPrompt_WithProjectContext_UsesPlanRepositoryColumnRules()
+    {
+        var context = CreateTestProjectContext();
+        var prompt = DecompositionPromptBuilder.BuildReviewPrompt(12, maxSubIssues: null, context)
+            .ReplaceLineEndings("\n");
+
+        prompt.Should().NotContain("targetRepository");
+        AssertContainsInOrder(prompt,
+            "- Verify all values in the plan's `Repository` column match valid template names from `.agent/project-context.md`.",
+            "- Flag any unresolvable `Repository` value as [CRITICAL] — the issue would fall back to the default repository, which may be incorrect.",
+            "- Flag any sub-issue that clearly belongs in a specific repository but has an empty `Repository` cell as [WARNING].");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
+
+    private static void AssertContainsInOrder(string text, params string[] expected)
+    {
+        var position = 0;
+        foreach (var item in expected)
+        {
+            var index = text.IndexOf(item, position, StringComparison.Ordinal);
+            index.Should().BeGreaterThan(position - 1, $"expected '{item}' at or after index {position}");
+            position = index + item.Length;
+        }
+    }
 
     private static DecompositionProjectContext CreateTestProjectContext() => new()
     {
