@@ -238,4 +238,59 @@ public class GitLabRepositoryProviderPullRequestCommentsTests
         result.Select(c => (c.Body, c.IsSystemNote)).Should().BeEquivalentTo(
             [("added 2 commits", true), ("please rename it", false)]);
     }
+
+    [Fact]
+    public async Task GetAgentPullRequestsAsync_SystemNotes_AreNoReviewComments()
+    {
+        // NGitLab.Mock writes no system notes, so the discussion client is a Moq.
+        var discussions = new Mock<IMergeRequestDiscussionClient>();
+        discussions.Setup(d => d.All).Returns(
+        [
+            new MergeRequestDiscussion
+            {
+                Id = "thread-1",
+                Notes =
+                [
+                    new NGitLab.Models.MergeRequestComment
+                    {
+                        Body = "added 1 commit",
+                        System = true,
+                        Author = new NGitLab.Models.User { Id = 7 },
+                        CreatedAt = new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc)
+                    },
+                    new NGitLab.Models.MergeRequestComment
+                    {
+                        Body = "please rename it",
+                        System = false,
+                        Author = new NGitLab.Models.User { Id = 7 },
+                        CreatedAt = new DateTime(2026, 10, 2, 12, 0, 0, DateTimeKind.Utc)
+                    }
+                ]
+            }
+        ]);
+        var mergeRequestClient = new Mock<IMergeRequestClient>();
+        mergeRequestClient.Setup(m => m.Get(It.IsAny<MergeRequestQuery>())).Returns(
+        [
+            new NGitLab.Models.MergeRequest
+            {
+                Iid = 5,
+                SourceBranch = "feature/auto-5-x",
+                SourceProjectId = 1,
+                TargetProjectId = 1
+            }
+        ]);
+        mergeRequestClient.Setup(m => m.Discussions(5)).Returns(discussions.Object);
+        var users = new Mock<IUserClient>();
+        users.Setup(u => u.GetCurrentUserAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Session { Id = 7 });
+        var client = new Mock<IGitLabClient>();
+        client.Setup(c => c.GetMergeRequest(It.IsAny<ProjectId>())).Returns(mergeRequestClient.Object);
+        client.Setup(c => c.Users).Returns(users.Object);
+
+        var provider = new GitLabRepositoryProvider(client.Object, 1, "main");
+        var result = await provider.GetAgentPullRequestsAsync("5", CancellationToken.None);
+
+        var linked = result.Should().ContainSingle().Subject;
+        linked.ReviewComments.Select(c => c.Body).Should().Equal("please rename it");
+    }
 }

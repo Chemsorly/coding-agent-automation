@@ -11,6 +11,7 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Ui;
 using CodingAgent.Web.Services;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
@@ -40,6 +41,7 @@ public class BasepathNavigationTests : BunitContext
         Services.AddNoCredentials();
         Services.AddSingleton(new BuildInfo());
         Services.AddSingleton(TimeProvider.System);
+        Services.AddPipelineNames();
     }
 
     // ── Helper ──────────────────────────────────────────────────────────────

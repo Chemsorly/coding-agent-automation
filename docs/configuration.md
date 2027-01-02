@@ -60,6 +60,8 @@ Settings are listed by their page: General to Prompts are under Settings → Pip
 
 External CI runs when a Pipeline/CI provider is set on the pipeline job template.
 
+On GitLab, pipelines of the branch and of its merge request are read, merged results pipelines included.
+
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
 | `externalCiTimeout` | 00:15:00 | 1 min–1 day | ✓ | Max wait for external CI to complete |
@@ -306,7 +308,7 @@ Changes on the repository page apply from the next poll cycle. A template keeps 
 | CI | No | External CI provider for pipeline status checks. Shown in the Binding card |
 | ImplementationEnabled | No | Whether this template processes issues for implementation, and [PR rework](pr-review.md#pr-rework) on pull requests labelled `agent:rework` (default: true) |
 | ReviewEnabled | No | Whether this template processes PRs for code review (default: true) |
-| DecompositionEnabled | No | Whether this template processes epics for decomposition (default: false) |
+| DecompositionEnabled | No | Whether this template processes epics for decomposition and epic review (default: false) |
 | TriageEnabled | No | Whether the loop triages `agent:triage` issues of this template's tracker; the project's first triage-enabled template also runs those of the epic tracker (default: false). Operator triages from the Triage page don't need it. See [Triage](triage.md) |
 | HousekeepingEnabled | No | Whether this template manages open agent PRs for branch updates, conflict rework and stale branch cleanup (default: false) |
 | BrainReadOnly | No | When `true`, forces brain read-only mode for this template regardless of global and project-level settings: its runs do not write to the brain, and brain consolidation does not run from it. Shown in the Binding card alongside the brain provider. **One-directional override** — can only be set to `true`; a template cannot re-enable brain writes if the project has disabled them. Default: `false`. |
@@ -418,8 +420,8 @@ The Scheduler triggers a retention sweep every hour (`POST /api/scheduler/mainte
 |---------|---------|-------|-------------|
 | `pipelineRunRetentionCount` | `-1` (keep all) | Settings → System → Retention & delivery | Completed `PipelineRuns` kept per project; 0 or -1 keeps all |
 | `workItemRetentionCount` | `-1` (keep all) | Settings → System → Retention & delivery | Terminal `WorkItems` kept per project; 0 or -1 keeps all |
-| `WorkDistribution:Reconciliation:StaleRetentionDays` | `7` | Helm `workDistribution.reconciliation.staleRetentionDays` | Days to keep terminal `WorkItems` (`Succeeded`, `Failed`, `Cancelled`) |
-| `WorkDistribution:Reconciliation:PipelineRunRetentionDays` | `30` | environment variable | Days to keep completed `PipelineRuns`, which includes consolidation run history |
+| `WorkDistribution:Reconciliation:StaleRetentionDays` | `7` | Helm `workDistribution.reconciliation.staleRetentionDays` | Days to keep terminal `WorkItems` (`Succeeded`, `Failed`, `Cancelled`); 0 keeps every row |
+| `WorkDistribution:Reconciliation:PipelineRunRetentionDays` | `30` | Helm `workDistribution.reconciliation.pipelineRunRetentionDays` | Days to keep completed `PipelineRuns`, which includes consolidation run history; 0 keeps every row |
 
 Both limits apply on each sweep: the counts cap the rows per project, the days cap their age.
 

@@ -18,7 +18,7 @@ public class DecompositionLabelPropertyTests
     ///
     /// For any decomposition phase execution, the label transitions follow exactly one of:
     /// (a) Phase 1 success: agent:epic → agent:state:in-progress → agent:state:review
-    /// (b) Phase 2 success: agent:epic-approved → agent:state:in-progress → agent:state:done
+    /// (b) Phase 2 success: agent:epic-approved → agent:state:in-progress → agent:state:epic
     /// (c) Phase 1 failure: agent:epic → agent:state:in-progress → agent:state:error
     /// (d) Phase 2 failure: agent:epic-approved → agent:state:in-progress → agent:state:error
     ///
@@ -52,7 +52,7 @@ public class DecompositionLabelPropertyTests
         transitions.Should().HaveCount(3);
         transitions[0].Should().Be(AgentLabels.EpicApproved, "Phase 2 starts with agent:epic-approved");
         transitions[1].Should().Be(AgentLabels.InProgress, "dispatch swaps to agent:state:in-progress");
-        transitions[2].Should().Be(AgentLabels.Done, "Phase 2 success swaps to agent:state:done");
+        transitions[2].Should().Be(AgentLabels.EpicInProgress, "Phase 2 success swaps to agent:state:epic");
     }
 
     /// <summary>
@@ -125,7 +125,7 @@ public class DecompositionLabelPropertyTests
         // Third label depends on outcome
         if (isSuccess)
         {
-            var expectedEnd = isPhase1 ? AgentLabels.Review : AgentLabels.Done;
+            var expectedEnd = isPhase1 ? AgentLabels.Review : AgentLabels.EpicInProgress;
             transitions[2].Should().Be(expectedEnd);
         }
         else
@@ -157,7 +157,7 @@ public class DecompositionLabelPropertyTests
         // Determine target label (same logic as PostDecompositionSummaryStep)
         var succeeded = results.Count(r => r.Success);
         var allFailed = results.Count == 0 || succeeded == 0;
-        var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.Done;
+        var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.EpicInProgress;
 
         targetLabel.Should().Be(AgentLabels.Error,
             "when all sub-issue creations fail, the label should be agent:state:error");
@@ -201,10 +201,10 @@ public class DecompositionLabelPropertyTests
         // Determine target label (same logic as PostDecompositionSummaryStep)
         var succeeded = results.Count(r => r.Success);
         var allFailed = results.Count == 0 || succeeded == 0;
-        var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.Done;
+        var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.EpicInProgress;
 
-        targetLabel.Should().Be(AgentLabels.Done,
-            "when at least one sub-issue creation succeeds, the label should be agent:state:done");
+        targetLabel.Should().Be(AgentLabels.EpicInProgress,
+            "when at least one sub-issue creation succeeds, the label should be agent:state:epic");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
@@ -235,8 +235,8 @@ public class DecompositionLabelPropertyTests
     /// </summary>
     private static List<string> SimulatePhase2Success()
     {
-        // State machine: agent:epic-approved → agent:state:in-progress (dispatch) → agent:state:done (success)
-        return [AgentLabels.EpicApproved, AgentLabels.InProgress, AgentLabels.Done];
+        // State machine: agent:epic-approved → agent:state:in-progress (dispatch) → agent:state:epic (success)
+        return [AgentLabels.EpicApproved, AgentLabels.InProgress, AgentLabels.EpicInProgress];
     }
 
     /// <summary>
