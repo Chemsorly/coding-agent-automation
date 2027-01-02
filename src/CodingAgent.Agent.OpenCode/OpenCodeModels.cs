@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CodingAgent.Pipeline.Models;
 
 namespace CodingAgent.Agent.OpenCode;
 
@@ -65,7 +66,7 @@ public sealed record OpenCodeModelRef
     /// </summary>
     public static OpenCodeModelRef? Parse(string? model, string? variant = null)
     {
-        if (string.IsNullOrWhiteSpace(model) || model.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        if (AgentToolCatalog.IsAutoOrBlank(model))
             return null;
         var slash = model.IndexOf('/');
         return slash > 0 && slash < model.Length - 1
@@ -75,7 +76,7 @@ public sealed record OpenCodeModelRef
 
     /// <summary>The variant to send for a route effort: null for a blank value or <c>auto</c>.</summary>
     public static string? VariantOf(string? effort) =>
-        string.IsNullOrWhiteSpace(effort) || effort.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)
+        AgentToolCatalog.IsAutoOrBlank(effort)
             ? null
             : effort.Trim();
 }

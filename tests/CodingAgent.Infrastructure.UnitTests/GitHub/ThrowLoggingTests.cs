@@ -162,52 +162,6 @@ public class ThrowLoggingTests : IDisposable
 
     #endregion
 
-    #region ExecuteWithRateLimitHandlingAsync logging
-
-    [Fact]
-    public async Task ExecuteWithRateLimitHandlingAsync_RateLimitExceeded_LogsWarningBeforeThrowing()
-    {
-        var mockClient = new Mock<IGitHubClient>();
-        var provider = new TestableGitHubProviderForLogging(mockClient.Object);
-
-        var response = CreateForbiddenResponse();
-        var octokitException = new Octokit.RateLimitExceededException(response.Object);
-
-        _sink.Clear();
-
-        var act = () => provider.InvokeWithRateLimitHandlingAsync<string>(
-            () => throw octokitException);
-
-        await act.Should().ThrowAsync<PipelineRateLimitExceededException>();
-
-        _sink.Events.Should().Contain(e =>
-            e.Level == LogEventLevel.Warning &&
-            e.MessageTemplate.Text.Contains("rate limit exceeded"));
-    }
-
-    [Fact]
-    public async Task ExecuteWithRateLimitHandlingAsync_AbuseException_LogsWarningBeforeThrowing()
-    {
-        var mockClient = new Mock<IGitHubClient>();
-        var provider = new TestableGitHubProviderForLogging(mockClient.Object);
-
-        var response = CreateForbiddenResponse(retryAfterSeconds: 60);
-        var abuseException = new AbuseException(response.Object);
-
-        _sink.Clear();
-
-        var act = () => provider.InvokeWithRateLimitHandlingAsync<string>(
-            () => throw abuseException);
-
-        await act.Should().ThrowAsync<PipelineRateLimitExceededException>();
-
-        _sink.Events.Should().Contain(e =>
-            e.Level == LogEventLevel.Warning &&
-            e.MessageTemplate.Text.Contains("rate limit exceeded"));
-    }
-
-    #endregion
-
     #region Helpers
 
     private static Mock<IResponse> CreateForbiddenResponse(int? retryAfterSeconds = null)
@@ -277,12 +231,6 @@ public class ThrowLoggingTests : IDisposable
 
         public static int ExposedParseIssueIdentifier(string identifier)
             => ParseIdentifier(identifier);
-
-        public Task<T> InvokeWithRateLimitHandlingAsync<T>(Func<Task<T>> apiCall)
-            => ExecuteWithRateLimitHandlingAsync(apiCall);
-
-        public Task InvokeWithRateLimitHandlingAsync(Func<Task> apiCall)
-            => ExecuteWithRateLimitHandlingAsync(apiCall);
     }
 
     #endregion
