@@ -38,7 +38,7 @@ public static class DecompositionPromptBuilder
         // instructions than the pre-refactor output. No snapshot test covers this projectContext != null path;
         // a regression here would go undetected. Add a deterministic snapshot for this cross-repo overload.
         // (Review finding: correctness agent, DecompositionPromptBuilder.cs)
-        return prompt + BuildCrossRepoRoutingInstructions();
+        return prompt + BuildCrossRepoRoutingInstructions(forPlan: true);
     }
 
     /// <summary>
@@ -52,7 +52,7 @@ public static class DecompositionPromptBuilder
         int maxSubIssues, int maxFiles, DecompositionProjectContext? projectContext, bool hasUnverifiedComments)
     {
         var prompt = BuildAnalysisPromptCore(maxSubIssues, maxFiles, hasUnverifiedComments);
-        return projectContext is null ? prompt : prompt + BuildCrossRepoRoutingInstructions();
+        return projectContext is null ? prompt : prompt + BuildCrossRepoRoutingInstructions(forPlan: true);
     }
 
     private static string BuildAnalysisPromptCore(int maxSubIssues, int maxFiles, bool hasUnverifiedComments)
@@ -274,7 +274,7 @@ public static class DecompositionPromptBuilder
         // now ends with AppendSection's trailing blank line, so the concatenated output has one extra blank line at the
         // seam. No snapshot covers this path. Add a snapshot for BuildDecompositionPrompt with projectContext != null.
         // (Review finding: correctness agent, DecompositionPromptBuilder.cs)
-        return prompt + BuildCrossRepoRoutingInstructions();
+        return prompt + BuildCrossRepoRoutingInstructions(forPlan: false);
     }
 
     /// <summary>
@@ -299,7 +299,7 @@ public static class DecompositionPromptBuilder
 
     /// <summary>
     /// Builds the adversarial review prompt for plan validation with optional cross-repo routing validation.
-    /// When project context is present, appends validation rules for targetRepository values.
+    /// When project context is present, appends validation rules for the plan's Repository column.
     /// When project context is null, returns the standard review prompt (backward compatible).
     /// </summary>
     /// <param name="maxFiles">Maximum files a single sub-issue may create or modify.</param>
@@ -510,7 +510,7 @@ public static class DecompositionPromptBuilder
     /// Builds the cross-repo routing instructions appended to analysis and decomposition prompts
     /// when a project-level EpicIssueProviderId is set (cross-repo decomposition).
     /// </summary>
-    private static string BuildCrossRepoRoutingInstructions()
+    private static string BuildCrossRepoRoutingInstructions(bool forPlan)
     {
         var sb = new StringBuilder();
 
@@ -530,16 +530,27 @@ public static class DecompositionPromptBuilder
         sb.AppendLine("- Do NOT exhaustively explore all repos — only explore a secondary repo when a sub-issue clearly belongs there");
         sb.AppendLine();
         sb.AppendLine("ROUTING RULES:");
-        sb.AppendLine("- For each sub-issue JSON file, include a `targetRepository` field matching EXACTLY one of the template names from the project context (case-sensitive).");
-        sb.AppendLine("- If a sub-issue requires changes in multiple repositories, assign it to the PRIMARY repository and note cross-cutting dependencies in the issue body.");
-        sb.AppendLine("- If you cannot determine the appropriate repository, omit the `targetRepository` field (the issue will be created in the default repository).");
-        sb.AppendLine("- Do NOT route sub-issues to repositories marked as unavailable in the project context.");
+        if (forPlan)
+        {
+            sb.AppendLine("- Add a column `Repository` to the sub-issue table, after Scope. Write EXACTLY one of the template names from the project context (case-sensitive) into it.");
+            sb.AppendLine("- If a sub-issue requires changes in multiple repositories, assign it to the PRIMARY repository and name the others in its scope.");
+            sb.AppendLine("- If you cannot determine the appropriate repository, leave the cell empty (the issue will be created in the default repository).");
+            sb.AppendLine("- Do NOT route sub-issues to repositories marked as unavailable in the project context.");
+        }
+        else
+        {
+            sb.AppendLine("- For each sub-issue JSON file, include a `targetRepository` field matching EXACTLY one of the template names from the project context (case-sensitive).");
+            sb.AppendLine("- When the approved plan names a repository for a sub-issue, use that one.");
+            sb.AppendLine("- If a sub-issue requires changes in multiple repositories, assign it to the PRIMARY repository and note cross-cutting dependencies in the issue body.");
+            sb.AppendLine("- If you cannot determine the appropriate repository, omit the `targetRepository` field (the issue will be created in the default repository).");
+            sb.AppendLine("- Do NOT route sub-issues to repositories marked as unavailable in the project context.");
+        }
 
         return sb.ToString();
     }
 
     /// <summary>
-    /// Builds additional adversarial review criteria for cross-repo targetRepository validation.
+    /// Builds additional adversarial review criteria for cross-repo plan validation.
     /// Appended to the review prompt when project context is present.
     /// </summary>
     private static string BuildCrossRepoReviewAdditions()
@@ -551,9 +562,9 @@ public static class DecompositionPromptBuilder
         sb.AppendLine("## Cross-Repo Routing Validation");
         sb.AppendLine();
         sb.AppendLine("CROSS-REPO ROUTING VALIDATION:");
-        sb.AppendLine("- Verify all `targetRepository` values in the decomposition plan match valid template names from `.agent/project-context.md`.");
-        sb.AppendLine("- Flag any unresolvable `targetRepository` value as [CRITICAL] — the issue would fall back to the default repository, which may be incorrect.");
-        sb.AppendLine("- Flag any sub-issue that clearly belongs in a specific repository but lacks a `targetRepository` field as [WARNING].");
+        sb.AppendLine("- Verify all values in the plan's `Repository` column match valid template names from `.agent/project-context.md`.");
+        sb.AppendLine("- Flag any unresolvable `Repository` value as [CRITICAL] — the issue would fall back to the default repository, which may be incorrect.");
+        sb.AppendLine("- Flag any sub-issue that clearly belongs in a specific repository but has an empty `Repository` cell as [WARNING].");
 
         return sb.ToString();
     }
