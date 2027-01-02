@@ -413,9 +413,9 @@ public sealed partial class WorkItemStatusTransitionService
                 RecordRateLimitMetrics(payload.RateLimits);
 
             Serilog.Log.Information(
-                "WorkItem terminal: {WorkItemId} → {Status}, duration={DurationSeconds:F1}s, agent={AgentId}, reason={FailureReason}",
+                RunOutcomeTelemetry.TerminalLogTemplate,
                 id, request.Status, duration?.TotalSeconds ?? -1, request.AgentId ?? RunOutcomeTelemetry.UnknownTag,
-                failureReason?.ToString() ?? "none");
+                failureReason?.ToString() ?? "none", runTypeTag);
         }
         catch (Exception ex)
         {
