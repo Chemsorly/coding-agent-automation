@@ -70,6 +70,16 @@ public class ProjectReviewTests
             .And.Contain("[CRITICAL]").And.Contain("[WARNING]").And.Contain("[SUGGESTION]");
     }
 
+    [Fact]
+    public void DefaultPrompt_SaysWhenToLookForANewerSource()
+    {
+        var prompt = DefaultPrompts.ProjectReview;
+
+        prompt.Should().Contain(
+            "When a source is older than the code it describes, or another source contradicts it, look for a more recent one.");
+        prompt.Should().Contain("or the last-updated date of a wiki page or ticket.");
+    }
+
     // ── AddReviewers ────────────────────────────────────────────────────────
 
     [Fact]

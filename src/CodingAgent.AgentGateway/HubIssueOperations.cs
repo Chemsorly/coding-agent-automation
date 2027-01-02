@@ -3,6 +3,7 @@ using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using Microsoft.AspNetCore.SignalR;
 using ILogger = Serilog.ILogger;
 
 namespace CodingAgent.AgentGateway;
@@ -37,16 +38,27 @@ public sealed class HubIssueOperations : IHubIssueOperations
     /// <inheritdoc />
     public async Task<string?> PostCommentViaIssueProviderAsync(PipelineRun run, string body, CancellationToken ct = default)
     {
+        bool posted;
+        string? commentUrl;
         try
         {
-            var (_, commentUrl) = await PostCommentOnIssueAsync(run, body, ct);
-            return commentUrl;
+            (posted, commentUrl) = await PostCommentOnIssueAsync(run, body, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "Failed to post comment on issue {IssueIdentifier} for run {RunId}", run.IssueIdentifier, run.RunId);
-            return null;
+            throw new HubException($"The comment on issue {run.IssueIdentifier} was not posted");
         }
+
+        // An operator triage has no issue, so there is nothing to post and nothing went wrong.
+        if (!posted && !TriageConstants.IsOperatorTriage(run.IssueProviderConfigId))
+            throw new HubException($"The comment on issue {run.IssueIdentifier} was not posted: its connection was not found");
+
+        return commentUrl;
     }
 
     /// <inheritdoc />

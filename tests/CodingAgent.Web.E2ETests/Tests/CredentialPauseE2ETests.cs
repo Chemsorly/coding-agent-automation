@@ -15,6 +15,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 /// the credential; a resume lets the dispatcher start it. The <c>claude,dotnet</c> template has a credential of its own
 /// (Claude subscription), so the pause holds no other test's work.
 /// </summary>
+[Trait("Category", "E2E")]
 [Collection(E2ECollection.Name)]
 public sealed class CredentialPauseE2ETests : HeadlessE2ETestBase
 {

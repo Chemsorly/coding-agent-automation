@@ -397,6 +397,34 @@ public class RunPageComponentTests : BunitContext
     }
 
     /// <summary>
+    /// A timed-out run that went back to an earlier step is marked at the step it was stopped in,
+    /// not at the furthest step it reached.
+    /// </summary>
+    [Fact]
+    public void BuildRunModelFromSummary_WithStoppedAtStep_MarksThatStepAsFailed()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "5295",
+            IssueTitle = "Stopped step test",
+            FinalStep = PipelineStep.Failed,
+            LastActiveStep = PipelineStep.PreparingForPullRequest,
+            StoppedAtStep = PipelineStep.ReviewingCode,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = now.AddMinutes(-10),
+            CompletedAtOffset = now,
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find("#step-ReviewingCode").ClassList.Should().Contain("step-card-failed");
+        cut.Find("#step-PreparingForPullRequest").ClassList.Should().NotContain("step-card-failed");
+    }
+
+    /// <summary>
     /// For a failed run with no LastActiveStep (old row), BuildRunModelFromSummary must not
     /// fabricate a failure at ReviewingAnalysis or other mid-pipeline steps.
     /// HighWaterMark is set to Created (ordinal 0) so GetLastReachedStep returns Created —
@@ -1365,6 +1393,42 @@ public class RunPageComponentTests : BunitContext
         // The active summary stood at AnalyzingCode; the page missed the later step events.
         cut.Find("#step-GeneratingCode").ClassList.Should().Contain("step-card-failed");
         cut.Find("#step-AnalyzingCode").ClassList.Should().NotContain("step-card-failed");
+    }
+
+    /// <summary>
+    /// A timed-out run that went back to an earlier step sends no OnRunCompleted: the refresh must mark the
+    /// step it was stopped in, not the furthest step it reached.
+    /// </summary>
+    [Fact]
+    public async Task LiveRun_EndedWithoutHubEvent_RefreshMarksTheStepItWasStoppedIn()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runId), runs);
+        var ended = new PipelineRunSummary
+        {
+            RunId = runId,
+            IssueIdentifier = "2937",
+            IssueTitle = "Active run cancel test",
+            FinalStep = PipelineStep.Failed,
+            LastActiveStep = PipelineStep.PreparingForPullRequest,
+            StoppedAtStep = PipelineStep.ReviewingCode,
+            FailureCategory = FailureReason.Timeout,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+        };
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runId)))
+            .ReturnsAsync(Detail(ended));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        await TickAsync(cut);
+
+        cut.Find("#step-ReviewingCode").ClassList.Should().Contain("step-card-failed");
+        cut.Find("#step-PreparingForPullRequest").ClassList.Should().NotContain("step-card-failed");
     }
 
     [Fact]
