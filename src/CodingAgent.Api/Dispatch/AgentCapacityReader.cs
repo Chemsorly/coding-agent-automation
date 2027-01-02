@@ -31,7 +31,11 @@ internal sealed class AgentCapacityReader(
     public async Task<UiAgentCapacityPage> ReadPageAsync(CancellationToken ct)
     {
         var s = await ReadAsync(ct);
-        var pausedByKey = await PausedTextByTemplateAsync(s.ToolsByKey, ct);
+        return BuildPage(s, await PausedTextByTemplateAsync(s.ToolsByKey, ct));
+    }
+
+    private UiAgentCapacityPage BuildPage(Snapshot s, IReadOnlyDictionary<string, string> pausedByKey)
+    {
         var all = new UiAgentCapacityRow(
             null, "", Runs(s.Counts.ByTemplate.Values, s.Counts.UnknownTemplate.Runs, r => r.Runs),
             Runs(s.Counts.ByTemplate.Values, s.Counts.UnknownTemplate.Chats, r => r.Chats),
@@ -53,7 +57,7 @@ internal sealed class AgentCapacityReader(
     /// <summary>The running agents and the limits that apply, for the Scheduler's gauges.</summary>
     public async Task<AgentCapacityStatus> ReadStatusAsync(CancellationToken ct)
     {
-        var page = await ReadPageAsync(ct);
+        var page = BuildPage(await ReadAsync(ct), new Dictionary<string, string>());
         static AgentCapacityStatusRow Row(UiAgentCapacityRow r) =>
             new(r.TemplateKey, r.RunningRuns, r.RunningChats, r.EffectiveLimit, r.EffectiveSource);
         return new AgentCapacityStatus(Row(page.All), page.Templates.Select(Row).ToList(),
