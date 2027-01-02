@@ -180,6 +180,45 @@ public class ProjectDetailSectionLoadTests : BunitContext
     }
 
     [Fact]
+    public async Task AnOlderAnswerForTheSameProject_IsIgnored()
+    {
+        var pending = new TaskCompletionSource<PipelineProject?>();
+        _mockStore.SetupSequence(s => s.GetProjectByIdAsync("p1", It.IsAny<CancellationToken>()))
+            .Returns(pending.Task)
+            .ReturnsAsync(ProjectOne())
+            .ReturnsAsync(ProjectOne());
+        var cut = RenderSection();
+        cut.Render(p => p.Add(s => s.ProjectId, "p2"));
+        cut.Render(p => p.Add(s => s.ProjectId, "p1"));
+        Assert.Equal("Project One", cut.Find("h2").TextContent);
+
+        await cut.InvokeAsync(() => pending.SetResult(ProjectOne() with { Name = "Old Name" }));
+        await cut.InvokeAsync(() => { });
+
+        Assert.Equal("Project One", cut.Find("h2").TextContent);
+    }
+
+    [Fact]
+    public async Task AnOlderFailureForTheSameProject_IsIgnored()
+    {
+        var pending = new TaskCompletionSource<PipelineProject?>();
+        _mockStore.SetupSequence(s => s.GetProjectByIdAsync("p1", It.IsAny<CancellationToken>()))
+            .Returns(pending.Task)
+            .ReturnsAsync(ProjectOne())
+            .ReturnsAsync(ProjectOne());
+        var cut = RenderSection();
+        cut.Render(p => p.Add(s => s.ProjectId, "p2"));
+        cut.Render(p => p.Add(s => s.ProjectId, "p1"));
+        Assert.Equal("Project One", cut.Find("h2").TextContent);
+
+        await cut.InvokeAsync(() => pending.SetException(new HttpRequestException("boom")));
+        await cut.InvokeAsync(() => { });
+        cut.Render(p => p.Add(s => s.ProjectId, "p1"));
+
+        _mockStore.Verify(s => s.GetProjectByIdAsync("p1", It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
     public async Task ALateFailureForTheOldProject_IsIgnored()
     {
         var pending = new TaskCompletionSource<PipelineProject?>();
