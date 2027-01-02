@@ -3,7 +3,7 @@ namespace CodingAgent.Infrastructure.Persistence.Entities;
 /// <summary>
 /// Quality gate configuration. Maps to the "QualityGateConfigs" table.
 /// </summary>
-public class QualityGateConfigEntity
+public class QualityGateConfigEntity : INamedConfigurationEntity
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";

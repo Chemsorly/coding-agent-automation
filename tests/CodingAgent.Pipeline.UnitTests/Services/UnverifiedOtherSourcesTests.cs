@@ -212,7 +212,12 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
     {
         var issue = Detail("Checkout fails", OutsideBody, verified: false);
 
-        var report = PromptBuilder.BuildIssueContextFileContent(issue, Parsed(), null, null, descriptionIsReport: true);
+        var parsed = new ParsedIssue
+        {
+            RequirementsSection = "Parse the file.",
+            AcceptanceCriteria = ["Checkout works again"]
+        };
+        var report = PromptBuilder.BuildIssueContextFileContent(issue, parsed, null, null, descriptionIsReport: true);
 
         AssertNoHiddenText(report);
         report.Should().Contain(UnverifiedInputText.SectionHeading)

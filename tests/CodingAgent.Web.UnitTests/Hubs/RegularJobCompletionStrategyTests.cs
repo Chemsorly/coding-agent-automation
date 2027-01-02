@@ -272,6 +272,93 @@ public sealed class RegularJobCompletionStrategyTests
         callOrder.Should().ContainInOrder("ReplaceRun", "CompleteRunAsync");
     }
 
+    // ── BrainInboxFileUrl warning ─────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("http://example.com/x")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("/relative/path")]
+    public async Task ExecuteAsync_DroppedBrainInboxFileUrl_LogsWarning(string url)
+    {
+        var run = MakeRun();
+        var payload = new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Completed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            BrainInboxFileUrl = url
+        };
+
+        _lifecycleManager
+            .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(run);
+
+        await CreateStrategy().ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
+
+        run.BrainInboxFileUrl.Should().BeNull();
+        _logger.Verify(
+            l => l.Warning(
+                It.Is<string>(s => s.Contains("dropped agent link BrainInboxFileUrl")),
+                It.Is<string>(id => id == "job-1")),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_KeptBrainInboxFileUrl_DoesNotLogWarning()
+    {
+        const string link = "https://github.com/org/repo/commit/abc123";
+        var run = MakeRun();
+        var payload = new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Completed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            BrainInboxFileUrl = link
+        };
+
+        _lifecycleManager
+            .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(run);
+
+        await CreateStrategy().ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
+
+        run.BrainInboxFileUrl.Should().Be(link);
+        _logger.Verify(
+            l => l.Warning(
+                It.Is<string>(s => s.Contains("dropped agent link BrainInboxFileUrl")),
+                It.Is<string>(id => id == "job-1")),
+            Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://github.com/org/repo/commit/existing")]
+    public async Task ExecuteAsync_NullPayloadBrainInboxFileUrl_KeepsExistingLinkAndDoesNotLogWarning(string? existingLink)
+    {
+        var run = MakeRun();
+        run.BrainInboxFileUrl = existingLink;
+        var payload = new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Completed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            BrainInboxFileUrl = null
+        };
+
+        _lifecycleManager
+            .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(run);
+
+        await CreateStrategy().ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
+
+        run.BrainInboxFileUrl.Should().Be(existingLink);
+        _logger.Verify(
+            l => l.Warning(
+                It.Is<string>(s => s.Contains("dropped agent link BrainInboxFileUrl")),
+                It.Is<string>(id => id == "job-1")),
+            Times.Never);
+    }
+
     // ── Notifications ─────────────────────────────────────────────────────────
 
     [Fact]
