@@ -4,6 +4,7 @@ using CodingAgent.Orchestration;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using Microsoft.AspNetCore.SignalR;
 using Moq;
 using ILogger = Serilog.ILogger;
 
@@ -20,8 +21,15 @@ public sealed class HubIssueOperationsTests
 {
     private static PullRequestSummary OpenPullRequest(int number, string description) => new()
     {
-        Number = number, Identifier = number.ToString(), Title = "T", Description = description, Labels = [],
-        BranchName = "feature/x", TargetBranch = "main", Url = "https://example.com/pull", IsDraft = false
+        Number = number,
+        Identifier = number.ToString(),
+        Title = "T",
+        Description = description,
+        Labels = [],
+        BranchName = "feature/x",
+        TargetBranch = "main",
+        Url = "https://example.com/pull",
+        IsDraft = false
     };
 
     private readonly Mock<IAgentHubFacade> _facade = new();
@@ -87,16 +95,16 @@ public sealed class HubIssueOperationsTests
     // ── PostCommentViaIssueProviderAsync — null config ─────────────────────
 
     [Fact]
-    public async Task PostCommentViaIssueProviderAsync_NullConfig_ReturnsNull()
+    public async Task PostCommentViaIssueProviderAsync_NullConfig_Throws()
     {
         var run = MakeRun();
         _facade.Setup(f => f.GetProviderConfigByIdAsync(run.IssueProviderConfigId, ProviderKind.Issue, It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProviderConfig?)null);
 
         var ops = CreateOps();
-        var result = await ops.PostCommentViaIssueProviderAsync(run, "body");
 
-        result.Should().BeNull();
+        await FluentActions.Awaiting(() => ops.PostCommentViaIssueProviderAsync(run, "body"))
+            .Should().ThrowAsync<HubException>().WithMessage("*its connection was not found*");
     }
 
     [Fact]
@@ -108,7 +116,8 @@ public sealed class HubIssueOperationsTests
             .ReturnsAsync((ProviderConfig?)null);
 
         var ops = CreateOps();
-        await ops.PostCommentViaIssueProviderAsync(run, "body");
+        await FluentActions.Awaiting(() => ops.PostCommentViaIssueProviderAsync(run, "body"))
+            .Should().ThrowAsync<HubException>();
 
         // Warning must fire (delegated to ProviderConfigResolver.TryResolveAsync)
         _logger.Verify(l => l.Warning(
@@ -130,7 +139,7 @@ public sealed class HubIssueOperationsTests
     // ── PostCommentViaIssueProviderAsync — provider throws ─────────────────
 
     [Fact]
-    public async Task PostCommentViaIssueProviderAsync_ProviderThrows_ReturnsNull()
+    public async Task PostCommentViaIssueProviderAsync_ProviderThrows_ThrowsWithoutTheProvidersText()
     {
         var run = MakeRun();
         var config = new ProviderConfig
@@ -151,13 +160,14 @@ public sealed class HubIssueOperationsTests
         _facade.Setup(f => f.CreateIssueProvider(config)).Returns(mockProvider.Object);
 
         var ops = CreateOps();
-        var result = await ops.PostCommentViaIssueProviderAsync(run, "body");
 
-        result.Should().BeNull();
+        await FluentActions.Awaiting(() => ops.PostCommentViaIssueProviderAsync(run, "body"))
+            .Should().ThrowAsync<HubException>()
+            .WithMessage("The comment on issue org/repo#42 was not posted");
     }
 
     [Fact]
-    public async Task PostCommentViaIssueProviderAsync_WhenProviderThrows_ReturnsNull()
+    public async Task PostCommentViaIssueProviderAsync_WhenValidationFails_Throws()
     {
         var config = MakeConfig();
         _facade.Setup(f => f.GetProviderConfigByIdAsync("github", ProviderKind.Issue, It.IsAny<CancellationToken>()))
@@ -170,9 +180,43 @@ public sealed class HubIssueOperationsTests
 
         _facade.Setup(f => f.CreateIssueProvider(config)).Returns(mockProvider.Object);
 
-        var result = await CreateOps().PostCommentViaIssueProviderAsync(MakeImplementationRun(), "body");
+        await FluentActions.Awaiting(() => CreateOps().PostCommentViaIssueProviderAsync(MakeImplementationRun(), "body"))
+            .Should().ThrowAsync<HubException>();
+    }
 
-        result.Should().BeNull(); // exception swallowed
+    [Fact]
+    public async Task PostCommentViaIssueProviderAsync_CallerCancelled_PropagatesCancellation()
+    {
+        var run = MakeRun(issueCfgId: "github");
+        var config = MakeConfig();
+        _facade.Setup(f => f.GetProviderConfigByIdAsync("github", ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(config);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var mockProvider = new Mock<IIssueProvider>();
+        mockProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        mockProvider.Setup(p => p.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+        mockProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        _facade.Setup(f => f.CreateIssueProvider(config)).Returns(mockProvider.Object);
+
+        var ops = CreateOps();
+
+        await FluentActions.Awaiting(() => ops.PostCommentViaIssueProviderAsync(run, "body", cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task PostCommentViaIssueProviderAsync_OperatorTriage_ReturnsNullWithoutAProviderCall()
+    {
+        var run = MakeRun(issueCfgId: TriageConstants.ProviderConfigId);
+
+        var ops = CreateOps();
+        var result = await ops.PostCommentViaIssueProviderAsync(run, "body");
+
+        result.Should().BeNull();
+        _facade.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Never);
     }
 
     // ── PostCommentViaIssueProviderAsync — success ─────────────────────────
