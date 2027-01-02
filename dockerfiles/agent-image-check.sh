@@ -29,6 +29,7 @@ readable_environ_with() {
 # gives up. --network none keeps the container off every network.
 "${ENGINE}" run -d --name "${NAME}" --network none \
   -e AGENT_API_KEY=image-check-canary \
+  -e OTEL_EXPORTER_OTLP_HEADERS=Authorization=image-check-canary \
   -e ORCHESTRATOR_URL=http://127.0.0.1:9 \
   -e AGENT_ID=image-check \
   "${IMAGE}" --mode=chat >/dev/null
@@ -88,6 +89,7 @@ case "${TARGET}" in
     # Positive control: the server holds the password the worker generated, so the scan below does see it.
     [[ "$(readable_environ_with OPENCODE_SERVER_PASSWORD)" -ge 1 ]] || fail "no readable process holds OPENCODE_SERVER_PASSWORD: the server is not running or is hidden, so the next check proves nothing"
     [[ "$(readable_environ_with AGENT_API_KEY)" = "0" ]] || fail "a process the agent user can read holds AGENT_API_KEY"
+    [[ "$(readable_environ_with OTEL_EXPORTER_OTLP_HEADERS)" = "0" ]] || fail "a process the agent user can read holds OTEL_EXPORTER_OTLP_HEADERS"
     ;;
   claude|kiro)
     [[ "$(in_container 'cat /proc/1/comm')" = "dotnet" ]] || fail "PID 1 is not dotnet, so the checks below prove nothing"
