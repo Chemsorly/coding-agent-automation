@@ -267,7 +267,8 @@ public static class DefaultPrompts
         "- The project steering, the issue, and the documentation in the repositories describe the project as well.\n\n" +
         "HOW CURRENT THE INFORMATION IS:\n" +
         "Documentation is often outdated, and sources can contradict each other. Before you rely on a document or a " +
-        "lesson, find out how old it is: `git log -1 --format=%cs -- <file>` in the repository the file belongs to, " +
+        "lesson, find out how old it is: `git log -1 --format=%cs -- <file>` in the repository the file belongs to, or " +
+        "the last-updated date of a wiki page or ticket. When a source is older than the code it " +
         "describes, or another source contradicts it, look for a more recent one. The code on the default branches and " +
         "recent decisions outweigh old documents. Report a contradiction between sources only when it affects the change, " +
         "and say which source you trusted and why.\n\n" +

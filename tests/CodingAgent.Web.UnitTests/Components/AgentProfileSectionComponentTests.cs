@@ -474,4 +474,138 @@ public class AgentProfileSectionComponentTests : BunitContext
 
         _saved!.McpServers[0].Args.Should().Equal("--header", "Authorization: Bearer x");
     }
+
+    [Fact]
+    public async Task Save_WhilePending_DisablesSaveAndIgnoresASecondDispatch()
+    {
+        Returns();
+        var pending = new TaskCompletionSource();
+        _client.Setup(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var cut = RenderSection();
+
+        await ConfigSectionTestSupport.PendingSaveDisablesSaveAndBlocksASecondDispatch(
+            cut, FillValidProfileForm, () => pending.SetResult());
+
+        _client.Verify(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Save_Fails_SaveIsEnabledAgainAndAnotherSaveCanBeSent()
+    {
+        var pending = new TaskCompletionSource();
+        _client.Setup(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var cut = RenderSection();
+
+        await ConfigSectionTestSupport.SaveFailureReleasesTheGuardAndAllowsAnotherSave(
+            cut, FillValidProfileForm, () => pending.SetException(new HttpRequestException("boom")));
+
+        _client.Verify(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public void Save_WithoutADisplayName_IsRefusedInTheForm()
+    {
+        var cut = RenderSection();
+        OpenAddForm(cut);
+        cut.Find("[data-testid='profile-job-template']").Change(KiroTemplate);
+
+        cut.Find("button.btn-save").Click();
+
+        cut.Markup.Should().Contain("Display Name is required.");
+        _saved.Should().BeNull();
+        _client.Verify(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Delete_Fails_ClosesTheConfirmationAndReportsThroughOnShowStatus()
+    {
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "To Delete"));
+        var pending = new TaskCompletionSource();
+        _client.Setup(s => s.DeleteAgentProfileAsync("p-1", It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<AgentProfileSection>(p => p
+            .Add(s => s.ConfigClient, _client.Object)
+            .Add(s => s.OnShowStatus, Microsoft.AspNetCore.Components.EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.DeleteFirstRowAndConfirmWhilePending(
+            cut, () => pending.SetException(new HttpRequestException("boom")));
+
+        ConfigSectionTestSupport.AssertDeleteFailedAndConfirmationClosed(cut, statuses, "To Delete");
+    }
+
+    [Fact]
+    public void Delete_Cancel_HidesTheConfirmationAndSendsNoRequest()
+    {
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "To Keep"));
+        var cut = RenderSection();
+
+        ConfigSectionTestSupport.CancelDeleteConfirmation(cut);
+
+        _client.Verify(s => s.DeleteAgentProfileAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Save_FinishingAfterAnotherProfileOpened_LeavesThatProfileOpen()
+    {
+        Returns(
+            AgentRoutingTestData.Profile("p-1", KiroTemplate, "First"),
+            AgentRoutingTestData.Profile("p-2", KiroTemplate, "Second"));
+        var pending = new TaskCompletionSource();
+        _client.Setup(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()))
+            .Callback<AgentProfile, CancellationToken>((profile, _) => _saved = profile)
+            .Returns(pending.Task);
+        var cut = RenderSection();
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelAndAnotherEntryOpened(
+            cut, () => pending.SetResult(), "Second");
+
+        _saved!.Id.Should().Be("p-1");
+    }
+
+    [Fact]
+    public async Task Save_FailingAfterAnotherProfileOpened_ReportsItWithoutMarkingThatProfile()
+    {
+        Returns(
+            AgentRoutingTestData.Profile("p-1", KiroTemplate, "First"),
+            AgentRoutingTestData.Profile("p-2", KiroTemplate, "Second"));
+        var pending = new TaskCompletionSource();
+        _client.Setup(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<AgentProfileSection>(p => p
+            .Add(s => s.ConfigClient, _client.Object)
+            .Add(s => s.OnShowStatus, Microsoft.AspNetCore.Components.EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelAndAnotherEntryOpened(
+            cut, () => pending.SetException(new HttpRequestException("boom")), "Second");
+
+        Assert.Contains(("First: Failed to save: boom", true), statuses);
+    }
+
+    [Fact]
+    public async Task Save_FailingAfterCancel_ReportsItWithNoFormOpen()
+    {
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "First"));
+        var pending = new TaskCompletionSource();
+        _client.Setup(s => s.SaveAgentProfileAsync(It.IsAny<AgentProfile>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<AgentProfileSection>(p => p
+            .Add(s => s.ConfigClient, _client.Object)
+            .Add(s => s.OnShowStatus, Microsoft.AspNetCore.Components.EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelWithoutAnotherEntryOpened(
+            cut, () => pending.SetException(new HttpRequestException("boom")));
+
+        Assert.Contains(("First: Failed to save: boom", true), statuses);
+    }
+
+    private static void FillValidProfileForm(IRenderedComponent<AgentProfileSection> cut)
+    {
+        cut.FindAll(".provider-form input[type='text']")[0].Change("New profile");
+        cut.Find(".provider-form [data-testid='profile-job-template']").Change(KiroTemplate);
+    }
 }

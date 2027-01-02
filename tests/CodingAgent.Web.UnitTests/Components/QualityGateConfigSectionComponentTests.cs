@@ -458,4 +458,162 @@ public class QualityGateConfigSectionComponentTests : BunitContext
         Assert.Contains("Order", cut.Markup);
         Assert.Contains("Actions", cut.Markup);
     }
+
+    // ═══ Pending save, delete cancel and late results ═══
+
+    [Fact]
+    public async Task Section_WhileASaveIsPending_DisablesSaveAndIgnoresASecondDispatch()
+    {
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await ConfigSectionTestSupport.PendingSaveDisablesSaveAndBlocksASecondDispatch(
+            cut, FillValidForm, () => pending.SetResult());
+
+        _mockStore.Verify(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFails_SaveIsEnabledAgainAndAnotherSaveCanBeSent()
+    {
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await ConfigSectionTestSupport.SaveFailureReleasesTheGuardAndAllowsAnotherSave(
+            cut, FillValidForm, () => pending.SetException(new HttpRequestException("boom")));
+
+        _mockStore.Verify(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Section_WhenADeleteFails_ClosesTheConfirmationAndReportsTheError()
+    {
+        _mockStore.Setup(s => s.GetQualityGateConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<QualityGateConfiguration>
+            {
+                new() { Id = "qgc-1", DisplayName = "To Delete", CompilationCommand = "dotnet", Enabled = true }
+            });
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.DeleteQualityGateConfigAsync("qgc-1", It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<QualityGateConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.DeleteFirstRowAndConfirmWhilePending(
+            cut, () => pending.SetException(new HttpRequestException("boom")));
+
+        ConfigSectionTestSupport.AssertDeleteFailedAndConfirmationClosed(cut, statuses, "To Delete");
+    }
+
+    [Fact]
+    public void Section_CancelDeleteConfirmation_HidesItAndSendsNoRequest()
+    {
+        _mockStore.Setup(s => s.GetQualityGateConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<QualityGateConfiguration>
+            {
+                new() { Id = "qgc-1", DisplayName = "To Keep", CompilationCommand = "dotnet", Enabled = true }
+            });
+        var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        ConfigSectionTestSupport.CancelDeleteConfirmation(cut);
+
+        _mockStore.Verify(s => s.DeleteQualityGateConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFinishesAfterAnotherEntryOpened_ThatEntryStaysOpen()
+    {
+        _mockStore.Setup(s => s.GetQualityGateConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<QualityGateConfiguration>
+            {
+                new() { Id = "qgc-1", DisplayName = "First", CompilationCommand = "dotnet", Enabled = true },
+                new() { Id = "qgc-2", DisplayName = "Second", CompilationCommand = "dotnet", Enabled = true }
+            });
+        var pending = new TaskCompletionSource();
+        var saved = new List<QualityGateConfiguration>();
+        _mockStore.Setup(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()))
+            .Callback<QualityGateConfiguration, CancellationToken>((config, _) => saved.Add(config))
+            .Returns(pending.Task);
+        var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelAndAnotherEntryOpened(
+            cut, () => pending.SetResult(), "Second");
+
+        Assert.Equal("qgc-1", Assert.Single(saved).Id);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFailsAfterAnotherEntryOpened_ReportsItWithoutMarkingThatEntry()
+    {
+        _mockStore.Setup(s => s.GetQualityGateConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<QualityGateConfiguration>
+            {
+                new() { Id = "qgc-1", DisplayName = "First", CompilationCommand = "dotnet", Enabled = true },
+                new() { Id = "qgc-2", DisplayName = "Second", CompilationCommand = "dotnet", Enabled = true }
+            });
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<QualityGateConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelAndAnotherEntryOpened(
+            cut, () => pending.SetException(new HttpRequestException("boom")), "Second");
+
+        Assert.Contains(("First: Failed to save: boom", true), statuses);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFailsAfterCancel_ReportsItWithNoFormOpen()
+    {
+        _mockStore.Setup(s => s.GetQualityGateConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<QualityGateConfiguration>
+            {
+                new() { Id = "qgc-1", DisplayName = "First", CompilationCommand = "dotnet", Enabled = true }
+            });
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<QualityGateConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelWithoutAnotherEntryOpened(
+            cut, () => pending.SetException(new HttpRequestException("boom")));
+
+        Assert.Contains(("First: Failed to save: boom", true), statuses);
+    }
+
+    [Fact]
+    public async Task Section_FormSave_SavesMatchLabelsTrimmedWithoutEmptyEntries()
+    {
+        QualityGateConfiguration? saved = null;
+        _mockStore.Setup(s => s.SaveQualityGateConfigAsync(It.IsAny<QualityGateConfiguration>(), It.IsAny<CancellationToken>()))
+            .Callback<QualityGateConfiguration, CancellationToken>((config, _) => saved = config)
+            .Returns(Task.CompletedTask);
+        var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+        cut.Find("button.btn-add").Click();
+        cut.FindAll(".provider-form input[type='text']")[0].Change("My QGC");
+        cut.FindAll(".provider-form input[type='text']")[1].Change(" dotnet , , csharp ");
+        cut.FindAll(".provider-form input[type='text']")[2].Change("dotnet");
+
+        await cut.Find("button.btn-save").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        Assert.Equal(["dotnet", "csharp"], saved!.MatchLabels);
+    }
+
+    private static void FillValidForm(IRenderedComponent<QualityGateConfigSection> cut)
+    {
+        cut.FindAll(".provider-form input[type='text']")[0].Change("My QGC");
+        cut.FindAll(".provider-form input[type='text']")[2].Change("dotnet");
+    }
 }

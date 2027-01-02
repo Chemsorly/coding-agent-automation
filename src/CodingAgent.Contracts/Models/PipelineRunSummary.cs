@@ -21,6 +21,12 @@ public sealed class PipelineRunSummary
     /// </summary>
     public PipelineStep? LastActiveStep { get; init; }
 
+    /// <summary>
+    /// The step the run was in when the platform failed it (timeout, lost pod); null when the run already had an end step.
+    /// Null for runs stored before this field existed.
+    /// </summary>
+    public PipelineStep? StoppedAtStep { get; init; }
+
     [Obsolete("Use StartedAtOffset for timezone-safe comparisons")] // NOSONAR S1133 — kept for stored payloads and the DateTime compatibility path
     public DateTime StartedAt { get; init; }
 

@@ -86,6 +86,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         if (podLogTail is { Count: > 0 })
             run.PodLogTail = podLogTail;
         run.MarkCompleted();
+        if (!run.CurrentStep.IsTerminal()) run.StoppedAtStep = run.CurrentStep;
         run.CurrentStep = PipelineStep.Failed;
 
         // 2. Transition WorkItem in DB (no-op when WorkItemFallbackTransitionService is not registered)

@@ -128,6 +128,8 @@ public sealed partial class PipelineRun
     public FailureReason? FailureCategory { get; set; }
     /// <summary>The last lines of the agent pod's own log, captured by the Job Controller when the pod crashed. Null otherwise.</summary>
     public IReadOnlyList<string>? PodLogTail { get; set; }
+    /// <summary>The step the run was in when the platform failed it (timeout, lost pod); null when the run already had an end step.</summary>
+    public PipelineStep? StoppedAtStep { get; set; }
     public string? PullRequestUrl { get; set; }
 
     /// <summary>The PR body content as last set. Used by the description generation step to prepend agent summary.</summary>
@@ -645,6 +647,7 @@ public sealed partial class PipelineRun
         McpServers = McpServers,
         OutputTail = OutputLines.IsEmpty ? null : OutputLines.TakeLast(PipelineConstants.OutputTailCapacity).ToList(),
         PodLogTail = PodLogTail,
+        StoppedAtStep = StoppedAtStep,
         IssueProviderConfigId = IssueProviderConfigId,
         RepoProviderConfigId = RepoProviderConfigId,
         BrainProviderConfigId = BrainProviderConfigId,
