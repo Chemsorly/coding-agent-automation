@@ -93,4 +93,30 @@ public partial class LayerBoundaryTests
             "Use GotoCockpitPageAsync / WaitForCockpitPageReadyAsync / WaitForInteractiveAsync instead: " +
             string.Join(", ", offenders));
     }
+
+    [Fact]
+    public void E2E_TestClasses_HaveACategory()
+    {
+        var testsDir = Path.Combine(RepoRoot, "tests", "CodingAgent.Web.E2ETests", "Tests");
+        var testFiles = Directory.EnumerateFiles(testsDir, "*.cs", SearchOption.AllDirectories)
+            .Select(f => (Path: f, Source: File.ReadAllText(f)))
+            .Where(f => f.Source.Contains("[Fact", StringComparison.Ordinal) || f.Source.Contains("[Theory", StringComparison.Ordinal))
+            .ToList();
+        // NOTE [WARNING]: The check is per-file and substring-based, so it does not verify that the trait is on the
+        // test class. A file with two test classes where only one has [Trait(...)], a trait placed on a single method,
+        // or even the text [Trait("Category", "E2E")] inside a comment all pass, while the unannotated class's tests
+        // never run. Several existing E2E files already contain multiple class declarations (e.g.
+        // RealGitReworkTests.cs, ExternalCiOutcomeTests.cs), so adding a new unannotated test class next to an
+        // annotated one is a realistic way to bypass this guard.
+        var offenders = testFiles
+            .Where(f => !f.Source.Contains("[Trait(\"Category\", \"E2E\")]", StringComparison.Ordinal)
+                && !f.Source.Contains("[Trait(\"Category\", \"System\")]", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(RepoRoot, f.Path))
+            .ToList();
+
+        Assert.True(offenders.Count == 0,
+            "The E2E workflow selects tests by category, so a class without [Trait(\"Category\", \"E2E\")] never runs in CI: " +
+            string.Join(", ", offenders));
+        Assert.True(testFiles.Count > 100, "Positive control: the scan does not see the E2E test files.");
+    }
 }

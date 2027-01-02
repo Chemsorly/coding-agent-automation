@@ -64,6 +64,7 @@ public class AgentCodingPageServiceTests
         _mockIssueDrawerService.Setup(s => s.DrawerState).Returns(_issueDrawerState);
         _mockIssueDrawerService.Setup(s => s.DrawerReadiness).Returns(new Dictionary<string, DependencyCheckResult>());
         _mockIssueDrawerService.Setup(s => s.ActiveIssues).Returns(new Dictionary<(IssueIdentifier, ProviderConfigId), WorkItemStatus>());
+        _mockIssueDrawerService.Setup(s => s.RefreshActiveIssuesAsync(It.IsAny<TemplateId>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _mockPrReviewDrawerService.Setup(s => s.DrawerState).Returns(_prDrawerState);
         _mockEpicDrawerService.Setup(s => s.DrawerState).Returns(_epicDrawerState);
 
@@ -507,17 +508,6 @@ public class AgentCodingPageServiceTests
     }
 
     [Fact]
-    public async Task RefreshActiveIssuesAsync_DelegatesToIssueDrawerService()
-    {
-        _mockIssueDrawerService.Setup(s => s.RefreshActiveIssuesAsync("t-1", It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        await _service.RefreshActiveIssuesAsync("t-1");
-
-        _mockIssueDrawerService.Verify(s => s.RefreshActiveIssuesAsync("t-1", It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
     public void IsIssueActive_DelegatesToIssueDrawerService()
     {
         // TODO: Use (ProviderConfigId)"ip-1" for the second argument in the mock setup (instead of a raw string literal)
@@ -529,6 +519,116 @@ public class AgentCodingPageServiceTests
         var result = _service.IsIssueActive("42", "ip-1");
 
         Assert.True(result);
+    }
+
+    [Fact]
+    public async Task AccessDeniedDispatch_LeavesIsDispatchingFalseAndDoesNotCallTheDrawer()
+    {
+        SetupTwoProjects();
+        _mockIssueDrawerService.Setup(s => s.DispatchFromIssueDrawerAsync(It.IsAny<IssueSummary>()))
+            .ReturnsAsync((true, null, "dispatched"));
+        var service = CreateService(TestAccess.Scoped((AccessProjectP, AccessRole.ReadOnly)));
+        await service.InitializeAsync();
+        _issueDrawerState.Template = MakeTemplate("t-p", "Payments");
+
+        var (success, error, _) = await service.DispatchFromIssueDrawerAsync(MakeIssue());
+
+        success.Should().BeFalse();
+        error.Should().Be(AccessDeniedException.UserMessage);
+        service.IssueDrawerDispatching.Should().BeFalse();
+        _mockIssueDrawerService.Verify(s => s.DispatchFromIssueDrawerAsync(It.IsAny<IssueSummary>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("issue", "Dispatch failed: boom")]
+    [InlineData("review", "Failed to dispatch PR review: boom")]
+    [InlineData("rework", "Failed to dispatch PR rework: boom")]
+    [InlineData("epic", "Dispatch failed: boom")]
+    public async Task AnUnexpectedDispatchException_ReturnsThePagesMessage(string action, string expected)
+    {
+        var boom = new InvalidOperationException("boom");
+        _mockIssueDrawerService.Setup(s => s.DispatchFromIssueDrawerAsync(It.IsAny<IssueSummary>())).ThrowsAsync(boom);
+        _mockPrReviewDrawerService.Setup(s => s.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>())).ThrowsAsync(boom);
+        _mockPrReviewDrawerService.Setup(s => s.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>())).ThrowsAsync(boom);
+        _mockEpicDrawerService.Setup(s => s.DispatchFromEpicDrawerAsync(It.IsAny<IssueSummary>())).ThrowsAsync(boom);
+        var pr = new PullRequestSummary
+        {
+            Identifier = "5",
+            Number = 5,
+            Title = "PR",
+            Description = "",
+            Labels = [],
+            BranchName = "feat/x",
+            TargetBranch = "main",
+            Url = "http://x",
+            IsDraft = false,
+        };
+
+        var (success, error, message) = action switch
+        {
+            "issue" => await _service.DispatchFromIssueDrawerAsync(MakeIssue()),
+            "review" => await _service.DispatchFromPrDrawerAsync(pr),
+            "rework" => await _service.DispatchReworkFromPrDrawerAsync(pr),
+            _ => await _service.DispatchFromEpicDrawerAsync(MakeIssue()),
+        };
+
+        success.Should().BeFalse();
+        error.Should().Be(expected);
+        message.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null, "ip-1")]
+    [InlineData("", "ip-1")]
+    [InlineData("ip-epic", "ip-epic")]
+    public async Task EpicBadge_UsesTheProjectsEpicTrackerOtherwiseTheTemplatesOwn(string? projectTracker, string expectedProvider)
+    {
+        SetupTwoProjects();
+        _mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineProject>
+            {
+                new() { Id = AccessProjectP, Name = "payments", TemplateIds = ["t-1"], EpicIssueProviderId = projectTracker },
+            });
+        var service = CreateService();
+        await service.InitializeAsync();
+        _epicDrawerState.Template = MakeTemplate("t-1");
+
+        service.GetEpicProcessingStatus("7");
+
+        _mockIssueDrawerService.Verify(s => s.GetIssueWorkItemStatus((IssueIdentifier)"7", (ProviderConfigId)expectedProvider), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("issue")]
+    [InlineData("pr")]
+    [InlineData("epic")]
+    public async Task NextAndPrevAtTheListEnds_LoadNothing(string drawer)
+    {
+        _issueDrawerState.Template = MakeTemplate();
+        _issueDrawerState.HasMore = false;
+        _prDrawerState.Template = MakeTemplate();
+        _prDrawerState.HasMore = false;
+        _epicDrawerState.Template = MakeTemplate();
+        _epicDrawerState.HasMore = false;
+
+        if (drawer == "issue")
+        {
+            (await _service.DrawerNextPageAsync()).Should().BeNull();
+            (await _service.DrawerPrevPageAsync()).Should().BeNull();
+            _mockIssueDrawerService.Verify(s => s.LoadDrawerIssuesPageAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        }
+        else if (drawer == "pr")
+        {
+            (await _service.PrDrawerNextPageAsync()).Should().BeNull();
+            (await _service.PrDrawerPrevPageAsync()).Should().BeNull();
+            _mockPrReviewDrawerService.Verify(s => s.LoadPrDrawerPageAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        }
+        else
+        {
+            (await _service.EpicDrawerNextPageAsync()).Should().BeNull();
+            (await _service.EpicDrawerPrevPageAsync()).Should().BeNull();
+            _mockEpicDrawerService.Verify(s => s.LoadEpicDrawerIssuesAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        }
     }
 
     // ── IssueDrawer CancellationToken (forwarded via DrawerState accessor) ──
@@ -694,6 +794,57 @@ public class AgentCodingPageServiceTests
 
         await act.Should().ThrowAsync<ArgumentNullException>();
         _mockPrReviewDrawerService.Verify(s => s.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("review", "t-p", AccessRole.ReadOnly, false)]
+    [InlineData("review", "t-p", AccessRole.Operator, true)]
+    [InlineData("review", "t-q", AccessRole.Operator, false)]
+    [InlineData("epic", "t-p", AccessRole.ReadOnly, false)]
+    [InlineData("epic", "t-p", AccessRole.Operator, true)]
+    [InlineData("epic", "t-q", AccessRole.Operator, false)]
+    public async Task Access_ReviewAndEpicDispatchNeedOperatorOnTheirOwnDrawersTemplate(
+        string action, string templateId, AccessRole roleOnP, bool allowed)
+    {
+        SetupTwoProjects();
+        _mockPrReviewDrawerService.Setup(s => s.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()))
+            .ReturnsAsync((true, null, "reviewed"));
+        _mockEpicDrawerService.Setup(s => s.DispatchFromEpicDrawerAsync(It.IsAny<IssueSummary>()))
+            .ReturnsAsync((true, null, "queued"));
+        var service = CreateService(TestAccess.Scoped((AccessProjectP, roleOnP)));
+        await service.InitializeAsync();
+        // An allowed template on the issue drawer must not stand in for the dispatching drawer's template.
+        _issueDrawerState.Template = MakeTemplate("t-p", "Payments");
+
+        var (success, error, message) = action == "review"
+            ? await DispatchReview(service, templateId)
+            : await DispatchEpic(service, templateId);
+
+        success.Should().Be(allowed);
+        error.Should().Be(allowed ? null : AccessDeniedException.UserMessage);
+        message.Should().Be(allowed ? (action == "review" ? "reviewed" : "queued") : null);
+        if (action == "review")
+        {
+            _mockPrReviewDrawerService.Verify(s => s.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), allowed ? Times.Once() : Times.Never());
+            _mockPrReviewDrawerService.Verify(s => s.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), Times.Never);
+        }
+        else
+        {
+            _mockEpicDrawerService.Verify(s => s.DispatchFromEpicDrawerAsync(It.IsAny<IssueSummary>()), allowed ? Times.Once() : Times.Never());
+            _mockIssueDrawerService.Verify(s => s.DispatchFromIssueDrawerAsync(It.IsAny<IssueSummary>()), Times.Never);
+        }
+
+        async Task<(bool, string?, string?)> DispatchReview(AgentCodingPageService svc, string id)
+        {
+            _prDrawerState.Template = MakeTemplate(id, "Payments");
+            return await svc.DispatchFromPrDrawerAsync(ReworkPr);
+        }
+
+        async Task<(bool, string?, string?)> DispatchEpic(AgentCodingPageService svc, string id)
+        {
+            _epicDrawerState.Template = MakeTemplate(id, "Payments");
+            return await svc.DispatchFromEpicDrawerAsync(MakeIssue());
+        }
     }
 
     [Fact]

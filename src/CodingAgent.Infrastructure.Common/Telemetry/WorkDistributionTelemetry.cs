@@ -252,7 +252,7 @@ public static class WorkDistributionTelemetry
     /// <summary>
     /// Gauge: age in seconds of the oldest Pending work item.
     /// Emits no measurement when there are no Pending items (sentinel value 0).
-    /// Updated by the Scheduler's <c>WorkItemCountsService</c> every 10 s.
+    /// Updated by the Scheduler's <c>WorkItemCountsService</c> every 30 s.
     /// </summary>
     public static readonly ObservableGauge<double> PendingOldestAge =
         Meter.CreateObservableGauge<double>(

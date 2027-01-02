@@ -382,6 +382,122 @@ public class PostgresConfigurationStoreTests : IDisposable
         loaded.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("AgentProfile", "Invalid profile ID: not-a-guid")]
+    [InlineData("QualityGate", "Invalid quality gate config ID: not-a-guid")]
+    [InlineData("Reviewer", "Invalid reviewer config ID: not-a-guid")]
+    public async Task Save_InvalidId_ThrowsKindSpecificMessage(string kind, string expectedMessage)
+    {
+        var act = () => SaveNamedConfigurationAsync(kind, "not-a-guid", "Bad");
+
+        (await act.Should().ThrowAsync<ArgumentException>()).WithMessage(expectedMessage);
+        (await LoadNamedConfigurationIdsAsync(kind)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("AgentProfile")]
+    [InlineData("QualityGate")]
+    [InlineData("Reviewer")]
+    public async Task Delete_NonGuidId_DoesNotThrowAndLeavesRows(string kind)
+    {
+        var id = Guid.NewGuid().ToString();
+        await SaveNamedConfigurationAsync(kind, id, "Keep Me");
+
+        await DeleteNamedConfigurationAsync(kind, "not-a-guid");
+
+        (await LoadNamedConfigurationIdsAsync(kind)).Should().ContainSingle().Which.Should().Be(id);
+    }
+
+    [Theory]
+    [InlineData("QualityGate")]
+    [InlineData("Reviewer")]
+    public async Task Delete_NonExistent_DoesNotThrowAndLeavesOtherRows(string kind)
+    {
+        var existingId = Guid.NewGuid().ToString();
+        await SaveNamedConfigurationAsync(kind, existingId, "Keep Me");
+
+        var act = () => DeleteNamedConfigurationAsync(kind, Guid.NewGuid().ToString());
+
+        await act.Should().NotThrowAsync();
+        (await LoadNamedConfigurationIdsAsync(kind)).Should().ContainSingle().Which.Should().Be(existingId);
+    }
+
+    [Theory]
+    [InlineData("AgentProfile", false)]
+    [InlineData("QualityGate", false)]
+    [InlineData("Reviewer", true)]
+    public async Task Load_UsesRowKeyOnlyForReviewers(string kind, bool usesRowKey)
+    {
+        var jsonId = Guid.NewGuid().ToString();
+        var rowKey = await SeedRowWithDifferentJsonIdAsync(kind, jsonId);
+
+        var loadedId = (await LoadNamedConfigurationIdsAsync(kind)).Should().ContainSingle().Subject;
+
+        loadedId.Should().Be(usesRowKey ? rowKey.ToString() : jsonId);
+    }
+
+    [Theory]
+    [InlineData("AgentProfile")]
+    [InlineData("QualityGate")]
+    [InlineData("Reviewer")]
+    public async Task Save_WritesNameColumnOnInsertAndUpdate(string kind)
+    {
+        var id = Guid.NewGuid().ToString();
+        await SaveNamedConfigurationAsync(kind, id, "Original");
+        (await LoadStoredNameAsync(kind, Guid.Parse(id))).Should().Be("Original");
+
+        await SaveNamedConfigurationAsync(kind, id, "Updated");
+
+        (await LoadStoredNameAsync(kind, Guid.Parse(id))).Should().Be("Updated");
+        (await LoadNamedConfigurationIdsAsync(kind)).Should().ContainSingle().Which.Should().Be(id);
+    }
+
+    [Fact]
+    public async Task SameIdInAllThreeTables_DeleteAndSaveStayIsolatedPerKind()
+    {
+        var id = Guid.NewGuid().ToString();
+        await _store.SaveAgentProfileAsync(
+            new AgentProfile { Id = id, DisplayName = "Profile" }, CancellationToken.None);
+        await _store.SaveQualityGateConfigAsync(
+            new QualityGateConfiguration { Id = id, DisplayName = "Gate" }, CancellationToken.None);
+        await _store.SaveReviewerConfigAsync(
+            new ReviewerConfiguration { Id = id, DisplayName = "Reviewer", Agents = [] },
+            CancellationToken.None);
+
+        await _store.DeleteQualityGateConfigAsync(id, CancellationToken.None);
+
+        (await _store.LoadAgentProfilesAsync(CancellationToken.None))
+            .Should().ContainSingle(p => p.Id == id && p.DisplayName == "Profile");
+        (await _store.LoadQualityGateConfigsAsync(CancellationToken.None)).Should().BeEmpty();
+        (await _store.LoadReviewerConfigsAsync(CancellationToken.None))
+            .Should().ContainSingle(r => r.Id == id && r.DisplayName == "Reviewer");
+
+        await _store.SaveAgentProfileAsync(
+            new AgentProfile { Id = id, DisplayName = "Profile Updated" }, CancellationToken.None);
+
+        (await _store.LoadAgentProfilesAsync(CancellationToken.None))
+            .Should().ContainSingle(p => p.Id == id && p.DisplayName == "Profile Updated");
+        (await _store.LoadReviewerConfigsAsync(CancellationToken.None))
+            .Should().ContainSingle(r => r.Id == id && r.DisplayName == "Reviewer");
+    }
+
+    [Fact]
+    public async Task Loaders_SkipRowsWithNullConfiguration()
+    {
+        var rowKey = Guid.NewGuid();
+        await using (var db = new InMemoryPipelineDbContext(_dbOptions))
+        {
+            db.AgentProfiles.Add(new AgentProfileEntity { Id = rowKey, Name = "Null", Configuration = null });
+            db.QualityGateConfigs.Add(new QualityGateConfigEntity { Id = rowKey, Name = "Null", Configuration = null });
+            db.ReviewerConfigs.Add(new ReviewerConfigEntity { Id = rowKey, Name = "Null", Configuration = null });
+            await db.SaveChangesAsync();
+        }
+
+        (await _store.LoadAgentProfilesAsync(CancellationToken.None)).Should().BeEmpty();
+        (await _store.LoadQualityGateConfigsAsync(CancellationToken.None)).Should().BeEmpty();
+        (await _store.LoadReviewerConfigsAsync(CancellationToken.None)).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ResetDefaults_CanBeEditedAndDeleted()
     {
@@ -1355,6 +1471,96 @@ public class PostgresConfigurationStoreTests : IDisposable
     }
 
     // ── Helper: InMemoryDbContextFactory ────────────────────────────────
+
+    private Task SaveNamedConfigurationAsync(string kind, string id, string displayName) => kind switch
+    {
+        "AgentProfile" => _store.SaveAgentProfileAsync(
+            new AgentProfile { Id = id, DisplayName = displayName }, CancellationToken.None),
+        "QualityGate" => _store.SaveQualityGateConfigAsync(
+            new QualityGateConfiguration { Id = id, DisplayName = displayName }, CancellationToken.None),
+        "Reviewer" => _store.SaveReviewerConfigAsync(
+            new ReviewerConfiguration { Id = id, DisplayName = displayName, Agents = [] },
+            CancellationToken.None),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    private Task DeleteNamedConfigurationAsync(string kind, string id) => kind switch
+    {
+        "AgentProfile" => _store.DeleteAgentProfileAsync(id, CancellationToken.None),
+        "QualityGate" => _store.DeleteQualityGateConfigAsync(id, CancellationToken.None),
+        "Reviewer" => _store.DeleteReviewerConfigAsync(id, CancellationToken.None),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    private async Task<IReadOnlyList<string>> LoadNamedConfigurationIdsAsync(string kind)
+    {
+        switch (kind)
+        {
+            case "AgentProfile":
+                return (await _store.LoadAgentProfilesAsync(CancellationToken.None))
+                    .Select(p => p.Id).ToList();
+            case "QualityGate":
+                return (await _store.LoadQualityGateConfigsAsync(CancellationToken.None))
+                    .Select(c => c.Id).ToList();
+            case "Reviewer":
+                return (await _store.LoadReviewerConfigsAsync(CancellationToken.None))
+                    .Select(c => c.Id).ToList();
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+    }
+
+    private async Task<string?> LoadStoredNameAsync(string kind, Guid id)
+    {
+        await using var db = new InMemoryPipelineDbContext(_dbOptions);
+        return kind switch
+        {
+            "AgentProfile" => (await db.AgentProfiles.FindAsync(id))?.Name,
+            "QualityGate" => (await db.QualityGateConfigs.FindAsync(id))?.Name,
+            "Reviewer" => (await db.ReviewerConfigs.FindAsync(id))?.Name,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+    }
+
+    private async Task<Guid> SeedRowWithDifferentJsonIdAsync(string kind, string jsonId)
+    {
+        var rowKey = Guid.NewGuid();
+        await using var db = new InMemoryPipelineDbContext(_dbOptions);
+        switch (kind)
+        {
+            case "AgentProfile":
+                db.AgentProfiles.Add(new AgentProfileEntity
+                {
+                    Id = rowKey,
+                    Name = "Seeded",
+                    Configuration = ToJson(new AgentProfile { Id = jsonId, DisplayName = "Seeded" })
+                });
+                break;
+            case "QualityGate":
+                db.QualityGateConfigs.Add(new QualityGateConfigEntity
+                {
+                    Id = rowKey,
+                    Name = "Seeded",
+                    Configuration = ToJson(new QualityGateConfiguration { Id = jsonId, DisplayName = "Seeded" })
+                });
+                break;
+            case "Reviewer":
+                db.ReviewerConfigs.Add(new ReviewerConfigEntity
+                {
+                    Id = rowKey,
+                    Name = "Seeded",
+                    Configuration = ToJson(new ReviewerConfiguration { Id = jsonId, DisplayName = "Seeded", Agents = [] })
+                });
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+        await db.SaveChangesAsync();
+        return rowKey;
+    }
+
+    private static string ToJson<T>(T value) =>
+        System.Text.Json.JsonSerializer.Serialize(value, PipelineJsonOptions.Default);
 
     private PostgresConfigurationStore CreateFreshStore()
     {

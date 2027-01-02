@@ -1310,6 +1310,105 @@ public sealed class PipelineLoopServiceQueueSweepTests : IAsyncDisposable
         CounterValue("pipeline.queue_sweep.skipped").Should().Be(0);
     }
 
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_ItemCreatedAfterThePoll_IsNotCancelled()
+    {
+        var pollStartedAt = DateTimeOffset.UtcNow;
+        var item = MakePendingItem("42", "ip-1") with { CreatedAt = pollStartedAt + TimeSpan.FromSeconds(10) };
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        var issueEligibility = EligibilityMap("ip-1", "99");
+
+        await svc.SweepPendingWorkItemsAsync(issueEligibility, EmptyEligibilityMap(), sweepEnabled: true,
+            CancellationToken.None, pollStartedAt: pollStartedAt);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            Times.Never, "an item created after the cycle's poll must not be judged by that poll");
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(1);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_ItemCreatedShortlyBeforeThePoll_IsNotCancelled()
+    {
+        var pollStartedAt = DateTimeOffset.UtcNow;
+        var item = MakePendingItem("42", "ip-1") with { CreatedAt = pollStartedAt - TimeSpan.FromMinutes(1) };
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        var issueEligibility = EligibilityMap("ip-1", "99");
+
+        await svc.SweepPendingWorkItemsAsync(issueEligibility, EmptyEligibilityMap(), sweepEnabled: true,
+            CancellationToken.None, pollStartedAt: pollStartedAt);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            Times.Never, "an item created shortly before the cycle's poll may have got its queue label back after the poll");
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(1);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_ItemOlderThanTheMinimumAge_IsCancelled()
+    {
+        var pollStartedAt = DateTimeOffset.UtcNow;
+        var item = MakePendingItem("42", "ip-1") with { CreatedAt = pollStartedAt - TimeSpan.FromMinutes(3) };
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        var issueEligibility = EligibilityMap("ip-1", "99");
+
+        await svc.SweepPendingWorkItemsAsync(issueEligibility, EmptyEligibilityMap(), sweepEnabled: true,
+            CancellationToken.None, pollStartedAt: pollStartedAt);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            item.Id,
+            It.Is<WorkItemStatusUpdate>(u => u.Status == "Cancelled"),
+            It.IsAny<CancellationToken>()),
+            Times.Once, "an item older than the minimum age must still be judged by the poll");
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(-121, true)]
+    [InlineData(-120, true)]
+    [InlineData(-119, false)]
+    public async Task SweepPendingWorkItemsAsync_ThresholdBoundary_IsJudgedByThePoll(int ageSeconds, bool cancelled)
+    {
+        var pollStartedAt = DateTimeOffset.UtcNow;
+        var item = MakePendingItem("42", "ip-1") with { CreatedAt = pollStartedAt.AddSeconds(ageSeconds) };
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        var issueEligibility = EligibilityMap("ip-1", "99");
+
+        await svc.SweepPendingWorkItemsAsync(issueEligibility, EmptyEligibilityMap(), sweepEnabled: true,
+            CancellationToken.None, pollStartedAt: pollStartedAt);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            item.Id,
+            It.Is<WorkItemStatusUpdate>(u => u.Status == "Cancelled"),
+            It.IsAny<CancellationToken>()),
+            cancelled ? Times.Once() : Times.Never());
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(cancelled ? 0 : 1);
+    }
+
     // ── Rework WorkItem — PR rework eligibility ───────────────────────────────
 
     private static PullRequestSummary LabelledPr(int number, params string[] labels) => new()

@@ -496,8 +496,6 @@ public class IssueContextBuilderTests
         "Intro <!-- maintainer note -->\n\n" +
         "## Requirements\nKeep the \u200Bmarker.\n\n" +
         "## Acceptance Criteria\n- [ ] Parser works <!-- hint -->\n\n" +
-        "## Requirements\nKeep the \u200Bmarker.\n\n" +
-        "## Acceptance Criteria\n- Parser works <!-- hint -->\n\n" +
         "## Comments\n" +
         "The following comments were left on the issue and may contain clarifications, updated requirements, or stakeholder feedback.\n\n" +
         "**@maintainer** (2026-10-01):\n" +
