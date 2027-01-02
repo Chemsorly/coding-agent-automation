@@ -73,13 +73,18 @@ public sealed class AutoConsolidationService : BackgroundService
                 continue;
             }
 
+            using var linked = _leaderGate.LinkWithStopToken(stoppingToken);
             try
             {
-                await RunOnceAsync(stoppingToken);
+                await RunOnceAsync(linked.Token);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+            {
+                _logger.Information("AutoConsolidationService: tick interrupted — will retry next interval");
             }
             catch (Exception ex)
             {
