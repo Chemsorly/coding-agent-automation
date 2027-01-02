@@ -17,7 +17,6 @@ public class GitHubPullRequestAuthorVerificationTests : WireMockTestBase
     private const string Token = "fake-token-12345";
 
     private static string PullPath(int number) => ApiPath($"/repos/{Owner}/{Repo}/pulls/{number}");
-    private static string IssuesPath => ApiPath($"/repos/{Owner}/{Repo}/issues");
     private static string PermissionPath(string login) => ApiPath($"/repos/{Owner}/{Repo}/collaborators/{login}/permission");
 
     private GitHubRepositoryProvider CreateProvider() =>
@@ -48,20 +47,6 @@ public class GitHubPullRequestAuthorVerificationTests : WireMockTestBase
             created_at = "2026-01-01T00:00:00Z",
             author_association = association
         };
-
-    private static object IssueWithPullRequest(int number, string login) => new
-    {
-        id = number * 100,
-        number,
-        title = $"Pull request {number}",
-        body = (string?)null,
-        state = "open",
-        user = new { login, id = 1 },
-        labels = Array.Empty<object>(),
-        pull_request = new { html_url = $"https://github.com/{Owner}/{Repo}/pull/{number}" },
-        created_at = "2026-01-01T00:00:00Z",
-        updated_at = "2026-01-01T00:00:00Z"
-    };
 
     // ─── GetOpenPullRequestAsync ──────────────────────────────────────────────
 
@@ -205,17 +190,13 @@ public class GitHubPullRequestAuthorVerificationTests : WireMockTestBase
     [Fact]
     public async Task ListOpenPullRequestsAsync_ReturnsTheFlagPerPullRequest()
     {
-        StubGet(IssuesPath, new[]
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls"), new[]
         {
-            IssueWithPullRequest(1, "alice"),
-            IssueWithPullRequest(2, "mallory"),
-            IssueWithPullRequest(3, "pipeline-app[bot]"),
-            IssueWithPullRequest(4, "carol")
+            PullJson(1, "alice", "MEMBER"),
+            PullJson(2, "mallory", "NONE"),
+            PullJson(3, "pipeline-app[bot]", "CONTRIBUTOR", type: "Bot"),
+            PullJson(4, "carol", "CONTRIBUTOR")
         });
-        StubGet(PullPath(1), PullJson(1, "alice", "MEMBER"));
-        StubGet(PullPath(2), PullJson(2, "mallory", "NONE"));
-        StubGet(PullPath(3), PullJson(3, "pipeline-app[bot]", "CONTRIBUTOR", type: "Bot"));
-        StubGet(PullPath(4), PullJson(4, "carol", "CONTRIBUTOR"));
         StubPermission("mallory", "read");
         StubPermission("carol", "write");
 
