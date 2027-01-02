@@ -553,8 +553,15 @@ public class AgentCodingPageServiceTests
         _mockEpicDrawerService.Setup(s => s.DispatchFromEpicDrawerAsync(It.IsAny<IssueSummary>())).ThrowsAsync(boom);
         var pr = new PullRequestSummary
         {
-            Identifier = "5", Number = 5, Title = "PR", Description = "", Labels = [],
-            BranchName = "feat/x", TargetBranch = "main", Url = "http://x", IsDraft = false,
+            Identifier = "5",
+            Number = 5,
+            Title = "PR",
+            Description = "",
+            Labels = [],
+            BranchName = "feat/x",
+            TargetBranch = "main",
+            Url = "http://x",
+            IsDraft = false,
         };
 
         var (success, error, message) = action switch
