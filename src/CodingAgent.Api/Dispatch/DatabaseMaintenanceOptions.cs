@@ -9,13 +9,13 @@ public sealed class DatabaseMaintenanceOptions
 {
     /// <summary>
     /// Number of days after completion before terminal WorkItems are deleted.
-    /// Default: 7 days.
+    /// Default: 7 days. 0 or less keeps every row.
     /// </summary>
     public int StaleRetentionDays { get; set; } = 7;
 
     /// <summary>
     /// Number of days after completion before PipelineRun records are deleted.
-    /// Default: 30 days.
+    /// Default: 30 days. 0 or less keeps every row.
     /// </summary>
     public int PipelineRunRetentionDays { get; set; } = 30;
 

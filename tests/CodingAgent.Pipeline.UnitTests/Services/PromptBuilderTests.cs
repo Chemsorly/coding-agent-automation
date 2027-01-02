@@ -571,6 +571,43 @@ public class PromptBuilderTests
         result.Should().Contain(AgentWorkspacePaths.IssueContextFilePath);
     }
 
+    [Fact]
+    public void BuildReworkPrompt_ContainsGateIntegrityRule()
+    {
+        var comments = new[]
+        {
+            new PullRequestReviewComment
+            {
+                Id = "1", Body = "Fix this null check", Author = "reviewer1",
+                CreatedAt = DateTime.UtcNow, Path = "src/Service.cs"
+            }
+        };
+
+        var withConflictFiles = PromptBuilder.BuildReworkPrompt(
+            new[] { "src/Foo.cs" },
+            Array.Empty<PullRequestReviewComment>());
+        var withReviewComments = PromptBuilder.BuildReworkPrompt(
+            Array.Empty<string>(),
+            comments);
+        var withDraft = PromptBuilder.BuildReworkPrompt(
+            Array.Empty<string>(),
+            Array.Empty<PullRequestReviewComment>(),
+            isDraft: true);
+        var withForceResolved = PromptBuilder.BuildReworkPrompt(
+            new[] { "src/Foo.cs" },
+            Array.Empty<PullRequestReviewComment>(),
+            forceResolved: true);
+
+        withConflictFiles.Should().NotBeNull();
+        withConflictFiles!.Should().Contain(PipelineConstants.GateIntegrityRule);
+        withReviewComments.Should().NotBeNull();
+        withReviewComments!.Should().Contain(PipelineConstants.GateIntegrityRule);
+        withDraft.Should().NotBeNull();
+        withDraft!.Should().Contain(PipelineConstants.GateIntegrityRule);
+        withForceResolved.Should().NotBeNull();
+        withForceResolved!.Should().Contain(PipelineConstants.GateIntegrityRule);
+    }
+
     #endregion
 
     #region BuildIssueContextFileContent
@@ -662,6 +699,133 @@ public class PromptBuilderTests
         var result = PromptBuilder.BuildIssueContextFileContent(CreateIssue(), CreateParsedIssue(),
             new List<IssueComment>());
         result.Should().NotContain("## Comments");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsInTheDescription_AreWrittenOnce()
+    {
+        const string description = "## Requirements\nMust support OAuth2\n\n## Acceptance Criteria\n- [ ] Login works\n- [ ] Logout works";
+        var issue = CreateIssue(description: description);
+        var parsed = new IssueDescriptionParser().Parse(description);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        CountOccurrences(result, "## Requirements").Should().Be(1);
+        CountOccurrences(result, "Must support OAuth2").Should().Be(1);
+        CountOccurrences(result, "## Acceptance Criteria").Should().Be(1);
+        CountOccurrences(result, "Login works").Should().Be(1);
+        CountOccurrences(result, "Logout works").Should().Be(1);
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsNotInTheDescription_AreWritten()
+    {
+        var issue = CreateIssue(description: "Plain description.");
+        var parsed = CreateParsedIssue(requirements: "Must support OAuth2", criteria: ["Login works", "Logout works"]);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("Must support OAuth2");
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- Login works");
+        result.Should().Contain("- Logout works");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_MixedCriteria_WritesAllCriteria()
+    {
+        var issue = CreateIssue(description: "Login works as expected.");
+        var parsed = CreateParsedIssue(requirements: "Must support OAuth2", criteria: ["Login works", "Logout works"]);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- Login works");
+        result.Should().Contain("- Logout works");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsDifferingOnlyByCase_AreWritten()
+    {
+        var issue = CreateIssue(description: "Plain description.");
+        var parsed = CreateParsedIssue(requirements: "plain description.", criteria: ["PLAIN DESCRIPTION."]);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("plain description.");
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- PLAIN DESCRIPTION.");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_NullCriterion_IsWrittenAsMissing()
+    {
+        var issue = CreateIssue(description: "Plain description.");
+        var parsed = new ParsedIssue
+        {
+            RequirementsSection = string.Empty,
+            AcceptanceCriteria = [null!, "Login works"]
+        };
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed);
+
+        result.Should().Contain("## Acceptance Criteria");
+        result.Should().Contain("- Login works");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_SectionsComparedBeforeImageReplacement()
+    {
+        const string url = "https://github.com/user-attachments/assets/abc123.png";
+        var issue = CreateIssue(description: $"See ![error]({url}) for details.");
+        var parsed = CreateParsedIssue(requirements: url, criteria: ["Login works"]);
+        var images = new List<DownloadedImage>
+        {
+            new()
+            {
+                LocalPath = ".agent/images/issue-42-image-001.png",
+                LocalFilename = "issue-42-image-001.png",
+                Reference = new ImageReference { Url = url, AltText = "error", SourceType = ImageSourceType.Body, SourceIndex = 0 },
+                FileSizeBytes = 1024,
+                MimeType = "image/png"
+            }
+        };
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed, null, images);
+
+        result.Should().Contain("(.agent/images/issue-42-image-001.png)");
+        result.Should().NotContain("## Requirements");
+        result.Should().Contain("## Acceptance Criteria");
+    }
+
+    [Fact]
+    public void BuildIssueContextFileContent_CheckboxFallbackRequirementsNotContiguous_AreWritten()
+    {
+        const string description = "Intro line.\n- [ ] First\nMiddle line.\n- [ ] Second\nEnd line.";
+        var issue = CreateIssue(description: description);
+        var parsed = new IssueDescriptionParser().Parse(description);
+
+        var result = PromptBuilder.BuildIssueContextFileContent(issue, parsed)
+            .ReplaceLineEndings("\n");
+
+        result.Should().Contain("## Requirements");
+        result.Should().Contain("Intro line.\nMiddle line.\nEnd line.");
+        result.Should().NotContain("## Acceptance Criteria");
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+        return count;
     }
 
     #endregion
@@ -1244,6 +1408,7 @@ public class PromptBuilderTests
             - Follow the conventions of the code around your change. Update or add tests when the behaviour changes.
             - If a request is unclear, contradicts another one or would break something, leave the code as it is and say why in the summary.
             - Check that the code compiles and the affected tests pass.
+            - Fix the cause, not the check. Unless a comment asks for exactly that, do not add or widen exclusions, suppressions or ignore rules, do not skip, disable or delete tests, and do not change the expected value of an existing test to match new output. If a check cannot pass without this, leave it failing and say why in the summary.
             - {PipelineConstants.GitRestrictionShort}
 
             ## Summary

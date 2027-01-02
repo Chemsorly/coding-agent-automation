@@ -218,7 +218,7 @@ public class ConsolidationProviderResolverTests
     // ── Refactoring — GitLab Issue Provider Validation ───────────────────
 
     [Fact]
-    public async Task ResolveRefactoring_GitLabIssueProvider_MissingAccessToken_Throws()
+    public async Task ResolveRefactoring_GitLabIssueProvider_MissingToken_Throws()
     {
         var resolver = CreateResolver();
         var repoConfig = CreateProviderConfig(ProviderKind.Repository, "GitHub", RepositoryRole.Work,
@@ -239,7 +239,7 @@ public class ConsolidationProviderResolverTests
         var job = CreateJob(ConsolidationRunType.RefactoringDetection, [repoConfig, agentConfig, issueConfig]);
 
         var act = () => resolver.ResolveRefactoringProvidersAsync(job, CancellationToken.None);
-        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*accessToken*");
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*settings: token*");
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public class ConsolidationProviderResolverTests
         var issueConfig = CreateProviderConfig(ProviderKind.Issue, "GitLab", settings:
             new Dictionary<string, string>
             {
-                [ProviderSettingKeys.AccessToken] = "glpat-fake"
+                [ProviderSettingKeys.Token] = "glpat-fake"
             });
         var job = CreateJob(ConsolidationRunType.RefactoringDetection, [repoConfig, agentConfig, issueConfig]);
 
@@ -284,13 +284,45 @@ public class ConsolidationProviderResolverTests
         var issueConfig = CreateProviderConfig(ProviderKind.Issue, "GitLab", settings:
             new Dictionary<string, string>
             {
-                [ProviderSettingKeys.AccessToken] = "glpat-fake",
+                [ProviderSettingKeys.Token] = "glpat-fake",
                 [ProviderSettingKeys.ProjectId] = "not-a-number"
             });
         var job = CreateJob(ConsolidationRunType.RefactoringDetection, [repoConfig, agentConfig, issueConfig]);
 
         var act = () => resolver.ResolveRefactoringProvidersAsync(job, CancellationToken.None);
         await act.Should().ThrowAsync<ArgumentException>().WithMessage("*projectId*");
+    }
+
+    [Fact]
+    public async Task ResolveRefactoring_GitLabIssueProvider_WithToken_ConstructsProvider()
+    {
+        using var gitHubStub = StartGitHubStubReturningNotFound();
+        var resolver = CreateResolver();
+        var repoConfig = CreateProviderConfig(ProviderKind.Repository, "GitHub", RepositoryRole.Work,
+            new Dictionary<string, string>
+            {
+                [ProviderSettingKeys.ApiUrl] = gitHubStub.Url!,
+                [ProviderSettingKeys.Owner] = "test",
+                [ProviderSettingKeys.Repo] = "work",
+                [ProviderSettingKeys.BaseBranch] = "main",
+                [ProviderSettingKeys.Token] = "fake"
+            });
+        var agentConfig = CreateProviderConfig(ProviderKind.Agent, "KiroCli");
+        var issueConfig = CreateProviderConfig(ProviderKind.Issue, "GitLab", settings:
+            new Dictionary<string, string>
+            {
+                [ProviderSettingKeys.Token] = "glpat-fake",
+                [ProviderSettingKeys.ProjectId] = "123"
+            });
+        var job = CreateJob(ConsolidationRunType.RefactoringDetection, [repoConfig, agentConfig, issueConfig]);
+
+        var act = () => resolver.ResolveRefactoringProvidersAsync(job, CancellationToken.None);
+        var ex = await Record.ExceptionAsync(act);
+
+        ex.Should().NotBeNull("the stubbed repository validation fails after the issue provider is constructed");
+        ex.Should().NotBeAssignableTo<ArgumentException>(
+            "a token under 'token' must satisfy the GitLab issue provider configuration");
+        gitHubStub.LogEntries.Should().NotBeEmpty("validation must reach the API through the stub");
     }
 
     // ── Refactoring — Proxy-based token refresh (issue #2620) ────────────

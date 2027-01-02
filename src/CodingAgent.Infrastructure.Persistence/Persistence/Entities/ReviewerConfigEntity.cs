@@ -3,7 +3,7 @@ namespace CodingAgent.Infrastructure.Persistence.Entities;
 /// <summary>
 /// Reviewer configuration. Maps to the "ReviewerConfigs" table.
 /// </summary>
-public class ReviewerConfigEntity
+public class ReviewerConfigEntity : INamedConfigurationEntity
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";

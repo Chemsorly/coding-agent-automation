@@ -155,6 +155,36 @@ public class GitLabTokenVendingTests
             "GitLab configs should never have privateKeyBase64 in the output");
     }
 
+    [Fact]
+    public async Task PrepareAgentConfigsAsync_GitLabIssueTracker_HasTheTokenUnderToken()
+    {
+        var service = CreateService();
+        var config = new ProviderConfig
+        {
+            Kind = ProviderKind.Issue,
+            ProviderType = "GitLab",
+            DisplayName = "GitLab Issue Tracker",
+            Settings = new Dictionary<string, string>
+            {
+                [ProviderSettingKeys.ApiUrl] = "https://gitlab.com",
+                [ProviderSettingKeys.AccessToken] = "glpat-fake",
+                [ProviderSettingKeys.ProjectId] = "123"
+            }
+        };
+
+        var result = await service.PrepareAgentConfigsAsync(
+            new List<ProviderConfig> { config }.AsReadOnly(),
+            "repo-config-id",
+            RepositoryTokenScope.Push,
+            CancellationToken.None);
+
+        result.Should().HaveCount(1);
+        var prepared = result[0];
+        prepared.Settings.Should().ContainKey(ProviderSettingKeys.Token);
+        prepared.Settings[ProviderSettingKeys.Token].Should().Be("glpat-fake");
+        prepared.Settings.Should().NotContainKey(ProviderSettingKeys.AccessToken);
+    }
+
     #endregion
 }
 

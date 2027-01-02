@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using System.Globalization;
+using System.Net;
 using LibGit2Sharp;
 using Octokit;
 using Polly.Timeout;
@@ -10,6 +12,219 @@ namespace CodingAgent.Infrastructure.UnitTests.Resilience;
 [Collection("StaticLogger")]
 public class ResiliencePipelineFactoryTests
 {
+    [Fact]
+    public void IsGitHubRateLimit_PrimaryRateLimitExceeded_ReturnsTrue()
+    {
+        var ex = new Octokit.RateLimitExceededException(
+            CreateRateLimitResponse(DateTimeOffset.UtcNow.AddMinutes(1)));
+        ResiliencePipelineFactory.IsGitHubRateLimit(ex).Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsGitHubRateLimit_SecondaryRateLimitExceeded_ReturnsTrue()
+    {
+        var ex = new SecondaryRateLimitExceededException(
+            CreateMockResponse(HttpStatusCode.Forbidden));
+        ResiliencePipelineFactory.IsGitHubRateLimit(ex).Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsGitHubRateLimit_AbuseException_ReturnsTrue()
+    {
+        var ex = new AbuseException(CreateMockResponse(HttpStatusCode.Forbidden));
+        ResiliencePipelineFactory.IsGitHubRateLimit(ex).Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsGitHubRateLimit_429ApiException_ReturnsTrue()
+    {
+        var ex = new ApiException("Too Many Requests", (HttpStatusCode)429);
+        ResiliencePipelineFactory.IsGitHubRateLimit(ex).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public void IsGitHubRateLimit_PlainApiException_ReturnsFalse(HttpStatusCode statusCode)
+    {
+        var ex = new ApiException("plain", statusCode);
+        ResiliencePipelineFactory.IsGitHubRateLimit(ex).Should().BeFalse();
+    }
+
+    [Fact]
+    public void IsGitHubRateLimit_NonOctokitException_ReturnsFalse()
+    {
+        ResiliencePipelineFactory.IsGitHubRateLimit(new Exception("not octokit")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void IsGitHubRateLimit_PlainForbiddenException_ReturnsFalse()
+    {
+        var ex = new ForbiddenException(CreateMockResponse(HttpStatusCode.Forbidden));
+        ResiliencePipelineFactory.IsGitHubRateLimit(ex).Should().BeFalse();
+    }
+
+    private static readonly DateTimeOffset HeaderTestNow = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("Retry-After", "0", 0)]
+    [InlineData("Retry-After", "60", 60)]
+    [InlineData("Retry-After", " 90 ", 90)]
+    [InlineData("retry-after", "15", 15)]
+    public void GetRetryAfterFromHeaders_DeltaSeconds_ReturnsDelay(
+        string headerName, string value, int expectedSeconds)
+    {
+        var ex = CreateApiExceptionWithHeaders((headerName, value));
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(ex, HeaderTestNow)
+            .Should().Be(TimeSpan.FromSeconds(expectedSeconds));
+    }
+
+    [Fact]
+    public void GetRetryAfterFromHeaders_HttpDateInFuture_ReturnsDelay()
+    {
+        var ex = CreateApiExceptionWithHeaders(("Retry-After", "Fri, 01 Jan 2027 00:00:30 GMT"));
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(ex, HeaderTestNow)
+            .Should().Be(TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public void GetRetryAfterFromHeaders_DeltaSecondsAtMaxDelay_ReturnsDelay()
+    {
+        var seconds = ((long)ResiliencePipelineFactory.MaxHeaderRetryDelay.TotalSeconds)
+            .ToString(CultureInfo.InvariantCulture);
+        var ex = CreateApiExceptionWithHeaders(("Retry-After", seconds));
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(ex, HeaderTestNow)
+            .Should().Be(ResiliencePipelineFactory.MaxHeaderRetryDelay);
+    }
+
+    [Fact]
+    public void GetRetryAfterFromHeaders_DeltaSecondsExceedingDateTimeOffsetRange_ReturnsNull()
+    {
+        var now = DateTimeOffset.MaxValue.AddSeconds(-10);
+        var ex = CreateApiExceptionWithHeaders(("Retry-After", "60"));
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(ex, now).Should().BeNull();
+    }
+
+    [Fact]
+    public void GetRetryAfterFromHeaders_HttpDateAtMaxDelay_ReturnsDelay()
+    {
+        var retryAt = HeaderTestNow.Add(ResiliencePipelineFactory.MaxHeaderRetryDelay);
+        var ex = CreateApiExceptionWithHeaders(
+            ("Retry-After", retryAt.ToString("R", CultureInfo.InvariantCulture)));
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(ex, HeaderTestNow)
+            .Should().Be(ResiliencePipelineFactory.MaxHeaderRetryDelay);
+    }
+
+    [Fact]
+    public void GetRetryAfterFromHeaders_HttpDateBeyondMaxDelay_ReturnsNull()
+    {
+        var retryAt = HeaderTestNow.Add(ResiliencePipelineFactory.MaxHeaderRetryDelay).AddSeconds(1);
+        var ex = CreateApiExceptionWithHeaders(
+            ("Retry-After", retryAt.ToString("R", CultureInfo.InvariantCulture)));
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(ex, HeaderTestNow).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("not-a-date")]
+    [InlineData("Fri, 01 Jan 2026 00:00:00 GMT")]
+    [InlineData("Sat, 01 Jan 2028 00:00:00 GMT")]
+    [InlineData("4233601")]
+    [InlineData("922337203686")]
+    [InlineData("99999999999999999999")]
+    public void GetRetryAfterFromHeaders_InvalidValue_ReturnsNull(string value)
+    {
+        var ex = CreateApiExceptionWithHeaders(("Retry-After", value));
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(ex, HeaderTestNow).Should().BeNull();
+    }
+
+    [Fact]
+    public void GetRetryAfterFromHeaders_NullResponseOrHeaders_ReturnsNull()
+    {
+        var noResponse = new ApiException("Too Many Requests", (HttpStatusCode)429);
+        var nullHeadersResponse = new Moq.Mock<Octokit.IResponse>();
+        nullHeadersResponse.Setup(r => r.StatusCode).Returns(HttpStatusCode.TooManyRequests);
+        nullHeadersResponse.Setup(r => r.Headers)
+            .Returns((IReadOnlyDictionary<string, string>)null!);
+        var nullHeaders = new ApiException(nullHeadersResponse.Object);
+
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(noResponse, HeaderTestNow).Should().BeNull();
+        ResiliencePipelineFactory.GetRetryAfterFromHeaders(nullHeaders, HeaderTestNow).Should().BeNull();
+    }
+
+    [Fact]
+    public void GetRateLimitResetFromHeaders_RemainingZeroAndValidReset_ReturnsEpoch()
+    {
+        var reset = DateTimeOffset.FromUnixTimeSeconds(1798833226);
+        var ex = CreateApiExceptionWithHeaders(
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", reset.ToUnixTimeSeconds().ToString()));
+
+        ResiliencePipelineFactory.GetRateLimitResetFromHeaders(ex, HeaderTestNow).Should().Be(reset);
+    }
+
+    [Theory]
+    [InlineData("1", "1798833226")]
+    [InlineData("-1", "1798833226")]
+    [InlineData("not-a-number", "1798833226")]
+    [InlineData("0", "not-a-number")]
+    [InlineData("0", "-62135596801")]
+    [InlineData("0", "999999999999999999")]
+    public void GetRateLimitResetFromHeaders_InvalidOrNonZeroRemaining_ReturnsNull(
+        string remaining, string reset)
+    {
+        var ex = CreateApiExceptionWithHeaders(
+            ("X-RateLimit-Remaining", remaining),
+            ("X-RateLimit-Reset", reset));
+
+        ResiliencePipelineFactory.GetRateLimitResetFromHeaders(ex, HeaderTestNow).Should().BeNull();
+    }
+
+    [Fact]
+    public void GetRateLimitResetFromHeaders_ResetAtMaxDelay_ReturnsEpoch()
+    {
+        var reset = DateTimeOffset.FromUnixTimeSeconds(
+            HeaderTestNow.Add(ResiliencePipelineFactory.MaxHeaderRetryDelay).ToUnixTimeSeconds());
+        var ex = CreateApiExceptionWithHeaders(
+            ("X-RateLimit-Remaining", "0"),
+            ("X-RateLimit-Reset", reset.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
+
+        ResiliencePipelineFactory.GetRateLimitResetFromHeaders(ex, HeaderTestNow).Should().Be(reset);
+    }
+
+    [Fact]
+    public void GetRateLimitResetFromHeaders_ResetBeyondMaxDelay_ReturnsNull()
+    {
+        var reset = HeaderTestNow.Add(ResiliencePipelineFactory.MaxHeaderRetryDelay).AddSeconds(1);
+        var ex = CreateApiExceptionWithHeaders(
+            ("X-RateLimit-Remaining", "0"),
+            ("X-RateLimit-Reset", reset.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
+
+        ResiliencePipelineFactory.GetRateLimitResetFromHeaders(ex, HeaderTestNow).Should().BeNull();
+    }
+
+    [Fact]
+    public void GetRateLimitResetFromHeaders_PastReset_ReturnsPastEpoch()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var reset = now.AddMinutes(-5);
+        var ex = CreateApiExceptionWithHeaders(
+            ("X-RateLimit-Remaining", "0"),
+            ("X-RateLimit-Reset", reset.ToUnixTimeSeconds().ToString()));
+
+        ResiliencePipelineFactory.GetRateLimitResetFromHeaders(ex, now)
+            .Should().Be(DateTimeOffset.FromUnixTimeSeconds(reset.ToUnixTimeSeconds()));
+    }
+
     [Fact]
     public void IsRetryableApiException_5xx_ReturnsTrue()
     {
@@ -458,8 +673,6 @@ public class ResiliencePipelineFactoryTests
         callCount.Should().Be(3);
     }
 
-    // TODO: Use Octokit.ForbiddenException instead of raw ApiException to match acceptance criteria
-    // and catch potential future .Handle<ForbiddenException>() additions.
     [Fact]
     public async Task CreateGitHubApiPipeline_DoesNotRetryForbiddenException()
     {
@@ -470,17 +683,235 @@ public class ResiliencePipelineFactoryTests
         var act = () => pipeline.ExecuteAsync(async _ =>
         {
             callCount++;
-            throw new ApiException("Forbidden", System.Net.HttpStatusCode.Forbidden);
+            throw new ForbiddenException(CreateMockResponse(HttpStatusCode.Forbidden));
         }, CancellationToken.None).AsTask();
 
-        await act.Should().ThrowAsync<ApiException>();
+        await act.Should().ThrowAsync<ForbiddenException>();
         callCount.Should().Be(1);
     }
 
-    private static Octokit.IResponse CreateMockResponse(System.Net.HttpStatusCode statusCode)
+    [Fact]
+    public async Task CreateGitHubApiPipeline_RetriesSecondaryRateLimit()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(30), perAttemptTimeout: TimeSpan.FromSeconds(5),
+            retryDelay: TimeSpan.FromMilliseconds(1));
+        var callCount = 0;
+
+        await pipeline.ExecuteAsync(async _ =>
+        {
+            callCount++;
+            if (callCount == 1)
+            {
+                throw new SecondaryRateLimitExceededException(CreateMockResponse(
+                    HttpStatusCode.Forbidden, new Dictionary<string, string> { { "Retry-After", "0" } }));
+            }
+
+            await Task.CompletedTask;
+        }, CancellationToken.None);
+
+        callCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CreateGitHubApiPipeline_RetriesTooManyRequests()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(30), perAttemptTimeout: TimeSpan.FromSeconds(5),
+            retryDelay: TimeSpan.FromMilliseconds(1));
+        var callCount = 0;
+
+        await pipeline.ExecuteAsync(async _ =>
+        {
+            callCount++;
+            if (callCount == 1)
+            {
+                throw new ApiException(CreateMockResponse(
+                    HttpStatusCode.TooManyRequests, new Dictionary<string, string> { { "Retry-After", "0" } }));
+            }
+
+            await Task.CompletedTask;
+        }, CancellationToken.None);
+
+        callCount.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("Retry-After", "5000000")]
+    [InlineData("X-RateLimit-Reset", "253402300799")]
+    public async Task CreateGitHubApiPipeline_ExtremeRateLimitHeader_FallsBackToDefaultBackoff(
+        string headerName, string headerValue)
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(30), perAttemptTimeout: TimeSpan.FromSeconds(5),
+            retryDelay: TimeSpan.FromMilliseconds(1));
+        var headers = new Dictionary<string, string> { { headerName, headerValue } };
+        if (headerName.StartsWith("X-RateLimit", StringComparison.Ordinal))
+            headers["X-RateLimit-Remaining"] = "0";
+        var exception = new ApiException(CreateMockResponse(HttpStatusCode.TooManyRequests, headers));
+        var callCount = 0;
+
+        var act = () => pipeline.ExecuteAsync(async _ =>
+        {
+            callCount++;
+            throw exception;
+        }, CancellationToken.None).AsTask();
+
+        await act.Should().ThrowAsync<ApiException>();
+        callCount.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task CreateGitHubApiPipeline_RetryAfterTakesPrecedenceOverResetHeader()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(2), perAttemptTimeout: TimeSpan.FromSeconds(1),
+            retryDelay: TimeSpan.FromMilliseconds(1));
+        var headers = new Dictionary<string, string>
+        {
+            { "Retry-After", "0" },
+            { "X-RateLimit-Remaining", "0" },
+            { "X-RateLimit-Reset", DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds().ToString() }
+        };
+        var exception = new ApiException(CreateMockResponse(HttpStatusCode.TooManyRequests, headers));
+        var callCount = 0;
+
+        await pipeline.ExecuteAsync(async _ =>
+        {
+            callCount++;
+            if (callCount == 1)
+                throw exception;
+            await Task.CompletedTask;
+        }, CancellationToken.None);
+
+        callCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CreateGitHubApiPipeline_TooManyRequestsWithoutResponse_FallsBackToDefaultBackoff()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(30), perAttemptTimeout: TimeSpan.FromSeconds(5),
+            retryDelay: TimeSpan.FromMilliseconds(1));
+        var callCount = 0;
+
+        var act = () => pipeline.ExecuteAsync(async _ =>
+        {
+            callCount++;
+            throw new ApiException("Too Many Requests", (HttpStatusCode)429);
+        }, CancellationToken.None).AsTask();
+
+        await act.Should().ThrowAsync<ApiException>();
+        callCount.Should().Be(4); // 1 initial + 3 retries, and no NullReferenceException in delay generator
+    }
+
+    [Fact]
+    public async Task CreateGitHubApiPipeline_OuterTimeoutCancelsSecondaryRateLimitRetryAfterWait()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(1));
+        var exception = new SecondaryRateLimitExceededException(CreateMockResponse(
+            HttpStatusCode.Forbidden, new Dictionary<string, string> { { "Retry-After", "60" } }));
+
+        var act = () => pipeline.ExecuteAsync(async _ => { throw exception; }, CancellationToken.None).AsTask();
+
+        await act.Should().ThrowAsync<TimeoutRejectedException>();
+    }
+
+    [Fact]
+    public async Task CreateGitHubApiPipeline_OuterTimeoutCancelsTooManyRequestsRetryAfterWait()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(1));
+        var exception = new ApiException(CreateMockResponse(
+            HttpStatusCode.TooManyRequests, new Dictionary<string, string> { { "Retry-After", "60" } }));
+
+        var act = () => pipeline.ExecuteAsync(async _ => { throw exception; }, CancellationToken.None).AsTask();
+
+        await act.Should().ThrowAsync<TimeoutRejectedException>();
+    }
+
+    [Fact]
+    public async Task CreateGitHubApiPipeline_OuterTimeoutCancelsTooManyRequestsResetWait()
+    {
+        var reset = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds().ToString();
+        var headers = new Dictionary<string, string>
+        {
+            { "X-RateLimit-Remaining", "0" },
+            { "X-RateLimit-Reset", reset }
+        };
+        var exception = new ApiException(CreateMockResponse(HttpStatusCode.TooManyRequests, headers));
+        var pipeline = ResiliencePipelineFactory.CreateGitHubApiPipeline(
+            Log.Logger, outerTimeout: TimeSpan.FromSeconds(1));
+
+        var act = () => pipeline.ExecuteAsync(async _ => { throw exception; }, CancellationToken.None).AsTask();
+
+        await act.Should().ThrowAsync<TimeoutRejectedException>();
+    }
+
+    [Fact]
+    public async Task CreateGitHubActionsLogsPipeline_RetriesSecondaryRateLimitWithoutHonouringRetryAfter()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubActionsLogsPipeline(Log.Logger);
+        var headers = new Dictionary<string, string> { { "Retry-After", "3600" } };
+        var exception = new SecondaryRateLimitExceededException(
+            CreateMockResponse(HttpStatusCode.Forbidden, headers));
+        var callCount = 0;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        await pipeline.ExecuteAsync(async _ =>
+        {
+            callCount++;
+            if (callCount == 1)
+                throw exception;
+            await Task.CompletedTask;
+        }, cts.Token);
+
+        callCount.Should().Be(2, "the Actions logs pipeline keeps its default delays and ignores Retry-After");
+    }
+
+    [Fact]
+    public async Task CreateGitHubActionsLogsPipeline_RetriesTooManyRequestsWithoutHonouringResetHeaders()
+    {
+        var pipeline = ResiliencePipelineFactory.CreateGitHubActionsLogsPipeline(Log.Logger);
+        var headers = new Dictionary<string, string>
+        {
+            { "X-RateLimit-Remaining", "0" },
+            { "X-RateLimit-Reset", DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds().ToString() }
+        };
+        var exception = new ApiException(CreateMockResponse(HttpStatusCode.TooManyRequests, headers));
+        var callCount = 0;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        await pipeline.ExecuteAsync(async _ =>
+        {
+            callCount++;
+            if (callCount == 1)
+                throw exception;
+            await Task.CompletedTask;
+        }, cts.Token);
+
+        callCount.Should().Be(2, "the Actions logs pipeline keeps its default delays and ignores rate-limit headers");
+    }
+
+    private static ApiException CreateApiExceptionWithHeaders(params (string Key, string Value)[] headers)
+    {
+        var dictionary = headers.ToDictionary(
+            header => header.Key,
+            header => header.Value,
+            StringComparer.OrdinalIgnoreCase);
+        return new ApiException(CreateMockResponse(HttpStatusCode.Forbidden, dictionary));
+    }
+
+    private static Octokit.IResponse CreateMockResponse(
+        System.Net.HttpStatusCode statusCode,
+        Dictionary<string, string>? headers = null)
     {
         var mock = new Moq.Mock<Octokit.IResponse>();
         mock.Setup(r => r.StatusCode).Returns(statusCode);
+        mock.Setup(r => r.Headers).Returns(headers ?? new Dictionary<string, string>());
+        mock.Setup(r => r.Body).Returns("");
+        mock.Setup(r => r.ContentType).Returns("application/json");
         return mock.Object;
     }
 

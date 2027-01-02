@@ -8,6 +8,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.UnitTests.Auth;
+using CodingAgent.Web.UnitTests.TestUtilities;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
@@ -39,6 +40,7 @@ public class TriageSurroundingsComponentTests : BunitContext
         Services.AddSingleton(state);
         Services.AddSingleton(new BlockedIssuesService(Mock.Of<CodingAgent.Web.Ui.IUiBrowseClient>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<BlockedIssuesService>.Instance));
         Services.AddSingleton(Mock.Of<IJSRuntime>());
+        Services.AddPipelineNames();
 
         var cut = Render<Attention>();
 
@@ -83,6 +85,7 @@ public class TriageSurroundingsComponentTests : BunitContext
                 == Task.FromResult(new CodingAgent.Contracts.Ui.UiPipelineSettings(3, 30))));
         Services.AddSingleton(new CockpitState());
         Services.AddSingleton(Mock.Of<IJSRuntime>());
+        Services.AddPipelineNames();
 
         var cut = Render<RunPage>(p => p.Add(c => c.RunId, runId.ToString()));
 
