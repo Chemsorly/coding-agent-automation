@@ -54,7 +54,7 @@ public static class AgentEffortLevelExtensions
     /// </summary>
     public static AgentEffortLevel ParseEffort(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value) || value.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        if (AgentToolCatalog.IsAutoOrBlank(value))
             return AgentEffortLevel.Auto;
 
         return value.ToLowerInvariant() switch

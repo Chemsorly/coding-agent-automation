@@ -1,3 +1,4 @@
+using System.Net;
 using AwesomeAssertions;
 using FsCheck;
 using FsCheck.Fluent;
@@ -477,6 +478,206 @@ public class GitLabCiPipelineProviderTests
         result.StartedAt.Should().NotBeNull("pipeline.CreatedAt != default, so StartedAt must be set");
         result.StartedAt!.Value.Kind.Should().Be(DateTimeKind.Utc,
             "ToUniversalTime() treats Unspecified as Local — StartedAt must be UTC regardless of input Kind");
+    }
+
+    #endregion
+
+    #region Merged results pipelines
+
+    private static (GitLabCiPipelineProvider Provider, Mock<ICommitClient> CommitClient, List<PipelineQuery> Queries)
+        CreateMergedResultsProvider(
+            IReadOnlyList<PipelineBasic> pipelines,
+            Func<string, Commit> getCommit)
+    {
+        var queries = new List<PipelineQuery>();
+        var mockPipelineClient = new Mock<IPipelineClient>(MockBehavior.Loose);
+        mockPipelineClient
+            .Setup(p => p.Search(It.IsAny<PipelineQuery>()))
+            .Returns((PipelineQuery query) =>
+            {
+                queries.Add(query);
+                return query.Sha is null ? pipelines : Array.Empty<PipelineBasic>();
+            });
+        mockPipelineClient
+            .Setup(p => p.GetJobs(It.IsAny<PipelineJobQuery>()))
+            .Returns(Array.Empty<Job>());
+
+        var mockCommitClient = new Mock<ICommitClient>(MockBehavior.Loose);
+        mockCommitClient
+            .Setup(c => c.GetCommit(It.IsAny<string>()))
+            .Returns((string sha) => getCommit(sha));
+
+        var mockClient = new Mock<IGitLabClient>(MockBehavior.Loose);
+        mockClient
+            .Setup(c => c.GetPipelines(TestProjectId))
+            .Returns(mockPipelineClient.Object);
+        mockClient
+            .Setup(c => c.GetCommits(TestProjectId))
+            .Returns(mockCommitClient.Object);
+
+        return (CreateProvider(mockClient), mockCommitClient, queries);
+    }
+
+    private static PipelineBasic CreatePipeline(long id, JobStatus status, string? gitRef, string sha) => new()
+    {
+        Id = id,
+        Status = status,
+        Ref = gitRef,
+        Sha = new Sha1(sha),
+        WebUrl = $"https://gitlab.example.com/project/-/pipelines/{id}",
+        CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+        UpdatedAt = DateTime.UtcNow
+    };
+
+    [Fact]
+    public async Task GetRunStatusAsync_MergedResultsPipeline_IsFoundByTheParentOfItsMergeCommit()
+    {
+        const string branchCommitSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string mergeCommitSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string otherParentSha = "cccccccccccccccccccccccccccccccccccccccc";
+        const string decoyStartsWithSha = "dddddddddddddddddddddddddddddddddddddddd";
+        const string decoyHeadSha = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+        var decoyStartsWith = CreatePipeline(1, JobStatus.Success, "refs/heads/merge", decoyStartsWithSha);
+        var decoyHead = CreatePipeline(2, JobStatus.Success, "refs/merge-requests/7/head", decoyHeadSha);
+        var pipeline = CreatePipeline(3, JobStatus.Success, "refs/merge-requests/7/merge", mergeCommitSha);
+
+        var (provider, commitClient, queries) = CreateMergedResultsProvider(
+            [decoyStartsWith, decoyHead, pipeline],
+            _ => new Commit
+            {
+                Id = new Sha1(mergeCommitSha),
+                Parents = new[] { new Sha1(otherParentSha), new Sha1(branchCommitSha) }
+            });
+
+        var result = await provider.GetRunStatusAsync("feature/test", branchCommitSha, CancellationToken.None);
+
+        result.State.Should().Be(PipelineRunState.Passed);
+        result.CommitSha.Should().Be(branchCommitSha);
+        commitClient.Verify(c => c.GetCommit(mergeCommitSha.ToUpperInvariant()), Times.Once,
+            "only the matching merge request pipeline's merge commit must be looked up");
+
+        queries.Should().HaveCount(2);
+        var primaryQuery = queries.Single(q => q.Sha == branchCommitSha);
+        primaryQuery.PerPage.Should().Be(1);
+        primaryQuery.Ref.Should().Be("feature/test");
+        var fallbackQuery = queries.Single(q => q.Sha is null);
+        fallbackQuery.PerPage.Should().Be(5);
+        fallbackQuery.Ref.Should().Be("feature/test");
+    }
+
+    [Fact]
+    public async Task GetRunStatusAsync_MergedResultsPipelineOfAnotherCommit_StaysPending()
+    {
+        const string askedCommitSha = "1111111111111111111111111111111111111111";
+        const string mergeCommitSha = "2222222222222222222222222222222222222222";
+        const string targetParentSha = "3333333333333333333333333333333333333333";
+        const string unrelatedParentSha = "4444444444444444444444444444444444444444";
+
+        var pipeline = CreatePipeline(10, JobStatus.Success, "refs/merge-requests/8/merge", mergeCommitSha);
+
+        var (provider, commitClient, _) = CreateMergedResultsProvider(
+            [pipeline],
+            _ => new Commit
+            {
+                Id = new Sha1(mergeCommitSha),
+                Parents = new[] { new Sha1(targetParentSha), new Sha1(unrelatedParentSha) }
+            });
+
+        var result = await provider.GetRunStatusAsync("feature/test", askedCommitSha, CancellationToken.None);
+
+        result.State.Should().Be(PipelineRunState.Pending);
+        result.Jobs.Should().BeEmpty();
+        commitClient.Verify(c => c.GetCommit(mergeCommitSha.ToUpperInvariant()), Times.Once,
+            "the fallback must inspect the merge pipeline's parents before rejecting it");
+    }
+
+    [Fact]
+    public async Task GetRunStatusAsync_OtherPipelineOfTheBranch_DoesNotCountForTheCommit()
+    {
+        const string askedCommitSha = "5555555555555555555555555555555555555555";
+        const string branchPipelineSha = "6666666666666666666666666666666666666666";
+
+        var pipeline = CreatePipeline(20, JobStatus.Success, "main", branchPipelineSha);
+
+        var (provider, commitClient, _) = CreateMergedResultsProvider(
+            [pipeline],
+            _ => new Commit
+            {
+                Id = new Sha1(branchPipelineSha),
+                Parents = new[] { new Sha1(askedCommitSha) }
+            });
+
+        var result = await provider.GetRunStatusAsync("main", askedCommitSha, CancellationToken.None);
+
+        result.State.Should().Be(PipelineRunState.Pending);
+        commitClient.Verify(c => c.GetCommit(It.IsAny<string>()), Times.Never,
+            "a branch pipeline whose ref is not a merge request /merge pipeline must not be inspected");
+    }
+
+    [Fact]
+    public async Task GetRunStatusAsync_MergeCommitGone_StaysPending()
+    {
+        const string askedCommitSha = "7777777777777777777777777777777777777777";
+        const string mergeCommitSha = "8888888888888888888888888888888888888888";
+
+        var pipeline = CreatePipeline(30, JobStatus.Success, "refs/merge-requests/9/merge", mergeCommitSha);
+
+        var (provider, commitClient, _) = CreateMergedResultsProvider(
+            [pipeline],
+            _ => throw new GitLabException("404 Not Found") { StatusCode = HttpStatusCode.NotFound });
+
+        var result = await provider.GetRunStatusAsync("main", askedCommitSha, CancellationToken.None);
+
+        result.State.Should().Be(PipelineRunState.Pending);
+        commitClient.Verify(c => c.GetCommit(mergeCommitSha.ToUpperInvariant()), Times.Once,
+            "the missing merge commit must be looked up and its NotFound handled");
+    }
+
+    [Fact]
+    public async Task GetRunStatusAsync_SkipsUnusableMergePipelines_AndFindsLaterMatch()
+    {
+        const string askedCommitSha = "9999999999999999999999999999999999999999";
+        const string staleMergeSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string otherMergeSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string matchingMergeSha = "cccccccccccccccccccccccccccccccccccccccc";
+        const string unrelatedParentSha = "dddddddddddddddddddddddddddddddddddddddd";
+
+        var stalePipeline = CreatePipeline(40, JobStatus.Success, "refs/merge-requests/10/merge", staleMergeSha);
+        var otherPipeline = CreatePipeline(41, JobStatus.Success, "refs/merge-requests/11/merge", otherMergeSha);
+        var matchingPipeline = CreatePipeline(42, JobStatus.Success, "refs/merge-requests/12/merge", matchingMergeSha);
+
+        var lookedUp = new List<string>();
+        var (provider, commitClient, _) = CreateMergedResultsProvider(
+            [stalePipeline, otherPipeline, matchingPipeline],
+            sha =>
+            {
+                lookedUp.Add(sha);
+                if (sha.Equals(staleMergeSha, StringComparison.OrdinalIgnoreCase))
+                    throw new GitLabException("404 Not Found") { StatusCode = HttpStatusCode.NotFound };
+                if (sha.Equals(otherMergeSha, StringComparison.OrdinalIgnoreCase))
+                    return new Commit
+                    {
+                        Id = new Sha1(otherMergeSha),
+                        Parents = new[] { new Sha1(unrelatedParentSha) }
+                    };
+                return new Commit
+                {
+                    Id = new Sha1(matchingMergeSha),
+                    Parents = new[] { new Sha1(askedCommitSha) }
+                };
+            });
+
+        var result = await provider.GetRunStatusAsync("feature/test", askedCommitSha, CancellationToken.None);
+
+        result.State.Should().Be(PipelineRunState.Passed);
+        result.CommitSha.Should().Be(askedCommitSha);
+        result.Url.Should().Be(matchingPipeline.WebUrl);
+        lookedUp.Should().Equal(
+            staleMergeSha.ToUpperInvariant(),
+            otherMergeSha.ToUpperInvariant(),
+            matchingMergeSha.ToUpperInvariant());
+        commitClient.Verify(c => c.GetCommit(matchingMergeSha.ToUpperInvariant()), Times.Once);
     }
 
     #endregion
