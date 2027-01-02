@@ -689,4 +689,74 @@ public sealed class ProviderFailureHandlerTests
         (await _pauses.LoadAllAsync(CancellationToken.None)).Should().BeEmpty();
         _lifecycle.VerifyNoOtherCalls();
     }
+
+    [Fact]
+    public async Task WhenTheRunIsRequeued_WritesTheTerminalLogLineOnce()
+    {
+        var item = await SeedRunningAsync();
+        var events = new List<LogEvent>();
+        var handler = Handler(AgentRoutingTestSupport.Logger(events));
+
+        var first = await handler.HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+        var second = await handler.HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+
+        first.Should().BeTrue();
+        second.Should().BeFalse();
+        var terminal = SingleTerminalLog(events);
+        terminal.RenderMessage().Should().Be(
+            $"WorkItem terminal: {item.Id} → Failed, duration=-1.0s, agent=\"{Job}\", reason=ProviderUnavailable, type=\"implementation\"");
+    }
+
+    [Fact]
+    public async Task HttpPath_WhenTheRunTransitions_WritesTheTerminalLogLineWithTypeAndArguments()
+    {
+        var item = await SeedRunningAsync();
+        await using (var db = _db.CreateDbContext())
+        {
+            db.PipelineRuns.Add(new PipelineRunEntity
+            {
+                RunId = Guid.NewGuid(),
+                WorkItemId = item.Id,
+                RunType = PipelineRunType.Consolidation,
+                IssueIdentifier = item.IssueIdentifier,
+                FinalStep = PipelineStep.Created,
+                StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var events = new List<LogEvent>();
+        var previousLogger = Serilog.Log.Logger;
+        Serilog.Log.Logger = AgentRoutingTestSupport.Logger(events);
+        try
+        {
+            var outcome = await StatusService(Handler()).TransitionAsync(
+                item.Id,
+                new WorkItemStatusRequest { Status = WorkItemStatus.Succeeded, AgentId = "agent-42" },
+                CancellationToken.None,
+                awaitTelemetry: true);
+
+            outcome.Should().Be(StatusTransitionOutcome.Transitioned);
+        }
+        finally
+        {
+            Serilog.Log.Logger = previousLogger;
+        }
+
+        var terminal = SingleTerminalLog(events);
+        terminal.RenderMessage().Should().Be(
+            $"WorkItem terminal: {item.Id} → Succeeded, duration=-1.0s, agent=\"agent-42\", reason=\"none\", type=\"consolidation\"");
+    }
+
+    private const string ExpectedTerminalTemplate =
+        "WorkItem terminal: {WorkItemId} → {Status}, duration={DurationSeconds:F1}s, agent={AgentId}, reason={FailureReason}, type={RunType}";
+
+    private static LogEvent SingleTerminalLog(List<LogEvent> events)
+    {
+        var terminal = events.Should()
+            .ContainSingle(e => e.MessageTemplate.Text == ExpectedTerminalTemplate)
+            .Which;
+        terminal.Level.Should().Be(LogEventLevel.Information);
+        return terminal;
+    }
 }

@@ -964,6 +964,7 @@
         if (_model is not null)
         {
             _model.CurrentStep = _run.FinalStep;
+            _model.StoppedAtStep = _run.StoppedAtStep;
             // Step events missed while the hub was disconnected must not leave an older step marked as the failed one.
             if (_run.LastActiveStep is { } last)
                 _model.HighWaterMark = StepOrder.Advance(_model.HighWaterMark, last, _model.RunType);
@@ -1111,6 +1112,7 @@
             ? summary.LastActiveStep ?? PipelineStep.Created
             : summary.FinalStep;
         model.RetryCount = summary.RetryCount;
+        model.StoppedAtStep = summary.StoppedAtStep;
         model.AnalysisRecommendation = summary.AnalysisRecommendation;
         model.CodeReviewAgentsRun = summary.CodeReviewAgentsRun;
         model.ModelName = summary.ModelName;

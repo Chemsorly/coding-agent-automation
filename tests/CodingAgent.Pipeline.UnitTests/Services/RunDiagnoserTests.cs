@@ -27,7 +27,8 @@ public class RunDiagnoserTests
         IReadOnlyList<string>? podLogTail = null,
         IReadOnlyList<string>? outputTail = null,
         int retryCount = 0,
-        string? repoProviderConfigId = null) =>
+        string? repoProviderConfigId = null,
+        PipelineStep? stoppedAtStep = null) =>
         new PipelineRunSummary
         {
             RunId = runId ?? Guid.NewGuid().ToString(),
@@ -37,6 +38,7 @@ public class RunDiagnoserTests
             FailureCategory = failureCategory,
             FailureReason = failureReason,
             LastActiveStep = lastActiveStep,
+            StoppedAtStep = stoppedAtStep,
             StartedAtOffset = startedAt ?? BaseTime,
             CompletedAtOffset = completedAt ?? BaseTime.AddMinutes(5),
             QualityGateOutcomes = gateOutcomes,
@@ -236,6 +238,22 @@ public class RunDiagnoserTests
         Assert.Equal(RunDiagnosisVerdict.Configuration, result.Verdict);
         Assert.Equal("The run hit the agent timeout", result.Title);
         Assert.Contains("Running Quality Gates", result.Explanation);
+    }
+
+    [Fact]
+    public void Diagnose_Timeout_PrefersTheStepItWasStoppedIn()
+    {
+        var run = Failed(
+            failureCategory: FailureReason.Timeout,
+            lastActiveStep: PipelineStep.PreparingForPullRequest,
+            stoppedAtStep: PipelineStep.ReviewingCode);
+
+        var result = RunDiagnoser.Diagnose(run);
+
+        Assert.NotNull(result);
+        Assert.Equal(RunDiagnosisVerdict.Configuration, result.Verdict);
+        Assert.Equal("The run hit the agent timeout", result.Title);
+        Assert.Contains("Reviewing Code", result.Explanation);
     }
 
     [Fact]

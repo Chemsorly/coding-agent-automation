@@ -755,4 +755,73 @@ public sealed class WorkItemFallbackTransitionServiceTests : IDisposable
 
         bag.Should().BeEmpty("non-terminal transitions (Running) must not record any outcome metric");
     }
+
+    [Fact]
+    public async Task TerminalTransition_WritesTheTerminalLogLineOnce()
+    {
+        var id = await SeedWorkItem(WorkItemStatus.Running);
+        var logger = await SeedConsolidationRunAndCreateLoggerAsync(id);
+        var sut = new WorkItemFallbackTransitionService(_transitionService, logger.Object, _dbFactory);
+
+        var first = await sut.TryFallbackChainAsync(id, WorkItemStatus.Succeeded, null, null, CancellationToken.None);
+        var second = await sut.TryFallbackChainAsync(id, WorkItemStatus.Succeeded, null, null, CancellationToken.None);
+
+        first.Should().BeTrue();
+        second.Should().BeFalse();
+        var terminal = SingleTerminalLog(logger);
+        terminal.Level.Should().Be(LogLevel.Information);
+        terminal.Message.Should().Be(
+            $"WorkItem terminal: {id} → Succeeded, duration=-1.0s, agent=unknown, reason=none, type=consolidation");
+    }
+
+    [Fact]
+    public async Task TerminalTransition_FailedWithReason_WritesTheTerminalLogLineWithReason()
+    {
+        var id = await SeedWorkItem(WorkItemStatus.Running);
+        var logger = await SeedConsolidationRunAndCreateLoggerAsync(id);
+        var sut = new WorkItemFallbackTransitionService(_transitionService, logger.Object, _dbFactory);
+
+        var result = await sut.TryFallbackChainAsync(
+            id, WorkItemStatus.Failed, "boom", FailureReason.AgentError, CancellationToken.None);
+
+        result.Should().BeTrue();
+        var terminal = SingleTerminalLog(logger);
+        terminal.Level.Should().Be(LogLevel.Information);
+        terminal.Message.Should().Be(
+            $"WorkItem terminal: {id} → Failed, duration=-1.0s, agent=unknown, reason=AgentError, type=consolidation");
+    }
+
+    private async Task<Mock<ILogger<WorkItemFallbackTransitionService>>> SeedConsolidationRunAndCreateLoggerAsync(
+        Guid workItemId)
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.PipelineRuns.Add(new PipelineRunEntity
+            {
+                RunId = Guid.NewGuid(),
+                WorkItemId = workItemId,
+                RunType = PipelineRunType.Consolidation,
+                IssueIdentifier = "org/repo#1",
+                FinalStep = PipelineStep.Created,
+                StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var logger = new Mock<ILogger<WorkItemFallbackTransitionService>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        return logger;
+    }
+
+    private static (LogLevel Level, string Message) SingleTerminalLog(
+        Mock<ILogger<WorkItemFallbackTransitionService>> logger)
+    {
+        var terminalMessages = logger.Invocations
+            .Where(i => i.Method.Name == "Log")
+            .Select(i => (Level: (LogLevel)i.Arguments[0]!, Message: i.Arguments[2]?.ToString() ?? ""))
+            .Where(l => l.Message.StartsWith("WorkItem terminal:", StringComparison.Ordinal))
+            .ToList();
+        terminalMessages.Should().ContainSingle();
+        return terminalMessages.Single();
+    }
 }

@@ -504,9 +504,11 @@ public partial class GitHubRepositoryProvider
     {
         SharedPrOperations.ValidatePaginationArgs(page, pageSize);
 
-        // GitHub's PR list API doesn't support label filtering directly.
-        // Use the Issues API (PRs are issues on GitHub) with label filtering,
-        // then fetch full PR details for items that are pull requests.
+        if (labels is not { Count: > 0 })
+            return await ListAllOpenPullRequestsAsync(page, pageSize, ct);
+
+        // GitHub's pulls endpoint cannot filter by label, so a labelled list is read through the
+        // Issues API (PRs are issues on GitHub), then each matching item's details are fetched.
         var request = new RepositoryIssueRequest
         {
             State = ItemStateFilter.Open
@@ -539,6 +541,33 @@ public partial class GitHubRepositoryProvider
             if (IsOpen(pr))
                 items.Add(await ToSummaryAsync(pr, ct));
         }
+
+        return SharedPrOperations.BuildPagedResult(items, page, pageSize, hasMore);
+    }
+
+    private async Task<PagedResult<PullRequestSummary>> ListAllOpenPullRequestsAsync(
+        int page, int pageSize, CancellationToken ct)
+    {
+        var parameters = new Dictionary<string, string>
+        {
+            ["state"] = "open",
+            ["per_page"] = pageSize.ToString(),
+            ["page"] = page.ToString()
+        };
+
+        var (prs, hasMore) = await ExecuteWithResilienceAsync(
+            async client =>
+            {
+                var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/pulls");
+                var response = await client.Connection.Get<List<GitHubPrDetailDto>>(
+                    uri, parameters, "application/vnd.github+json", ct);
+                return (response.Body, response.HttpResponse.ApiInfo.Links.ContainsKey("next"));
+            },
+            "ListOpenPullRequests", ct);
+
+        var items = new List<PullRequestSummary>();
+        foreach (var pr in prs.Where(IsOpen))
+            items.Add(await ToSummaryAsync(pr, ct));
 
         return SharedPrOperations.BuildPagedResult(items, page, pageSize, hasMore);
     }
