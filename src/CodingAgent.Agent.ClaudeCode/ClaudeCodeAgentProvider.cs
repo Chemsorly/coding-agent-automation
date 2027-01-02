@@ -369,7 +369,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
             "--dangerously-skip-permissions"
         };
 
-        if (!string.IsNullOrWhiteSpace(model) && !model.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        if (!AgentToolCatalog.IsAutoOrBlank(model))
             args.AddRange(["--model", model]);
 
         if (effort.ToCliValue() is { } effortValue)

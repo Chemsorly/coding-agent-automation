@@ -865,6 +865,16 @@ public class ClaudeCodeAgentProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_PaddedAutoModel_LeavesTheModelToTheCli()
+    {
+        _launcher.Enqueue(Init("s1"), Result("s1", 1, 1, 0, 0.01m, 1));
+
+        await CreateProvider(model: " auto ").ExecuteAsync(Request(), CancellationToken.None);
+
+        _launcher.Started[0].ArgumentList.Should().NotContain("--model");
+    }
+
+    [Fact]
     public async Task NoLightFlag_IgnoresTheLightValues()
     {
         _launcher.Enqueue(Init("s1"), Result("s1", 1, 1, 0, 0.01m, 1));
@@ -1256,8 +1266,10 @@ public class ClaudeCodeAgentProviderTests : IDisposable
     [Theory]
     [InlineData(null)]
     [InlineData("")]
+    [InlineData("   ")]
     [InlineData("auto")]
     [InlineData("AUTO")]
+    [InlineData(" auto ")]
     public void BuildArguments_NoExplicitModel_LeavesModelToTheCli(string? model)
     {
         ClaudeCodeAgentProvider.BuildArguments(model, AgentEffortLevel.Auto, null, null)
