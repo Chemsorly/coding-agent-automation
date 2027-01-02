@@ -444,4 +444,218 @@ public class ReviewerConfigSectionComponentTests : BunitContext
         Assert.Contains("Failed to load", status.Message);
         Assert.True(status.IsError);
     }
+
+    // ═══ Pending save, delete cancel, late results and reset ═══
+
+    [Fact]
+    public async Task Section_WhileASaveIsPending_DisablesSaveAndIgnoresASecondDispatch()
+    {
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await ConfigSectionTestSupport.PendingSaveDisablesSaveAndBlocksASecondDispatch(
+            cut, FillValidForm, () => pending.SetResult());
+
+        _mockStore.Verify(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFails_SaveIsEnabledAgainAndAnotherSaveCanBeSent()
+    {
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await ConfigSectionTestSupport.SaveFailureReleasesTheGuardAndAllowsAnotherSave(
+            cut, FillValidForm, () => pending.SetException(new HttpRequestException("boom")));
+
+        _mockStore.Verify(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Section_WhenADeleteFails_ClosesTheConfirmationAndReportsTheError()
+    {
+        _mockStore.Setup(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReviewerConfiguration>
+            {
+                new()
+                {
+                    Id = "rc-1",
+                    DisplayName = "To Delete",
+                    Agents = new[] { new ReviewAgent { Name = "Agent", Prompt = "Prompt" } }
+                }
+            });
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.DeleteReviewerConfigAsync("rc-1", It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<ReviewerConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.DeleteFirstRowAndConfirmWhilePending(
+            cut, () => pending.SetException(new HttpRequestException("boom")));
+
+        ConfigSectionTestSupport.AssertDeleteFailedAndConfirmationClosed(cut, statuses, "To Delete");
+    }
+
+    [Fact]
+    public void Section_CancelDeleteConfirmation_HidesItAndSendsNoRequest()
+    {
+        _mockStore.Setup(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReviewerConfiguration>
+            {
+                new()
+                {
+                    Id = "rc-1",
+                    DisplayName = "To Keep",
+                    Agents = new[] { new ReviewAgent { Name = "Agent", Prompt = "Prompt" } }
+                }
+            });
+        var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        ConfigSectionTestSupport.CancelDeleteConfirmation(cut);
+
+        _mockStore.Verify(s => s.DeleteReviewerConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFinishesAfterAnotherEntryOpened_ThatEntryStaysOpen()
+    {
+        _mockStore.Setup(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReviewerConfiguration>
+            {
+                Reviewer("rc-1", "First"),
+                Reviewer("rc-2", "Second")
+            });
+        var pending = new TaskCompletionSource();
+        var saved = new List<ReviewerConfiguration>();
+        _mockStore.Setup(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()))
+            .Callback<ReviewerConfiguration, CancellationToken>((config, _) => saved.Add(config))
+            .Returns(pending.Task);
+        var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelAndAnotherEntryOpened(
+            cut, () => pending.SetResult(), "Second");
+
+        Assert.Equal("rc-1", Assert.Single(saved).Id);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFailsAfterAnotherEntryOpened_ReportsItWithoutMarkingThatEntry()
+    {
+        _mockStore.Setup(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReviewerConfiguration>
+            {
+                Reviewer("rc-1", "First"),
+                Reviewer("rc-2", "Second")
+            });
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<ReviewerConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelAndAnotherEntryOpened(
+            cut, () => pending.SetException(new HttpRequestException("boom")), "Second");
+
+        Assert.Contains(("First: Failed to save: boom", true), statuses);
+    }
+
+    [Fact]
+    public async Task Section_WhenASaveFailsAfterCancel_ReportsItWithNoFormOpen()
+    {
+        _mockStore.Setup(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReviewerConfiguration>
+            {
+                Reviewer("rc-1", "First")
+            });
+        var pending = new TaskCompletionSource();
+        _mockStore.Setup(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()))
+            .Returns(pending.Task);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<ReviewerConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        await ConfigSectionTestSupport.SaveEndingAfterCancelWithoutAnotherEntryOpened(
+            cut, () => pending.SetException(new HttpRequestException("boom")));
+
+        Assert.Contains(("First: Failed to save: boom", true), statuses);
+    }
+
+    [Fact]
+    public async Task Section_FormSave_SavesMatchLabelsTrimmedWithoutEmptyEntries()
+    {
+        ReviewerConfiguration? saved = null;
+        _mockStore.Setup(s => s.SaveReviewerConfigAsync(It.IsAny<ReviewerConfiguration>(), It.IsAny<CancellationToken>()))
+            .Callback<ReviewerConfiguration, CancellationToken>((config, _) => saved = config)
+            .Returns(Task.CompletedTask);
+        var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+        cut.Find("button.btn-add").Click();
+        cut.FindAll(".provider-form input[type='text']")[0].Change("My Reviewer");
+        cut.FindAll(".provider-form input[type='text']")[1].Change(" dotnet , , csharp ");
+        cut.FindAll(".provider-form input[type='text']")[2].Change("Agent1");
+        cut.Find(".provider-form textarea").Change("Review prompt");
+
+        await cut.Find("button.btn-save").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        Assert.Equal(["dotnet", "csharp"], saved!.MatchLabels);
+    }
+
+    [Fact]
+    public void Section_ResetToDefaults_ResetsClosesTheConfirmationAndReloads()
+    {
+        _mockStore.Setup(s => s.ResetReviewerConfigsToDefaultAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<ReviewerConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        cut.Find("button.btn-revert").Click();
+        cut.Find(".agent-detail-confirm .btn-delete").Click();
+
+        Assert.Contains(("Reviewer configurations reset to defaults.", false), statuses);
+        Assert.Empty(cut.FindAll(".agent-detail-confirm"));
+        _mockStore.Verify(s => s.ResetReviewerConfigsToDefaultAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockStore.Verify(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public void Section_ResetToDefaultsFails_ReportsTheErrorAndKeepsTheConfirmation()
+    {
+        _mockStore.Setup(s => s.ResetReviewerConfigsToDefaultAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("boom"));
+        var statuses = new List<(string Message, bool IsError)>();
+        var cut = Render<ReviewerConfigSection>(p => p
+            .Add(s => s.ConfigClient, _mockStore.Object)
+            .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
+
+        cut.Find("button.btn-revert").Click();
+        cut.Find(".agent-detail-confirm .btn-delete").Click();
+
+        Assert.Contains(("Failed to reset: boom", true), statuses);
+        Assert.Single(cut.FindAll(".agent-detail-confirm"));
+        _mockStore.Verify(s => s.GetReviewerConfigsAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private static ReviewerConfiguration Reviewer(string id, string name) => new()
+    {
+        Id = id,
+        DisplayName = name,
+        Agents = new[] { new ReviewAgent { Name = "Agent", Prompt = "Prompt" } }
+    };
+
+    private static void FillValidForm(IRenderedComponent<ReviewerConfigSection> cut)
+    {
+        cut.FindAll(".provider-form input[type='text']")[0].Change("My Reviewer");
+        cut.FindAll(".provider-form input[type='text']")[2].Change("Agent1");
+        cut.Find(".provider-form textarea").Change("Review prompt");
+    }
 }
