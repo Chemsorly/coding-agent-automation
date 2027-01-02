@@ -8,9 +8,11 @@ using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.TestUtilities;
 using k8s.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -87,6 +89,28 @@ public sealed class HoldVisibilityTests
     private async Task PauseAsync(string credential) =>
         await Pauses().PauseAsync(new AgentCredentialPause(
             credential, CredentialPauseReasons.QuotaExhausted, CredentialPauseSources.Auto, Now, null, "limit"), CancellationToken.None);
+
+    private DispatchLifecycleService Lifecycle(IReadOnlyList<string>? pvcPool = null) =>
+        new(Mock.Of<IKubernetesJobClient>(),
+            new WorkItemTransitionService(_db, NullLogger<WorkItemTransitionService>.Instance),
+            new DispatchServiceOptions { Namespace = "test", KiroPvcPool = [.. pvcPool ?? []] },
+            Serilog.Core.Logger.None);
+
+    private DispatchWorkItemService Service(IAgentStartGate gate)
+    {
+        var transitions = new WorkItemStatusTransitionService(
+            new WorkItemTransitionService(_db, NullLogger<WorkItemTransitionService>.Instance),
+            Mock.Of<IRunLifecycleManager>(),
+            NullLogger<WorkItemStatusTransitionService>.Instance);
+        return new DispatchWorkItemService(
+            gate,
+            new QueueLabelGuard(
+                Mock.Of<IProviderConfigStore>(),
+                Mock.Of<IProviderFactory>(),
+                transitions,
+                TimeProvider.System,
+                Serilog.Core.Logger.None));
+    }
 
     // DD7: a paused credential first, then the global limit, then the template limit; a stored hold wins.
     [Fact]
@@ -324,5 +348,40 @@ public sealed class HoldVisibilityTests
         // (DispatchRouter.cs:429-433), even though the new <returns> contract explicitly promises false there;
         // deleting the catch or returning true from it would leave this test green. A stale-concurrency-token
         // update case (using a context that still treats RowVersion as a concurrency token) asserting false is needed.
+    }
+
+    [Fact]
+    public async Task RepeatedLimitHold_AnswersDeferredWithTheSameHold()
+    {
+        var item = await WorkItemTestData.SeedRoutedPendingAsync(_db);
+        var router = AgentRoutingTestSupport.Router(_db);
+        var lifecycle = Lifecycle();
+        var service = Service(AgentStartGateFakes.Deny(
+            new AgentStartDecision(false, LimitScope.Template, LimitSource.Ui, 1, 1)));
+
+        var first = await service.DispatchPendingWorkItemAsync(item.Id, _db, lifecycle, router, CancellationToken.None);
+        var second = await service.DispatchPendingWorkItemAsync(item.Id, _db, lifecycle, router, CancellationToken.None);
+
+        (first as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!.Reason
+            .Should().Be(HoldReasons.ConcurrencyLimit);
+        (second as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!.Reason
+            .Should().Be(HoldReasons.ConcurrencyLimit);
+    }
+
+    [Fact]
+    public async Task RepeatedPvcHold_AnswersDeferredWithTheSameHold()
+    {
+        var item = await WorkItemTestData.SeedRoutedPendingAsync(_db);
+        var router = AgentRoutingTestSupport.Router(_db);
+        var lifecycle = Lifecycle([]);
+        var service = Service(AgentStartGateFakes.AllowAll());
+
+        var first = await service.DispatchPendingWorkItemAsync(item.Id, _db, lifecycle, router, CancellationToken.None);
+        var second = await service.DispatchPendingWorkItemAsync(item.Id, _db, lifecycle, router, CancellationToken.None);
+
+        (first as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!.Reason
+            .Should().Be(HoldReasons.PvcUnavailable);
+        (second as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!.Reason
+            .Should().Be(HoldReasons.PvcUnavailable);
     }
 }
