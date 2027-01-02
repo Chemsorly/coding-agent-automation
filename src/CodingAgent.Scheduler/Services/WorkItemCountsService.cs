@@ -13,7 +13,7 @@ namespace CodingAgent.Scheduler.Services;
 /// <summary>
 /// Replaces WorkItemMetricsBackgroundService (which had a direct EF dependency).
 /// Polls GET /api/work-items/counts-by-status, GET /api/agents and GET /api/agents/credential-pool
-/// every 10 seconds and feeds the observable gauges:
+/// every 30 seconds and feeds the observable gauges:
 /// <list type="bullet">
 ///   <item><description><c>workdistribution.workitems_by_status</c> via <see cref="WorkDistributionTelemetry"/></description></item>
 ///   <item><description><c>agent.jobs.active</c> and <c>agent.connections.total</c> via <see cref="PipelineTelemetry.Meter"/></description></item>
@@ -63,7 +63,8 @@ public sealed class WorkItemCountsService : BackgroundService
         _scopeFactory = scopeFactory;
         _leaderGate = leaderGate;
         _logger = logger.ForContext<WorkItemCountsService>();
-        _interval = interval ?? TimeSpan.FromSeconds(10);
+        // The gauges are exported every 60 seconds, so a faster poll is never seen.
+        _interval = interval ?? TimeSpan.FromSeconds(30);
 
         // Register the gauge callback once at construction — same pattern as WorkItemMetricsBackgroundService.
         // The closure checks IsLeader at read time so that a non-leader replica emits no measurements
