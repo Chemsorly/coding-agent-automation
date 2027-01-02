@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
+using Serilog.Events;
 
 namespace CodingAgent.Api.Dispatch;
 
@@ -431,15 +432,15 @@ internal sealed class DispatchWorkItemService
         Activity.Current?.SetTag("workdistribution.agents.limit", decision.Limit);
         Activity.Current?.SetTag("workdistribution.limit_scope", scope);
         Activity.Current?.SetTag("workdistribution.limit_source", source);
-        Log.Information(
-            "{CallerName}: {Scope} concurrency limit reached for selector {Selector} ({Current}/{Max}, {LimitSource}) — deferred",
-            "DispatchPendingWorkItem", scope, sanitizedSelector, decision.Running, decision.Limit, source);
         WorkDistributionTelemetry.RecordDispatchAttempt(DeferredResult, decision.Reason!);
 
         // Spec 056 D15: the limit holds are recorded on the item like every other hold (inside the lock: one write per
         // held start, N13).
         const string text = HoldTexts.AgentsBusy;
-        await WorkItemHolds.SetAsync(db, id, decision.Reason!, text, DateTimeOffset.UtcNow, ct);
+        var changed = await WorkItemHolds.SetAsync(db, id, decision.Reason!, text, DateTimeOffset.UtcNow, ct);
+        Log.Write(changed ? LogEventLevel.Information : LogEventLevel.Debug,
+            "{CallerName}: {Scope} concurrency limit reached for selector {Selector} ({Current}/{Max}, {LimitSource}) — deferred",
+            "DispatchPendingWorkItem", scope, sanitizedSelector, decision.Running, decision.Limit, source);
         SetHoldAttributes(decision.Reason!, text);
         return TypedResults.Ok(new DispatchPendingResponse(false, decision.Reason!, text, route.TemplateKey, route.Credential, route.FallbackCredential));
     }
@@ -451,10 +452,11 @@ internal sealed class DispatchWorkItemService
     private static async Task<IResult> HoldForPvcAsync(
         PipelineDbContext db, Guid id, DispatchRouteOutcome route, string sanitizedSelector, CancellationToken ct)
     {
-        Log.Information("DispatchPendingWorkItem: no PVC available for kiro agent selector {Selector} — deferred", sanitizedSelector);
         WorkDistributionTelemetry.RecordDispatchAttempt(DeferredResult, HoldReasons.PvcUnavailable);
         WorkDistributionTelemetry.PvcPoolExhaustions.Add(1);
-        await WorkItemHolds.SetAsync(db, id, HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable, DateTimeOffset.UtcNow, ct);
+        var changed = await WorkItemHolds.SetAsync(db, id, HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable, DateTimeOffset.UtcNow, ct);
+        Log.Write(changed ? LogEventLevel.Information : LogEventLevel.Debug,
+            "DispatchPendingWorkItem: no PVC available for kiro agent selector {Selector} — deferred", sanitizedSelector);
         SetHoldAttributes(HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable);
         return TypedResults.Ok(new DispatchPendingResponse(
             false, HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable, route.TemplateKey, route.Credential, route.FallbackCredential));

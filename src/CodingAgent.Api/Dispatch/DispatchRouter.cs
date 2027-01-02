@@ -413,19 +413,23 @@ internal static class WorkItemHolds
     /// Records a hold found inside the agent start gate (spec 057 limits, the PVC gate) on item <paramref name="id"/>
     /// through <paramref name="db"/>. A concurrent change of the item is ignored: the next cycle records it again.
     /// </summary>
-    public static async Task SetAsync(PipelineDbContext db, Guid id, string reason, string text, DateTimeOffset now, CancellationToken ct)
+    /// <returns><c>true</c> when a changed hold was saved; <c>false</c> when nothing changed, the item is gone or not
+    /// <c>Pending</c>, or the save met a <see cref="DbUpdateConcurrencyException"/>.</returns>
+    public static async Task<bool> SetAsync(PipelineDbContext db, Guid id, string reason, string text, DateTimeOffset now, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
         var entity = await db.WorkItems.FirstOrDefaultAsync(w => w.Id == id, ct);
         if (entity is null || entity.Status != WorkItemStatus.Pending || !Set(entity, reason, text, now))
-            return;
+            return false;
         try
         {
             await db.SaveChangesAsync(ct);
+            return true;
         }
         catch (DbUpdateConcurrencyException)
         {
             // The item left Pending or was held by another replica; nothing to record.
+            return false;
         }
     }
 }
