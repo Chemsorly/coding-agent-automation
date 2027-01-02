@@ -131,12 +131,8 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
     [Fact]
     public async Task ListOpenPullRequestsAsync_ReturnsItems()
     {
-        // Issues API returns 1 PR issue
-        StubGet(ApiPath($"/repos/{Owner}/{Repo}/issues"),
-            new[] { BuildIssueWithPr(10, "feature/open-pr") });
-        // Detailed PR fetch
-        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/10"),
-            BuildDetailedPR(10, "feature/open-pr", draft: false));
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls"),
+            new[] { BuildDetailedPR(10, "feature/open-pr", draft: false) });
 
         await using var provider = CreateProvider();
         var result = await provider.ListOpenPullRequestsAsync(1, 10, null, CancellationToken.None);
@@ -164,7 +160,7 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
     [Fact]
     public async Task ListOpenPullRequestsAsync_EmptyResponse_ReturnsEmpty()
     {
-        StubGet(ApiPath($"/repos/{Owner}/{Repo}/issues"), Array.Empty<object>());
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls"), Array.Empty<object>());
 
         await using var provider = CreateProvider();
         var result = await provider.ListOpenPullRequestsAsync(1, 10, null, CancellationToken.None);
@@ -189,7 +185,7 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
         StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/2"), BuildDetailedPR(2, "branch-2", false));
 
         await using var provider = CreateProvider();
-        var result = await provider.ListOpenPullRequestsAsync(1, 2, null, CancellationToken.None);
+        var result = await provider.ListOpenPullRequestsAsync(1, 2, ["agent:next"], CancellationToken.None);
 
         result.HasMore.Should().BeTrue("raw issue count (3) > pageSize (2) indicates more pages");
     }
@@ -207,7 +203,7 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
         StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/20"), BuildDetailedPR(20, "branch-pr", false));
 
         await using var provider = CreateProvider();
-        var result = await provider.ListOpenPullRequestsAsync(1, 10, null, CancellationToken.None);
+        var result = await provider.ListOpenPullRequestsAsync(1, 10, ["agent:next"], CancellationToken.None);
 
         result.Items.Should().HaveCount(1, "regular issues must be filtered out");
         result.Items[0].Number.Should().Be(20);
@@ -244,16 +240,69 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
         // window can still appear as open in the Issues API (Step A), but the PR detail
         // endpoint (Step B) will return state=closed or state=merged. The method must filter
         // these out before returning, so merged PRs never enter the housekeeping agentDonePrs list.
-        StubGet(ApiPath($"/repos/{Owner}/{Repo}/issues"),
-            new[] { BuildIssueWithPr(10, "feature/just-merged") });
-        // Detail fetch returns closed (just merged)
-        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/10"),
-            BuildDetailedPR(10, "feature/just-merged", draft: false, state: "closed"));
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls"),
+            new[] { BuildDetailedPR(10, "feature/just-merged", draft: false, state: "closed") });
 
         await using var provider = CreateProvider();
         var result = await provider.ListOpenPullRequestsAsync(1, 10, null, CancellationToken.None);
 
         result.Items.Should().BeEmpty("a PR whose detail returns state=closed must be filtered out");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ListOpenPullRequestsAsync_WithoutLabels_ReadsThePullRequestList(bool emptyLabels)
+    {
+        StubGetPage(ApiPath($"/repos/{Owner}/{Repo}/pulls"), 2,
+            new[] { BuildDetailedPR(10, "feature/open-pr", draft: false) }, hasNext: false);
+
+        IReadOnlyList<string>? labels = emptyLabels ? Array.Empty<string>() : null;
+        await using var provider = CreateProvider();
+        var result = await provider.ListOpenPullRequestsAsync(2, 10, labels, CancellationToken.None);
+
+        result.Items.Should().ContainSingle();
+        result.Items[0].Number.Should().Be(10);
+        result.Items[0].BranchName.Should().Be("feature/open-pr");
+        result.HasMore.Should().BeFalse();
+
+        var requestedPaths = Server.LogEntries
+            .Select(e => e.RequestMessage?.Path ?? string.Empty)
+            .ToList();
+        requestedPaths.Should().NotContain(path => path.EndsWith("/issues", StringComparison.Ordinal));
+        requestedPaths.Should().NotContain(
+            path => path.StartsWith(ApiPath($"/repos/{Owner}/{Repo}/pulls/"), StringComparison.Ordinal));
+
+        var query = ListPullsRequestQuery();
+        query["state"].Should().Be("open");
+        query["per_page"].Should().Be("10");
+        query["page"].Should().Be("2");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ListOpenPullRequestsAsync_WithoutLabels_HasMoreComesFromTheLinkHeader(bool hasNext)
+    {
+        var prs = hasNext
+            ? new[] { BuildDetailedPR(1, "branch-1", draft: false) }
+            : new[]
+            {
+                BuildDetailedPR(1, "branch-1", draft: false),
+                BuildDetailedPR(2, "branch-2", draft: false)
+            };
+        StubGetPage(ApiPath($"/repos/{Owner}/{Repo}/pulls"), 1, prs, hasNext);
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListOpenPullRequestsAsync(1, 2, null, CancellationToken.None);
+
+        result.HasMore.Should().Be(hasNext);
+        result.Items.Should().HaveCount(prs.Length);
+
+        var query = ListPullsRequestQuery();
+        query["state"].Should().Be("open");
+        query["per_page"].Should().Be("2");
+        query["page"].Should().Be("1");
     }
 
     // ── GetOpenPullRequestAsync ───────────────────────────────────────────────
@@ -698,6 +747,20 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private Dictionary<string, string> ListPullsRequestQuery()
+    {
+        var request = Server.LogEntries
+            .Single(e => e.RequestMessage?.Path == ApiPath($"/repos/{Owner}/{Repo}/pulls"))
+            .RequestMessage!;
+        return (request.RawQuery ?? string.Empty)
+            .TrimStart('?')
+            .Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => pair.Split('=', 2))
+            .ToDictionary(
+                pair => Uri.UnescapeDataString(pair[0]),
+                pair => pair.Length > 1 ? Uri.UnescapeDataString(pair[1]) : string.Empty);
+    }
 
     /// <summary>Stubs a pull request whose only comment is one inline comment with <c>original_position</c> 5.</summary>
     private void StubInlineComment(int prNumber, long commentId)

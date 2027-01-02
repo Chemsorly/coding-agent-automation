@@ -3,7 +3,7 @@ namespace CodingAgent.Infrastructure.Persistence.Entities;
 /// <summary>
 /// Agent profile configuration. Maps to the "AgentProfiles" table.
 /// </summary>
-public class AgentProfileEntity
+public class AgentProfileEntity : INamedConfigurationEntity
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";

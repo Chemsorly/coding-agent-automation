@@ -1,12 +1,13 @@
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 
 namespace CodingAgent.AgentGateway;
 
 /// <summary>
 /// Applies key-value metadata from step transitions to a <see cref="PipelineRun"/>.
-/// Extracted from <see cref="AgentJobLifecycleService"/> to keep the 24-branch switch
+/// Extracted from <see cref="AgentJobLifecycleService"/> to keep the 26-branch switch
 /// in a dedicated, testable class that grows with new metadata keys without bloating the lifecycle service.
-/// Keys use a flat naming convention (e.g., "BranchName", "BaselineHealthPassed").
+/// Keys are the shared wire names in <see cref="StepMetadataKeys"/>.
 /// </summary>
 internal static class StepMetadataApplier
 {
@@ -23,78 +24,85 @@ internal static class StepMetadataApplier
         {
             switch (key)
             {
-                case "BranchName":
+                case StepMetadataKeys.BranchName:
                     run.BranchName = value;
                     break;
-                case "BaselineHealthPassed":
+                case StepMetadataKeys.BaselineHealthPassed:
                     run.BaselineHealthPassed = TryParseBool(value);
                     break;
-                case "AnalysisSkipped":
+                case StepMetadataKeys.AnalysisSkipped:
                     run.AnalysisSkipped = TryParseBool(value) == true;
                     break;
-                case "BrainSkillsResult":
+                case StepMetadataKeys.BrainSkillsResult:
                     run.BrainSkillsResult = value;
                     break;
-                case "BrainSkillsBytes":
+                case StepMetadataKeys.BrainSkillsBytes:
                     run.BrainSkillsBytes = TryParseInt(value) ?? run.BrainSkillsBytes;
                     break;
-                case "BrainSkillsCommit":
+                case StepMetadataKeys.BrainSkillsCommit:
                     run.BrainSkillsCommit = value;
                     break;
-                case "FilesChangedCount":
+                case StepMetadataKeys.FilesChangedCount:
                     run.FilesChangedCount = TryParseInt(value) ?? run.FilesChangedCount;
                     break;
-                case "LinesAdded":
+                case StepMetadataKeys.LinesAdded:
                     run.LinesAdded = TryParseInt(value) ?? run.LinesAdded;
                     break;
-                case "LinesRemoved":
+                case StepMetadataKeys.LinesRemoved:
                     run.LinesRemoved = TryParseInt(value) ?? run.LinesRemoved;
                     break;
-                case "CodeReviewIterationsCompleted":
+                case StepMetadataKeys.CodeReviewIterationsCompleted:
                     run.CodeReviewIterationsCompleted = TryParseInt(value) ?? run.CodeReviewIterationsCompleted;
                     break;
-                case "CodeReviewIterationsTotal":
+                case StepMetadataKeys.CodeReviewIterationsTotal:
                     run.CodeReviewIterationsTotal = TryParseInt(value) ?? run.CodeReviewIterationsTotal;
                     break;
-                case "CodeReviewIterationInProgress":
+                case StepMetadataKeys.CodeReviewIterationInProgress:
                     run.CodeReviewIterationInProgress = TryParseInt(value) ?? run.CodeReviewIterationInProgress;
                     break;
-                case "OpenIssuesDownloaded":
+                case StepMetadataKeys.OpenIssuesDownloaded:
                     run.OpenIssuesDownloaded = TryParseInt(value) ?? run.OpenIssuesDownloaded;
                     break;
-                case "DecompositionSubIssuesCreated":
+                case StepMetadataKeys.DecompositionSubIssuesCreated:
                     run.DecompositionSubIssuesCreated = TryParseInt(value) ?? run.DecompositionSubIssuesCreated;
                     break;
-                case "DecompositionSubIssuesAttempted":
+                case StepMetadataKeys.DecompositionSubIssuesAttempted:
                     run.DecompositionSubIssuesAttempted = TryParseInt(value) ?? run.DecompositionSubIssuesAttempted;
                     break;
-                case "RetryCount":
+                case StepMetadataKeys.RetryCount:
                     run.RetryCount = TryParseInt(value) ?? run.RetryCount;
                     break;
-                case "InfrastructureRetryCount":
+                case StepMetadataKeys.InfrastructureRetryCount:
                     run.InfrastructureRetryCount = TryParseInt(value) ?? run.InfrastructureRetryCount;
                     break;
-                case "TotalTokens":
+                case StepMetadataKeys.TotalTokens:
                     run.TotalTokens = TryParseLong(value) ?? run.TotalTokens;
                     break;
-                case "TotalCost":
+                case StepMetadataKeys.TotalCost:
                     run.TotalCost = TryParseDecimalInvariant(value) ?? run.TotalCost;
                     break;
-                case "CodeReviewCriticalCount":
+                case StepMetadataKeys.CodeReviewCriticalCount:
                     pendingCritical = TryParseInt(value);
                     break;
-                case "CodeReviewWarningCount":
+                case StepMetadataKeys.CodeReviewWarningCount:
                     pendingWarning = TryParseInt(value);
                     break;
-                case "CodeReviewSuggestionCount":
+                case StepMetadataKeys.CodeReviewSuggestionCount:
                     pendingSuggestion = TryParseInt(value);
                     break;
-                case "CodeReviewAgentsRun":
+                case StepMetadataKeys.CodeReviewAgentsRun:
                     run.CodeReviewAgentsRun = value.Split('\x1F', StringSplitOptions.RemoveEmptyEntries);
                     break;
-                case "PullRequestUrl":
+                case StepMetadataKeys.PullRequestUrl:
                     if (!string.IsNullOrEmpty(value))
                         run.PullRequestUrl = value;
+                    break;
+                case StepMetadataKeys.PullRequestNumber:
+                    if (!string.IsNullOrEmpty(value))
+                        run.PullRequestNumber = value;
+                    break;
+                case StepMetadataKeys.IsDraftPr:
+                    run.IsDraftPr = TryParseBool(value) ?? run.IsDraftPr;
                     break;
             }
         }
