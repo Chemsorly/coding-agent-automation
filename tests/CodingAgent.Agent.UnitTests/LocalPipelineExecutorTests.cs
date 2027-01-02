@@ -2948,11 +2948,11 @@ public class LocalPipelineExecutorTests : IDisposable
     /// <summary>
     /// Covers the CompletedOutcome branch for PipelineRunType.Decomposition.
     /// Pre-creates a sub-issue JSON file and returns a successful CreateIssueAsync response
-    /// from the fake hub so PostDecompositionSummaryStep sets FinalLabel = Done.
+    /// from the fake hub so PostDecompositionSummaryStep sets FinalLabel = EpicInProgress.
     /// Requires a fake connected hub.
     /// </summary>
     [Fact]
-    public async Task ExecuteAsync_DecompositionRunType_CompletedOutcome_SetsCompletedStepAndDoneLabel()
+    public async Task ExecuteAsync_DecompositionRunType_CompletedOutcome_SetsCompletedStepAndTheEpicStateLabel()
     {
         // Arrange
         var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
@@ -2970,7 +2970,7 @@ public class LocalPipelineExecutorTests : IDisposable
 
         // DecompositionStep reads the sub-issues directory for informational output, and
         // CreateSubIssuesStep parses .agent/sub-issues/*.json. Pre-create a valid sub-issue
-        // file so CreateSubIssuesStep creates one issue (succeeded=1 → FinalLabel=Done).
+        // file so CreateSubIssuesStep creates one issue (succeeded=1 → FinalLabel=EpicInProgress).
         var subIssuesDir = Path.Combine(workspaceDir, AgentWorkspacePaths.MetadataDirectory, "sub-issues");
         Directory.CreateDirectory(subIssuesDir);
         await File.WriteAllTextAsync(Path.Combine(subIssuesDir, "01-test-issue.json"),
@@ -3009,9 +3009,9 @@ public class LocalPipelineExecutorTests : IDisposable
             // Assert
             result.FinalStep.Should().Be(PipelineStep.Completed,
                 "CompletedOutcome handler must set run.CurrentStep = Completed for Decomposition runs");
-            // PostDecompositionSummaryStep sets FinalLabel = Done when succeeded > 0.
-            result.FinalLabel.Should().Be(AgentLabels.Done,
-                "With one successful sub-issue creation, PostDecompositionSummaryStep sets FinalLabel = Done");
+            // PostDecompositionSummaryStep sets FinalLabel = EpicInProgress when succeeded > 0.
+            result.FinalLabel.Should().Be(AgentLabels.EpicInProgress,
+                "With one successful sub-issue creation, PostDecompositionSummaryStep sets FinalLabel = agent:state:epic");
         }
         finally
         {

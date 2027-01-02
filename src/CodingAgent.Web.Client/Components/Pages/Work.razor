@@ -13,7 +13,7 @@
 @inject IAccessGuard Guard
 
 @*
-    Work — the app-side work queue (see docs/frontend-redesign-handoff.md).
+    Work — the app-side work queue.
     Data: IUiWorkItemClient.GetPendingAsync (queued) + GetActiveAsync (in-flight), from /api/ui/work-items.
     Browsing the provider's issue backlog with dependency-based readiness + dispatch is the
     dispatch-drawer flow (Pipelines → Browse Issues) — linked, not duplicated here.

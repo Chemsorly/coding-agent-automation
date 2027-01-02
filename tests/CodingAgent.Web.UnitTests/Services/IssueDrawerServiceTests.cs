@@ -363,11 +363,12 @@ public class IssueDrawerServiceTests
     }
 
     [Fact]
-    public async Task OpenIssueDrawerAsync_RefreshesTheTemplatesBadges()
+    public async Task RefreshActiveIssuesAsync_MakesTheTemplatesBadgesAvailable()
     {
         SetupIssueProvider(items: new[] { MakeIssue() });
         SetupActiveIssues(new UiActiveIssue("42", "ip-1", WorkItemStatus.Running));
 
+        await _service.RefreshActiveIssuesAsync("t-1");
         await _service.OpenIssueDrawerAsync("t-1", new[] { MakeTemplate() });
 
         Assert.Equal(WorkItemStatus.Running, _service.GetIssueWorkItemStatus("42", "ip-1"));

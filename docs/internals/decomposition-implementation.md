@@ -4,9 +4,10 @@ Internal reference for the decomposition pipeline step implementations.
 
 ## Dispatch Routing
 
-Two `PipelineRunType` values route to dedicated step pipelines:
+Three `PipelineRunType` values route to dedicated step pipelines:
 - `DecompositionAnalysis` → Phase 1 steps
 - `Decomposition` → Phase 2 steps
+- `EpicReview` → Phase 3 steps
 
 Dispatch chain: `PipelineLoopService` → `DispatchScheduler` → `DispatchOrchestrationService` → `KubernetesWorkDistributor` (`POST /api/work-items`, Pending WorkItem) → Scheduler `WorkItemDispatchLoop` (`POST /api/work-items/{id}/dispatch`) → Pipeline API `DispatchLifecycleService` (K8s Job) → agent pod → `LocalPipelineExecutor`
 
@@ -16,6 +17,7 @@ When polling for decomposition candidates:
 
 - **Phase 1 (`agent:epic`)**: Skip issues that also carry `agent:state:review`, `agent:state:in-progress`, `agent:state:error`, or `agent:state:done`
 - **Phase 2 (`agent:epic-approved`)**: Skip issues that also carry `agent:state:in-progress`, `agent:state:error`, or `agent:state:done`
+- **Phase 3 (`agent:state:epic`)**: Skip issues that also carry `agent:state:review`, `agent:state:in-progress`, `agent:state:error`, or `agent:state:done`; queue only when the epic has linked sub-issues and all of them are closed. An epic without linked sub-issues is logged on each poll and never queued. A failed sub-issue read is logged and waits for the next poll without dropping other candidates; a rate limit keeps the candidates found so far and stops checking the remaining epics.
 - Issues that already have an active WorkItem, or were dispatched earlier in the same cycle, are skipped (`DispatchScheduler.IsIssueAlreadyActive`)
 
 ## Loop Integration
@@ -78,10 +80,30 @@ Adversarial review validates: no overlap with open issues, each sub-issue is rig
 ### PostDecompositionSummaryStep
 
 1. Reads `SubIssueResults` from the pipeline run
-2. Formats summary comment with `<!-- agent:decomposition-summary -->` marker
+2. Formats summary comment with `<!-- agent:decomposition-summary -->` marker, plus a note that an epic review follows when at least one sub-issue was created
 3. Posts via `PostCommentAsync`
-4. All succeeded → `agent:state:done`; all failed → `agent:state:error`; partial → `agent:state:done`
+4. All succeeded → `agent:state:epic`; all failed → `agent:state:error`; partial → `agent:state:epic`
 5. Summary post failure → log error, proceed with label swap
+
+## Phase 3 Step Details
+
+### WriteEpicPartsStep
+
+Writes the epic's linked sub-issues that were read at claim time to `.agent/epic-parts/` (one file each) and their index to `.agent/epic-parts.md`, including each part's state, link and description. Fails the run as an infrastructure failure when the assignment has no parts.
+
+### EpicReviewStep
+
+1. Writes the epic issue body and comments to `.agent/issue-context.md`
+2. Runs the review agent with the epic goals, sub-issues, open-issue context and project repositories; the agent writes `.agent/epic-review.json`
+3. Reads and validates the result file
+4. Runs an independent check agent; findings go to `.agent/epic-review-findings.md`. Critical findings trigger a refinement round, and an unfixed critical finding or failed check fails the run
+
+### PostEpicReviewStep
+
+1. Reads `.agent/epic-review.json` again (the check may have rewritten it)
+2. Renders and posts the comment with `<!-- agent:epic-review -->` (and `<!-- agent:decomposition-plan -->` when it proposes missing sub-issues), masking secrets and unverified text
+3. All goals met → `agent:state:done`; otherwise → `agent:state:review`
+4. Never closes the epic
 
 ## Sub-Issue JSON Schema
 
@@ -151,6 +173,10 @@ There is no `decomposition/` subdirectory. Consolidation runs work the same way:
 | `.agent/sub-issues/` | Sub-issue JSON output files |
 | `.agent/decomposition-plan.md` | Decomposition plan output (Phase 1) |
 | `.agent/decomposition-review.md` | Adversarial review findings (Phase 1) |
+| `.agent/epic-parts/` | Sub-issue files of the reviewed epic (Phase 3) |
+| `.agent/epic-parts.md` | Index of the reviewed epic's sub-issues (Phase 3) |
+| `.agent/epic-review.json` | Epic review result output (Phase 3) |
+| `.agent/epic-review-findings.md` | Adversarial review findings of the epic review (Phase 3) |
 | `.agent/issue-context.md` | Epic body + comments context, with unverified text marked |
 
 All paths defined as constants in `AgentWorkspacePaths`.

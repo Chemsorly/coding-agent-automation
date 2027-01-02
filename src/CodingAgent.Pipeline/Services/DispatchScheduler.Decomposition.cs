@@ -66,7 +66,12 @@ internal sealed partial class DispatchScheduler
         RoundDispatchContext ctx,
         CancellationToken stopToken)
     {
-        var phaseLabel = epicItem.Phase == PipelineRunType.DecompositionAnalysis ? "analysis" : "decomposition";
+        var phaseLabel = epicItem.Phase switch
+        {
+            PipelineRunType.DecompositionAnalysis => "analysis",
+            PipelineRunType.EpicReview => "review",
+            _ => "decomposition"
+        };
 
         ctx.TrackingReportIssue(epicItem.Issue.Identifier);
         ctx.ReportStatus($"🧩 Dispatching epic #{epicItem.Issue.Identifier} {phaseLabel} from '{template.Name}'");

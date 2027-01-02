@@ -256,8 +256,8 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
 
         activity?.SetTag("dispatch_id", dispatchId.ToString());
         activity?.SetTag("job_name", jobName);
-        activity?.SetTag("model", model ?? "auto");
-        activity?.SetTag("effort", effort ?? "auto");
+        activity?.SetTag("model", model ?? AgentToolCatalog.Auto);
+        activity?.SetTag("effort", effort ?? AgentToolCatalog.Auto);
         activity?.SetTag("provider_type", template.ProviderType);
 
         return await PollForAgentConnectionAsync(
@@ -352,10 +352,10 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
         container.Env.Add(new V1EnvVar { Name = AgentDefaults.EnvChatSessionId, Value = dispatchId.ToString() });
         container.Env.Add(new V1EnvVar { Name = AgentDefaults.EnvAgentProviderType, Value = template.ProviderType });
 
-        if (!string.IsNullOrEmpty(model) && !model.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        if (!AgentToolCatalog.IsAutoOrBlank(model))
             container.Env.Add(new V1EnvVar { Name = AgentDefaults.EnvChatModel, Value = model });
 
-        if (!string.IsNullOrEmpty(effort) && !effort.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        if (!AgentToolCatalog.IsAutoOrBlank(effort))
         {
             // An effort name, not only a fixed level: an OpenCode variant is named by the model (ChatService checked it).
             if (AgentToolCatalog.IsEffortName(effort))
