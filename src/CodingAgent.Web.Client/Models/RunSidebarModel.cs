@@ -18,6 +18,7 @@ public sealed class RunSidebarModel
 
     public PipelineStep CurrentStep { get; set; }
     public PipelineStep HighWaterMark { get; set; }
+    public PipelineStep? StoppedAtStep { get; set; }
     public int RetryCount { get; set; }
     public string? BranchName { get; set; }
     public bool? BaselineHealthPassed { get; set; }
@@ -75,6 +76,7 @@ public sealed class RunSidebarModel
     /// </summary>
     public PipelineStep GetLastReachedStep()
     {
+        if (StoppedAtStep is { } stopped) return stopped;
         if (!string.IsNullOrEmpty(PullRequestUrl)) return PipelineStep.FinalizingPullRequest;
         var recordedOrder = StepOrder.GetOrder(HighWaterMark, RunType);
         if (recordedOrder >= StepOrder.GetOrder(PipelineStep.PreparingForPullRequest, RunType) && LatestQualityReport is not null)

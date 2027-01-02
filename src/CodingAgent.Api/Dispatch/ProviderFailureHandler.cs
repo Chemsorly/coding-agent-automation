@@ -104,6 +104,11 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
         RunOutcomeTelemetry.RecordRunOutcomeMetrics(
             runTypeTag, "requeued", "provider_unavailable", projectName, duration, providerTag, modelTag);
 
+        _log.Information(
+            RunOutcomeTelemetry.TerminalLogTemplate,
+            workItemId, WorkItemStatus.Failed, duration?.TotalSeconds ?? -1, LogSanitizer.SanitizeForLog(reporter),
+            FailureReason.ProviderUnavailable, runTypeTag);
+
         // 6. One line per requeue (req 8.4); a refusal has its own.
         if (refused)
             return true;

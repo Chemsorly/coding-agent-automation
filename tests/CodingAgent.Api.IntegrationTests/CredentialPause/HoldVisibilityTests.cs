@@ -48,9 +48,9 @@ public sealed class HoldVisibilityTests
 
     private AgentCapacityReader Reader(
         int helmGlobal = 0, IReadOnlyList<AgentProfile>? profiles = null, JobTemplateStore? templates = null,
-        IReadOnlyList<PipelineJobTemplate>? projectTemplates = null)
+        IReadOnlyList<PipelineJobTemplate>? projectTemplates = null, Mock<IAgentProfileStore>? profileStoreMock = null)
     {
-        var profileStore = new Mock<IAgentProfileStore>();
+        var profileStore = profileStoreMock ?? new Mock<IAgentProfileStore>();
         profileStore.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(profiles ?? [Kiro, ClaudeKey]);
         var projects = new Mock<IProjectStore>();
         projects.Setup(p => p.LoadAllTemplatesAsync(It.IsAny<CancellationToken>()))
@@ -156,6 +156,23 @@ public sealed class HoldVisibilityTests
 
         page.Templates.Single(r => r.TemplateKey == "dotnet,kiro").CredentialPausedText.Should().StartWith("Kiro paused");
         page.Templates.Single(r => r.TemplateKey == "claude").CredentialPausedText.Should().BeNull();
+    }
+
+    // The Scheduler's gauge status does not carry pause texts, so it must not load them.
+    [Fact]
+    public async Task CapacityStatus_ReadsNoPauseTexts()
+    {
+        await PauseAsync(AgentCredentials.Kiro);
+        var profileStore = new Mock<IAgentProfileStore>();
+        var reader = Reader(profileStoreMock: profileStore);
+
+        await reader.ReadStatusAsync(CancellationToken.None);
+
+        profileStore.Verify(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()), Times.Never);
+
+        await reader.ReadPageAsync(CancellationToken.None);
+
+        profileStore.Verify(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // Spec 061 S17: a Capacity row shows the pause of an OpenCode backend its route uses.

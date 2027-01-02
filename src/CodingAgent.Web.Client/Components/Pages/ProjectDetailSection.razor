@@ -159,6 +159,7 @@
     // The project the tabs were loaded for. The parent re-renders this section whenever it shows a status, so reloading
     // on every parameter set would discard the unsaved edits after a refused save; only another project is loaded.
     private string? _loadedProjectId;
+    private int _loadVersion;   // raised by each full load; an answer to an older one is dropped
 
     // The tabs are shown only for a completely loaded project: a save combines _project with the fields of its tab.
     private bool _loaded;
@@ -178,8 +179,8 @@
         if (ProjectId == _loadedProjectId)
             return;
 
-        var projectId = ProjectId;
-        _loadedProjectId = projectId;
+        var version = ++_loadVersion;
+        _loadedProjectId = ProjectId;
         _loaded = false;
         _loadError = null;
         try
@@ -188,15 +189,8 @@
         }
         catch (Exception ex)
         {
-            // NOTE [WARNING] The stale-load guard (here and in LoadDataAsync) compares only ProjectId, so it does not spot
-            // an older load of the same project after A -> B -> A: if A's first load is still pending, the user opens B and
-            // then A again, the newer load succeeds and the old one then times out or fails, the guard passes and sets
-            // _loadedProjectId = null and _loadError (hidden because _loaded is true), so the next parent re-render (e.g. the
-            // status after a refused save) reloads the page and discards unsaved edits; an old load that succeeds late
-            // likewise overwrites the newer fields. A load counter would fix it (as _statusRequestVersion does in
-            // ProjectNotificationsTab), but the current code follows the issue's prescribed code verbatim.
-            // Another project was opened meanwhile; its own load decides what is shown.
-            if (projectId != ProjectId)
+            // A newer load was started meanwhile; it decides what is shown.
+            if (version != _loadVersion)
                 return;
 
             // Includes an HTTP timeout, which Blazor would ignore. Without the marker the next parameter set loads again.
@@ -215,6 +209,7 @@
     private async Task LoadDataAsync(bool keepsEdits = false)
     {
         var projectId = ProjectId;
+        var version = _loadVersion;
         var project = await ConfigClient.GetProjectByIdAsync(projectId, _token);
         _globalConfig = await ConfigClient.GetPipelineConfigAsync(_token);
         // A project admin (#3577) reads no Settings lists; the Pipelines page has the templates and connections they can see.
@@ -234,14 +229,8 @@
             ? await Connections.GetConnectionsAsync(projectId, _token)
             : null;
 
-        // NOTE [WARNING] Superseded loads are detected by project ID only (here and in the catch in OnParametersSetAsync),
-        // so switching A->B->A while the first load of A is pending lets both loads of A pass: if the first succeeds and
-        // the second then fails, _loadError is set and _loadedProjectId cleared while _loaded stays true, so no error shows
-        // and the next same-project parameter set reloads and drops unsaved edits; if the second instead succeeds late, it
-        // overwrites edits made since the first. A load generation counter checked at both guards would fix it, but the issue
-        // prescribes the ID comparison verbatim.
-        // Another project was opened during the reads; its own load fills the page.
-        if (projectId != ProjectId)
+        // A newer load was started during the reads; it fills the page.
+        if (version != _loadVersion)
             return;
 
         // Only now, after the last read and together with the fields below: a save that combined this project with the
