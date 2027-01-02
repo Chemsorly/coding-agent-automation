@@ -167,6 +167,40 @@ public sealed class WritePrConversationContextStepTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_OnlySystemNotes_LeavesHasVerifiedPrCommentsFalse()
+    {
+        var run = await ExecuteWithCommentsAsync(new PrConversationComment
+        {
+            Author = "maintainer",
+            Body = "added 1 commit",
+            CreatedAt = new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc),
+            IsBot = false,
+            IsVerified = true,
+            IsSystemNote = true
+        });
+
+        run.HasVerifiedPrComments.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SystemNoteAndHumanComment_SetsHasVerifiedPrComments()
+    {
+        var run = await ExecuteWithCommentsAsync(
+            new PrConversationComment
+            {
+                Author = "maintainer",
+                Body = "added 1 commit",
+                CreatedAt = new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc),
+                IsBot = false,
+                IsVerified = true,
+                IsSystemNote = true
+            },
+            Comment("maintainer", "Please fix this.", isVerified: true));
+
+        run.HasVerifiedPrComments.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task ExecuteAsync_PrAuthorComment_SetsHasVerifiedPrComments()
     {
         var run = await ExecuteWithCommentsAsync(Comment("alice", "I changed it.", isVerified: true, isAuthor: true));

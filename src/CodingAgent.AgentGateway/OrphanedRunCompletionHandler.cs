@@ -83,7 +83,8 @@ internal sealed class OrphanedRunCompletionHandler
         // use payload.FinalLabel when it is a known swap-target agent label, else fall back to a
         // step-based default that depends on the task type.
         //   - DecompositionAnalysis (Phase 1) sends FinalLabel = agent:state:review via PostDecompositionPlanStep.
-        //   - Decomposition (Phase 2) sends no FinalLabel → falls back to agent:state:done (Completed default).
+        //   - Decomposition (Phase 2) sends FinalLabel = agent:state:epic via PostDecompositionSummaryStep.
+        //   - EpicReview (Phase 3) sends FinalLabel = agent:state:done or agent:state:review via PostEpicReviewStep.
         //   - Review sends no FinalLabel → falls back to agent:state:done (same as the normal completion path).
         //   - Implementation / Consolidation → agent:state:done.
         // CompletionOutcomeResolver.IsApplicableFinalLabel uses AgentLabels.SwapTargets (All minus

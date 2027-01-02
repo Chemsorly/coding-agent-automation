@@ -9,8 +9,9 @@ The pipeline can decompose high-level epics into implementation-ready sub-issues
 3. **Review the plan** — The epic transitions to `agent:state:review`. Review the proposed sub-issues on GitHub
 4. **Approve or reject** — To approve, swap the label to `agent:epic-approved`. To request changes, post a comment with feedback and swap back to `agent:epic`
 5. **Phase 2 (Creation)** — After approval, the pipeline creates implementation-ready sub-issues with dependencies resolved. Each sub-issue is also linked to the epic (best-effort): as a native sub-issue on GitHub, as a linked issue on GitLab.
+6. **Epic review** — When every sub-issue is closed, the pipeline reviews the code against the epic's goals. If every goal is met, the epic ends with `agent:state:done`. Otherwise it ends with `agent:state:review` and the review's comment proposes the missing sub-issues; setting `agent:epic-approved` creates them and the epic is reviewed again when they are closed.
 
-## Two-Phase Workflow
+## Workflow
 
 ```
 Label epic with agent:epic → Phase 1: Clone → Brain sync → Download open issues
@@ -19,16 +20,21 @@ Label epic with agent:epic → Phase 1: Clone → Brain sync → Download open i
 
 Approve: swap to agent:epic-approved → Phase 2: Clone → Brain sync → Download open issues
   → Agent generates sub-issue JSON → Parse & validate → Create issues sequentially
-  → Post summary comment → Label: agent:state:done
+  → Post summary comment → Label: agent:state:epic
+
+When every sub-issue is closed → Phase 3 (Epic review): Clone → Brain sync → Download open issues
+  → Read sub-issues → Agent compares epic goals with the code → Adversarial check
+  → Post review comment → Label: agent:state:done (all goals met) or agent:state:review
+  → If missing sub-issues are proposed, approve with agent:epic-approved → Phase 2
 ```
 
-> **Agent:** Both phases (the `DecompositionAnalysis` and the `Decomposition` run) run on the Decomposition route of the template they run with: its repository's Decomposition row, else the global Decomposition row, else the default route (see [Agent Routing](agent-routing.md)). Each phase is routed when it is queued, so a routing change between the phases applies to phase 2.
+> **Agent:** All three phases (the `DecompositionAnalysis`, the `Decomposition` and the `EpicReview` run) run on the Decomposition route of the template they run with: its repository's Decomposition row, else the global Decomposition row, else the default route (see [Agent Routing](agent-routing.md)). Each phase is routed when it is queued, so a routing change between the phases applies to the next phase.
 
-> **Context for the agent:** Both phases download existing issues for deduplication context, up to `MaxOpenIssuesForContext` in all. Decomposition runs give about a quarter of that budget to issues closed in the last 30 days and the rest to open issues. This helps the agent avoid creating sub-issues that duplicate recently completed work.
+> **Context for the agent:** All three phases download existing issues for deduplication context, up to `MaxOpenIssuesForContext` in all. Decomposition runs give about a quarter of that budget to issues closed in the last 30 days and the rest to open issues. This helps the agent avoid creating sub-issues that duplicate recently completed work.
 
 ## Epic Scope: Repo Epics and Project Epics
 
-Every epic follows the same two-phase workflow. The only difference is its scope, and the scope comes from the tracker the epic lives in:
+Every epic follows the same three-phase workflow. The only difference is its scope, and the scope comes from the tracker the epic lives in:
 
 | | Repo epic | Project epic |
 |---|---|---|
@@ -56,6 +62,22 @@ An implementation run on a sub-issue gets a "Scope boundary" in its prompts: the
 
 The parts come from the links in the tracker: native sub-issues on GitHub; on GitLab, issues that are linked to the epic and carry `agent:generated`. This also works for an epic you split by hand. On GitHub, add the issues as sub-issues. On GitLab, link them and give them the label. An issue that is only mentioned in the epic's text does not count.
 
+## Epic Review
+
+When an epic carries `agent:state:epic` and every linked sub-issue is closed, the next poll starts phase 3, the epic review. It judges the merged code on the base branch against the goals of the epic, in every repository of a project epic; it does not review the pull requests one by one. An epic without linked sub-issues never starts a review; the log says so on each poll. An `agent:state:epic` epic that also carries `agent:state:review`, `agent:state:in-progress`, `agent:state:error` or `agent:state:done` is skipped.
+
+The review has three outcomes:
+
+- **Every goal is met** — the epic ends with `agent:state:done`.
+- **Goals are not met and the review proposes missing sub-issues** — the epic ends with `agent:state:review`, and the review's comment proposes the missing sub-issues. Setting `agent:epic-approved` creates them as phase 2; the epic then carries `agent:state:epic` again and is reviewed again when they are closed.
+- **Goals are not met and the review proposes no sub-issues** — the epic ends with `agent:state:review`, and the comment names the gaps.
+
+A sub-issue that was closed without being built counts as closed; the review then reports its goal as missing. The platform never closes the epic.
+
+To have the epic reviewed again, comment with what the review got wrong and **replace** the status label with `agent:state:epic`. Next to `agent:state:review` the label is ignored (a review is already waiting for you), and next to `agent:state:done` it is removed again. To skip the review, close the epic or replace `agent:state:epic` with `agent:state:done`.
+
+For an epic you split by hand, link the sub-issues to the epic (see [What a Sub-Issue's Run Knows About the Epic](#what-a-sub-issues-run-knows-about-the-epic)); on GitLab also give each sub-issue the label `agent:generated`. Then set `agent:state:epic` in place of any other status label — also weeks before the sub-issues are done. This is the one state label a person sets.
+
 ## Label State Machine
 
 | Current Label | Trigger | Next Label |
@@ -69,9 +91,15 @@ The parts come from the links in the tracker: native sub-issues on GitHub; on Gi
 | `agent:state:review` | User approves | `agent:epic-approved` |
 | `agent:state:review` | User requests re-analysis | `agent:epic` |
 | `agent:epic-approved` | Phase 2 dispatched | `agent:state:in-progress` |
-| `agent:state:in-progress` | Phase 2 success | `agent:state:done` |
+| `agent:state:in-progress` | Phase 2 success | `agent:state:epic` |
+| `agent:state:epic` | Every sub-issue closed, phase 3 dispatched | `agent:state:in-progress` |
+| `agent:state:in-progress` | Phase 3 success, every goal met | `agent:state:done` |
+| `agent:state:in-progress` | Phase 3 success, goals not met | `agent:state:review` |
+| `agent:state:in-progress` | Phase 3 ended by a paused credential (no same-image fallback) | `agent:state:epic` (queued again) |
+| `agent:state:review` | User wants another review | `agent:state:epic` |
 | `agent:state:error` | User retries Phase 1 | `agent:epic` |
 | `agent:state:error` | User retries Phase 2 | `agent:epic-approved` |
+| `agent:state:error` | User retries Phase 3 | `agent:state:epic` |
 
 ## Approval Process
 
@@ -83,7 +111,7 @@ After Phase 1 posts the decomposition plan:
 
 An epic written by someone outside the repository can be decomposed, since a maintainer's label accepts it. Its text is marked in the agent's context. The sub-issues it creates are written by the pipeline, so they count as verified: review the plan before approving it, and the sub-issues before queueing them.
 
-When the plan is posted, the notification destinations that select `plan.ready` get a message with a link to the epic (see [Notifications](notifications.md)).
+When the plan (or an epic review's proposed missing sub-issues) is posted, the notification destinations that select `plan.ready` get a message with a link to the epic (see [Notifications](notifications.md)).
 
 ## Configuration
 

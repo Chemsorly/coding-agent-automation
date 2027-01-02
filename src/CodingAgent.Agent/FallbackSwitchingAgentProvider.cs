@@ -39,7 +39,7 @@ public sealed class FallbackSwitchingAgentProvider : IAgentProvider, IReportsRat
             AgentCredentials.For(mainConfig.ProviderType, mainConfig.Settings) ?? "unknown");
         _toName = AgentCredentials.DisplayName(
             AgentCredentials.For(fallbackConfig.ProviderType, fallbackConfig.Settings) ?? "unknown");
-        _toModel = ProviderConfigRoute.ModelOf(fallbackConfig) ?? "auto";
+        _toModel = ProviderConfigRoute.ModelOf(fallbackConfig) ?? AgentToolCatalog.Auto;
     }
 
     public const string SwitchNote = "The previous attempt stopped because the model provider refused it (quota or login); you now run on another model. Continue the task.\n\n";

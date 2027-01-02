@@ -39,7 +39,7 @@ public static class AgentCredentials
         && (All.Contains(credential, StringComparer.Ordinal)
             || (credential.StartsWith(OpencodeBackendPrefix, StringComparison.Ordinal)
                 && IsBackendName(credential[OpencodeBackendPrefix.Length..])
-                && credential[OpencodeBackendPrefix.Length..] != "auto"));
+                && credential[OpencodeBackendPrefix.Length..] != AgentToolCatalog.Auto));
 
     /// <summary>
     /// True for <see cref="Opencode"/> and every "opencode:" backend: the only credentials that depend on the model of a
@@ -95,7 +95,7 @@ public static class AgentCredentials
         if (slash <= 0 || slash == value.Length - 1)
             return null;
         var backend = value[..slash].Trim().ToLowerInvariant();
-        if (backend == "auto" || !IsBackendName(backend))
+        if (backend == AgentToolCatalog.Auto || !IsBackendName(backend))
             return null;
         return backend;
     }
