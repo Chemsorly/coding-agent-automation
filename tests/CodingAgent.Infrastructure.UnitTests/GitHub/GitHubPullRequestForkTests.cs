@@ -68,10 +68,12 @@ public class GitHubPullRequestForkTests : WireMockTestBase
     [Fact]
     public async Task ListOpenPullRequestsAsync_MarksOnlyPullRequestsFromAnotherRepositoryAsForks()
     {
-        StubGet(IssuesPath, new[] { IssueWithPullRequest(1), IssueWithPullRequest(2), IssueWithPullRequest(3) });
-        StubGet(PullPath(1), PullJson(1, "feature/auto-42-own", BaseRepoId));
-        StubGet(PullPath(2), PullJson(2, "feature/auto-42-fork", ForkRepoId));
-        StubGet(PullPath(3), PullJson(3, "feature/auto-42-gone", headRepoId: null));
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls"), new[]
+        {
+            PullJson(1, "feature/auto-42-own", BaseRepoId),
+            PullJson(2, "feature/auto-42-fork", ForkRepoId),
+            PullJson(3, "feature/auto-42-gone", headRepoId: null)
+        });
 
         await using var provider = CreateProvider();
         var page = await provider.ListOpenPullRequestsAsync(1, 10, null, CancellationToken.None);

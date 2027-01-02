@@ -205,17 +205,13 @@ public class GitHubPullRequestAuthorVerificationTests : WireMockTestBase
     [Fact]
     public async Task ListOpenPullRequestsAsync_ReturnsTheFlagPerPullRequest()
     {
-        StubGet(IssuesPath, new[]
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls"), new[]
         {
-            IssueWithPullRequest(1, "alice"),
-            IssueWithPullRequest(2, "mallory"),
-            IssueWithPullRequest(3, "pipeline-app[bot]"),
-            IssueWithPullRequest(4, "carol")
+            PullJson(1, "alice", "MEMBER"),
+            PullJson(2, "mallory", "NONE"),
+            PullJson(3, "pipeline-app[bot]", "CONTRIBUTOR", type: "Bot"),
+            PullJson(4, "carol", "CONTRIBUTOR")
         });
-        StubGet(PullPath(1), PullJson(1, "alice", "MEMBER"));
-        StubGet(PullPath(2), PullJson(2, "mallory", "NONE"));
-        StubGet(PullPath(3), PullJson(3, "pipeline-app[bot]", "CONTRIBUTOR", type: "Bot"));
-        StubGet(PullPath(4), PullJson(4, "carol", "CONTRIBUTOR"));
         StubPermission("mallory", "read");
         StubPermission("carol", "write");
 
